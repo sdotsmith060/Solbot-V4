@@ -1,0 +1,100 @@
+name: Solbot V4 - PumpSwap direct pool real local worker acceptance (no mainnet SOL)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-pumpswap-session-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sdotsmith-pumpswap-real-session-local-bpf
+  cancel-in-progress: false
+jobs:
+  signed-session-worker-bpf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      LOCAL_RPC_URL: 'http://127.0.0.1:8899'
+      SOURCE_RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: bfdac5aaade3d3765940bee26af37e775ca24190
+          path: bot
+          persist-credentials: false
+      - name: Verify immutable source commit
+        run: |
+          test "$(git -C bot rev-parse HEAD)" = 'bfdac5aaade3d3765940bee26af37e775ca24190'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact application and trading dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          node --check qa/real-session-pumpswap-worker.cjs
+          node --check qa/real-session-pumpswap-discovery-hook.cjs
+      - name: Install official local Solana test validator
+        run: |
+          set -euo pipefail
+          curl -fsSL https://release.anza.xyz/stable/install -o /tmp/agave-local.sh
+          sh /tmp/agave-local.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Boot real PumpSwap and Pump fees mainnet BPF with local-only transaction endpoint
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = false
+          test "$LOCAL_RPC_URL" = 'http://127.0.0.1:8899'
+          test -n "$SOURCE_RPC_URL"
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          mkdir -p /tmp/real-session-local
+          solana-test-validator --reset --rpc-port 8899 \
+            --ledger /tmp/real-session-local/ledger \
+            --url "$SOURCE_RPC_URL" \
+            --clone-upgradeable-program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA \
+            --clone-upgradeable-program pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ \
+            --clone ADyA8hdefvWN2dbGGWFotbzWxrAvLW83WG6QCVXvJKqw \
+            --clone 5PHirr8joyTMp9JMm6nW7hNDVyEYdkzDqazxPD7RaTjx \
+            >/tmp/real-session-local/validator.log 2>&1 &
+          echo "$!" > /tmp/real-session-local/pid
+          for i in $(seq 1 100); do
+            if curl -fsS --max-time 2 -H 'content-type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' \
+              http://127.0.0.1:8899/ | grep -q '"blockhash"'; then
+              echo REAL_MAINNET_RAYDIUM_BPF_LOCAL_VALIDATOR_READY
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/real-session-local/pid)" 2>/dev/null; then
+              tail -n 80 /tmp/real-session-local/validator.log
+              exit 1
+            fi
+            sleep 3
+          done
+          tail -n 80 /tmp/real-session-local/validator.log
+          exit 1
+      - name: Actual PumpSwap pool and session worker real swaps with fee and wallet return
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          node qa/real-session-pumpswap-worker.cjs 2>&1 | tee /tmp/real-session-local/result.log
+          grep -q '^EXISTING_BOT_PUMPSWAP_SESSION_REAL_BPF_PASS=' /tmp/real-session-local/result.log
+      - name: Preserve actual local-validator proof and failure diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: actual-bot-pumpswap-real-session-local-bpf-${{ github.run_id }}
+          path: |
+            /tmp/real-session-local/result.log
+            /tmp/real-session-local/validator.log
+          if-no-files-found: warn
+          retention-days: 14
