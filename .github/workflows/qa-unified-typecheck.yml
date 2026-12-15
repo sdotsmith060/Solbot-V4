@@ -1,0 +1,42 @@
+name: Unified source validation - Recovery regression tests and compile
+on:
+  push:
+    branches: [qa/unified-real-acceptance-2026-12-15]
+    paths:
+      - '.github/workflows/qa-unified-typecheck.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-typecheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      RPC_URL: 'http://127.0.0.1:1'
+      SESSION_DIR: /tmp/qa-static-sessions
+      RECOVERY_DIR: /tmp/qa-static-recovery
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: f65cb8ce66514efc07e3f9e6e2880c14f4a9ac94
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact recovery-only patch and existing journal regressions
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'f65cb8ce66514efc07e3f9e6e2880c14f4a9ac94'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --runTestsByPath tests/unit/manual-recovery-trade-receipts.test.ts tests/unit/trade-journal.test.ts
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+          echo 'OWNER_RECOVERY_RECEIPT_TESTS_TYPECHECK_PASS_NO_BROADCAST'
