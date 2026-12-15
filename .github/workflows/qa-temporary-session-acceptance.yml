@@ -1,0 +1,158 @@
+name: Temporary session expiry full regression and unmocked browser
+on:
+  push:
+    branches: [qa/temporary-session-lifecycle-2026-12-15]
+    paths: [.github/workflows/qa-temporary-session-acceptance.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  DRY_RUN: 'true'
+  JITO_ENABLED: 'false'
+  AUTO_SWEEP_ENABLED: 'false'
+  RECOVERY_MONITOR_ENABLED: 'false'
+  SESSION_AUTH_SECRET: 'dashboard-browser-qa-local-nonproduction-signing-secret-2026'
+  SESSION_ENCRYPTION_KEY: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+  CRON_SECRET: 'qa-only-temporary-session-expiry-scheduler-secret'
+  TEMPORARY_SESSION_EXPIRY_ENABLED: 'true'
+  NEXT_TELEMETRY_DISABLED: '1'
+  PLAYWRIGHT_HTML_OPEN: 'never'
+jobs:
+  complete-unit-suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RPC_URL: 'http://127.0.0.1:1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 227505a4310d6ee79e56260f0eb9b4d545db9cd7
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install verified source and both dependency lockfiles
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '227505a4310d6ee79e56260f0eb9b4d545db9cd7'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Compile full Next API and spawned worker
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+      - name: Run all Jest unit suites (no selective green tests)
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
+          echo COMPLETE_DASHBOARD_JEST_PASS
+  real-browser-all-pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RPC_URL: 'http://127.0.0.1:1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 227505a4310d6ee79e56260f0eb9b4d545db9cd7
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install application and worker exact dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '227505a4310d6ee79e56260f0eb9b4d545db9cd7'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Build production Next.js dashboard
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          npm run build
+          echo FULL_DASHBOARD_PRODUCTION_BUILD_PASS
+      - name: Install Chromium
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Exercise every dashboard page, saved settings, backend worker, owner access and recovery
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test tests/e2e/dashboard-real-backend.spec.ts tests/e2e/dashboard-full-routes.spec.ts tests/e2e/dashboard-temporary-session-lifecycle.spec.ts --project=chromium --workers=1 --retries=0
+          echo FULL_DASHBOARD_BROWSER_ACCEPTANCE_PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-dashboard-browser-${{ github.run_id }}
+          path: |
+            bot/test-results/
+            bot/playwright-report/
+          if-no-files-found: ignore
+  owner-real-validator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RPC_URL: 'http://127.0.0.1:8899'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 227505a4310d6ee79e56260f0eb9b4d545db9cd7
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned source dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '227505a4310d6ee79e56260f0eb9b4d545db9cd7'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Install actual Solana local validator
+        run: |
+          set -euo pipefail
+          curl -fsSL https://release.anza.xyz/stable/install -o /tmp/agave-dashboard-validator.sh
+          sh /tmp/agave-dashboard-validator.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Start isolated local Solana account state
+        run: |
+          set -euo pipefail
+          solana-test-validator --reset --rpc-port 8899 --ticks-per-slot 8 --ledger /tmp/full-dashboard-owner-validator >/tmp/full-dashboard-owner-validator.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 2 -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' http://127.0.0.1:8899/ | grep -q '"blockhash"'; then exit 0; fi
+            if ! kill -0 "$pid" 2>/dev/null; then tail -n 60 /tmp/full-dashboard-owner-validator.log; exit 1; fi
+            sleep 2
+          done
+          tail -n 60 /tmp/full-dashboard-owner-validator.log
+          exit 1
+      - name: Verify owner console selection and exact real API request against validator inventory
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright install --with-deps chromium
+          ./node_modules/.bin/playwright test tests/e2e/dashboard-owner-local-validator.spec.ts --project=chromium --workers=1 --retries=0
+          echo OWNER_REAL_VALIDATOR_DASHBOARD_ACCEPTANCE_PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-real-validator-${{ github.run_id }}
+          path: |
+            bot/test-results/
+            bot/playwright-report/
+            /tmp/full-dashboard-owner-validator.log
+          if-no-files-found: ignore
