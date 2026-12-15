@@ -1,0 +1,64 @@
+name: Predeploy dashboard browser and API contracts - no broadcast
+on:
+  push:
+    branches: [qa/unified-real-acceptance-2026-12-15]
+    paths: ['.github/workflows/qa-predeploy-browser-contracts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-api-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      RPC_URL: 'http://127.0.0.1:1'
+      NEXT_TELEMETRY_DISABLED: '1'
+      SESSION_AUTH_SECRET: 'e2e-standalone-qa-authentication-secret-fixed-for-unfunded-tests'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      OWNER_TOKEN: 'qa-dashboard-unfunded-browser-owner-token-2026'
+      OWNER_CONSOLE_PATH: 'qa-browser-owner-console'
+      AUTO_SWEEP_ENABLED: 'false'
+      RECOVERY_CUSTODY_TRANSFERS_ENABLED: 'false'
+      RECOVERY_MONITOR_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 793a1f3f31d97cbf83b6327bd67d970fa9688876
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '793a1f3f31d97cbf83b6327bd67d970fa9688876'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Install isolated Chromium
+        working-directory: bot
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Run nonbroadcast launch/API contract tests
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test \
+            tests/integration/pump-launch-budget-no-spend.test.ts \
+            tests/integration/spl-metadata-preflight.test.ts \
+            tests/integration/full-capability.test.ts \
+            --project=api --workers=1 --reporter=line \
+            --grep 'unfunded|invalid launch|requires a real image|requires configured image|FC-3:'
+      - name: Run real Chromium dashboard and state control checks
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test \
+            tests/e2e/dashboard-launch-dryrun-safe.spec.ts \
+            tests/e2e/create-token-mint-funding-safe.spec.ts \
+            tests/e2e/dashboard-control-connection.spec.ts \
+            --project=chromium --workers=1 --reporter=line
