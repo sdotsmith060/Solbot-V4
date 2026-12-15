@@ -26,13 +26,14 @@ jobs:
       RECOVERY_DIR: '/tmp/owner-dashboard-funded-qa/recovery'
       USER_SETTINGS_DIR: '/tmp/owner-dashboard-funded-qa/settings'
       TRADE_JOURNAL_DIR: '/tmp/owner-dashboard-funded-qa/trade-journal'
+      LAP_TRADE_FEE_JOURNAL_DIR: '${{ github.workspace }}/bot/.qa-funded-fee-journal'
       TEST_BASE_URL: 'http://127.0.0.1:3100'
       PLAYWRIGHT_HTML_OPEN: 'never'
     steps:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: fd3cc41adefddb2e9adf779a626420bb27b01818
+          ref: da5e136ea62a4344223a3538847ba4f33b226cd3
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -42,7 +43,7 @@ jobs:
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'fd3cc41adefddb2e9adf779a626420bb27b01818'
+          test "$(git rev-parse HEAD)" = 'da5e136ea62a4344223a3538847ba4f33b226cd3'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           ./node_modules/.bin/tsc --noEmit
