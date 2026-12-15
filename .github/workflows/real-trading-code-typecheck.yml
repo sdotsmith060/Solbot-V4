@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 5a1f78e59ae3e871d90603014ec55ecb709c3558
+          ref: 5066bfccd8c379f5f18dcb2627d9175aafcf7380
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -33,7 +33,7 @@ jobs:
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '5a1f78e59ae3e871d90603014ec55ecb709c3558'
+          test "$(git rev-parse HEAD)" = '5066bfccd8c379f5f18dcb2627d9175aafcf7380'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           ./node_modules/.bin/jest --config jest.config.js --runInBand --runTestsByPath tests/unit/manual-recovery-trade-receipts.test.ts tests/unit/trade-journal.test.ts
