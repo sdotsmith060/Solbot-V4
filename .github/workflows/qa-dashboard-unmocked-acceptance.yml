@@ -40,10 +40,7 @@ jobs:
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           ./node_modules/.bin/tsc --noEmit
           (cd src && ./node_modules/.bin/tsc --noEmit)
-          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent --runTestsByPath \\
-            tests/unit/dashboard-jito-preference.test.ts \\
-            tests/unit/signed-cookie-middleware.test.ts \\
-            tests/unit/user-settings-hardening.test.ts
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent --runTestsByPath tests/unit/dashboard-jito-preference.test.ts tests/unit/signed-cookie-middleware.test.ts tests/unit/user-settings-hardening.test.ts
       - name: Next.js production build including configured owner alias
         working-directory: bot
         run: |
