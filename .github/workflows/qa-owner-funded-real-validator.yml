@@ -20,7 +20,7 @@ jobs:
       RECOVERY_CUSTODY_TRANSFERS_ENABLED: 'true'
       TEMPORARY_RECOVERY_LOCAL_VALIDATOR: 'true'
       TEMPORARY_SESSION_EXPIRY_ENABLED: 'true'
-      CRON_SECRET: 'qa-isolated-validator-only-secret'
+      CRON_SECRET: 'qa-only-automatic-recovery-secret'
       RECOVERY_MONITOR_ENABLED: 'false'
       SESSION_AUTH_SECRET: 'dashboard-browser-qa-local-nonproduction-signing-secret-2026'
       SESSION_ENCRYPTION_KEY: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
@@ -51,6 +51,10 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           ./node_modules/.bin/tsc --noEmit
+      - name: Generate disposable local-validator-only recovery destination
+        working-directory: bot
+        run: |
+          node -e "const {Keypair}=require('@solana/web3.js'); console.log('PLATFORM_RECOVERY_PAYEE_WALLET='+Keypair.fromSeed(Buffer.alloc(32,7)).publicKey.toBase58())" >> "$GITHUB_ENV"
       - name: Verify custody eligibility, restart and RPC regression guards
         working-directory: bot
         env:
