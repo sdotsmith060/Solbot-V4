@@ -102,6 +102,12 @@ jobs:
           ./node_modules/.bin/playwright install --with-deps chromium
           ./node_modules/.bin/playwright test tests/e2e/dashboard-owner-funded-local-validator.spec.ts --project=chromium --workers=1 --retries=0
           echo REAL_FUNDED_OWNER_DASHBOARD_CHAIN_PASS
+      - name: Verify fully automatic 12h generated-wallet recovery with real local ledger
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test tests/e2e/dashboard-automatic-recovery-validator.spec.ts --grep 'automatic recovery moves' --project=chromium --workers=1 --retries=0
+          echo LOCAL_VALIDATOR_AUTOMATIC_RECOVERY_PASS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
