@@ -67,7 +67,8 @@ jobs:
         run: |
           set -euo pipefail
           export PLATFORM_FEE_WALLET="$(node -e "console.log(require('@solana/web3.js').Keypair.generate().publicKey.toBase58())")"
-          mkdir -p /mnt/solbot-not-a-mount
+          sudo mkdir -p /mnt/solbot-not-a-mount
+          sudo chown "$USER" /mnt/solbot-not-a-mount
           if PERSISTENT_DATA_MOUNT=/mnt/solbot-not-a-mount node scripts/check-release-readiness.cjs >/tmp/fake-mount.json; then
             echo "UNMOUNTED_RUNTIME_ERRONEOUSLY_ACCEPTED";exit 1
           fi
