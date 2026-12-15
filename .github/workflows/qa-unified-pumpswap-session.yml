@@ -25,12 +25,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: bc697b18e60664cdd6346de6be60f425fc98828b
+          ref: 02effd2955c6cfb0f1e48e08193388a571f77479
           path: bot
           persist-credentials: false
       - name: Verify immutable source commit
         run: |
-          test "$(git -C bot rev-parse HEAD)" = 'bc697b18e60664cdd6346de6be60f425fc98828b'
+          test "$(git -C bot rev-parse HEAD)" = '02effd2955c6cfb0f1e48e08193388a571f77479'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -90,6 +90,7 @@ jobs:
           set -euo pipefail
           node qa/real-session-pumpswap-worker.cjs 2>&1 | tee /tmp/real-session-local/result.log
           grep -q '^EXISTING_BOT_PUMPSWAP_SESSION_REAL_BPF_PASS=' /tmp/real-session-local/result.log
+          grep -q '^REAL_PUMPSWAP_DASHBOARD_TO_WORKER_FINALIZED_PASS=' /tmp/real-session-local/result.log
       - name: Preserve actual local-validator proof and failure diagnostics
         if: always()
         uses: actions/upload-artifact@v4
