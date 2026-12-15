@@ -60,11 +60,14 @@ jobs:
           mkdir -p /tmp/real-session-local
           AMM_V4_FEE_ACCOUNT=$(cd bot && node -e "console.log(require('./src/node_modules/@raydium-io/raydium-sdk-v2').FEE_DESTINATION_ID.toBase58())")
           test -n "$AMM_V4_FEE_ACCOUNT"
+          AMM_V4_CONFIG_PDA=$(cd bot && node -e "const {PublicKey}=require('./src/node_modules/@solana/web3.js'); const p=new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8'); console.log(PublicKey.findProgramAddressSync([Buffer.from('amm_config_account_seed')],p)[0].toBase58())")
+          test -n "$AMM_V4_CONFIG_PDA"
           solana-test-validator --reset --rpc-port 8899 \
             --ledger /tmp/real-session-local/ledger \
             --url "$SOURCE_RPC_URL" \
             --clone-upgradeable-program 675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8 \
             --clone "$AMM_V4_FEE_ACCOUNT" \
+            --clone "$AMM_V4_CONFIG_PDA" \
             >/tmp/real-session-local/validator.log 2>&1 &
           echo "$!" > /tmp/real-session-local/pid
           for i in $(seq 1 100); do
