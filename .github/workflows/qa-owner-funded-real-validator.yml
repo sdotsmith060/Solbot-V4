@@ -86,8 +86,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$SESSION_DIR" "$RECOVERY_DIR" "$USER_SETTINGS_DIR" "$TRADE_JOURNAL_DIR"
-          npm run dev -- --hostname 127.0.0.1 --port 3100 >/tmp/qa-owner-funded-next.log 2>&1 &
+          setsid npm run dev -- --hostname 127.0.0.1 --port 3100 >/tmp/qa-owner-funded-next.log 2>&1 &
           pid=$!
+          echo "$pid" > /tmp/qa-owner-funded-web-pgid
           for i in $(seq 1 90); do
             if curl -fsS --max-time 4 http://127.0.0.1:3100/api/health | grep -q '"ok":true'; then exit 0; fi
             if ! kill -0 "$pid" 2>/dev/null; then tail -n 80 /tmp/qa-owner-funded-next.log; exit 1; fi
@@ -108,6 +109,33 @@ jobs:
           set -euo pipefail
           ./node_modules/.bin/playwright test tests/e2e/dashboard-automatic-recovery-validator.spec.ts --grep 'automatic recovery moves' --project=chromium --workers=1 --retries=0
           echo LOCAL_VALIDATOR_AUTOMATIC_RECOVERY_PASS
+      - name: Restart actual Next server with persistent recovery files and same local blockchain
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test -s /tmp/qa-owner-funded-web-pgid
+          kill -- -"$(cat /tmp/qa-owner-funded-web-pgid)"
+          for i in $(seq 1 30); do
+            if ! curl -fsS --max-time 1 http://127.0.0.1:3100/api/health >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          if curl -fsS --max-time 2 http://127.0.0.1:3100/api/health >/dev/null 2>&1; then
+            echo "Old application did not terminate"; exit 1
+          fi
+          setsid npm run dev -- --hostname 127.0.0.1 --port 3100 >>/tmp/qa-owner-funded-next.log 2>&1 &
+          echo "$!" >/tmp/qa-owner-funded-web-pgid
+          for i in $(seq 1 90); do
+            if curl -fsS --max-time 4 http://127.0.0.1:3100/api/health | grep -q '"ok":true'; then exit 0; fi
+            sleep 2
+          done
+          tail -n 80 /tmp/qa-owner-funded-next.log
+          exit 1
+      - name: Confirm automatic custody receipts after real app restart and no duplicate payout
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test tests/e2e/dashboard-automatic-recovery-validator.spec.ts --grep 'restarted application reconciles' --project=chromium --workers=1 --retries=0
+          echo LOCAL_VALIDATOR_AUTOMATIC_RECOVERY_RESTART_PASS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
