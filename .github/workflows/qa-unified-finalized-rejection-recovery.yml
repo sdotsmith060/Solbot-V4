@@ -1,0 +1,63 @@
+name: Unified validator - real finalized failed signature and recovered SOL
+on:
+  push:
+    branches: [qa/unified-real-acceptance-2026-12-15]
+    paths:
+      - '.github/workflows/qa-unified-finalized-rejection-recovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-receipt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: f65cb8ce66514efc07e3f9e6e2880c14f4a9ac94
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact source dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'f65cb8ce66514efc07e3f9e6e2880c14f4a9ac94'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Install official Solana validator
+        run: |
+          set -euo pipefail
+          curl -fsSL https://release.anza.xyz/stable/install -o /tmp/agave-local.sh
+          sh /tmp/agave-local.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Start isolated local ledger without external RPC or wallets
+        run: |
+          set -euo pipefail
+          solana-test-validator --reset --rpc-port 8899 --ticks-per-slot 8 --ledger /tmp/owner-recovery-local-ledger >/tmp/owner-recovery-validator.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 2 -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' http://127.0.0.1:8899/ | grep -q '"blockhash"'; then exit 0; fi
+            if ! kill -0 "$PID" 2>/dev/null; then tail -n 60 /tmp/owner-recovery-validator.log; exit 1; fi
+            sleep 2
+          done
+          tail -n 60 /tmp/owner-recovery-validator.log
+          exit 1
+      - name: Verify real preflight rejection, expired hash, unchanged balances and journal fence
+        run: |
+          set -euo pipefail
+          node qa/manual-recovery-finalized-failure-local.cjs bot | tee /tmp/owner-recovery-result.log
+          grep -q '^REAL_FINALIZED_FAILED_TRADE_OWNER_RECOVERY_PASS=' /tmp/owner-recovery-result.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-owner-recovery-receipt-proof
+          path: |
+            /tmp/owner-recovery-result.log
+            /tmp/owner-recovery-validator.log
