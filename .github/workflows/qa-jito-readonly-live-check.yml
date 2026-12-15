@@ -1,0 +1,34 @@
+name: Jito mainnet block engine - live read-only tip discovery (NO BROADCAST)
+on:
+  push:
+    branches: [qa/unified-real-acceptance-2026-12-15]
+    paths: ['.github/workflows/qa-jito-readonly-live-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  jito-readonly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      JITO_READONLY_ENDPOINT: https://ny.mainnet.block-engine.jito.wtf/api/v1/getTipAccounts
+    steps:
+      - name: Live GET TIP ACCOUNTS read-only JSON-RPC -- NO transactions, NO sendBundle
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 16 --retry 2 \\
+            --retry-all-errors --retry-delay 2 \\
+            -H 'Content-Type: application/json' -X POST \\
+            --data '{"jsonrpc":"2.0","id":1,"method":"getTipAccounts","params":[]}' \\
+            "$JITO_READONLY_ENDPOINT" > /tmp/jito-tip-response.json
+          python3 - <<'PY'
+          import json
+          import re
+          payload=json.load(open('/tmp/jito-tip-response.json'))
+          addresses=payload.get('result')
+          if payload.get('error') or not isinstance(addresses,list) or len(addresses)!=8 or len(set(addresses))!=8:
+              raise SystemExit('JITO_LIVE_READ_ONLY_TIP_DISCOVERY_FAILED')
+          if any(not isinstance(key,str) or not re.fullmatch(r'[1-9A-HJ-NP-Za-km-z]{32,44}',key) for key in addresses):
+              raise SystemExit('JITO_LIVE_INVALID_TIP_ACCOUNT')
+          print('JITO_LIVE_READONLY_EIGHT_TIP_ACCOUNTS_PASS_NO_BROADCAST')
+          PY
