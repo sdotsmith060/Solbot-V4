@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: a05745278b027b8177803c068a8f5381c48a2c72
+          ref: 7dded69d40c72ceaad014619ac9f6b6c8c4bfb9d
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -35,11 +35,21 @@ jobs:
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'a05745278b027b8177803c068a8f5381c48a2c72'
+          test "$(git rev-parse HEAD)" = '7dded69d40c72ceaad014619ac9f6b6c8c4bfb9d'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           ./node_modules/.bin/tsc --noEmit
           (cd src && ./node_modules/.bin/tsc --noEmit)
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent --runTestsByPath \\
+            tests/unit/dashboard-jito-preference.test.ts \\
+            tests/unit/signed-cookie-middleware.test.ts \\
+            tests/unit/user-settings-hardening.test.ts
+      - name: Next.js production build including configured owner alias
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          npm run build
+          echo ACTUAL_DASHBOARD_PRODUCTION_BUILD_PASS
       - name: Install Chromium for live browser to actual Next.js HTTP server
         working-directory: bot
         run: |
