@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 2a0f6024fa7ad303f88b36ea7a9020cc6b3b2db8
+          ref: 66dd174e7e5b76d750b8b88de3d5d5d33f05638c
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -33,7 +33,7 @@ jobs:
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '2a0f6024fa7ad303f88b36ea7a9020cc6b3b2db8'
+          test "$(git rev-parse HEAD)" = '66dd174e7e5b76d750b8b88de3d5d5d33f05638c'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
       - name: Compile application and worker engine
