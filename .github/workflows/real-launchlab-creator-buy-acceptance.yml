@@ -50,6 +50,7 @@ jobs:
             --url "$SOURCE_RPC_URL" \
             --clone-upgradeable-program LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj \
             --clone 6s1xP3hpbAfFoNtUNF8mfHsjr2Bd97JxFJRWLbL6aHuX \
+            --clone 4Bu96XjU84XjPDSpveTVf6LYGCkfW5FK7SNkREWcEfV4 \
             >/tmp/launchlab-local/validator.log 2>&1 &
           echo "$!" >/tmp/launchlab-local/pid
           for i in $(seq 1 90); do
