@@ -81,11 +81,11 @@ jobs:
           done
           tail -n 80 /tmp/real-session-local/validator.log
           exit 1
-      - name: Real session worker: pause, resume, SIGKILL, reconcile, recover both wallets and fees
+      - name: "Real session worker - pause, resume, SIGKILL, reconcile and recover"
         working-directory: bot
         run: |
           set -euo pipefail
-          node qa/real-session-local-worker.cjs 2>&1 | tee /tmp/real-session-local/result.log
+          node qa/real-session-interrupted-recovery.cjs 2>&1 | tee /tmp/real-session-local/result.log
           grep -q '^EXISTING_BOT_CRASH_RECOVERY_REAL_BPF_PASS=' /tmp/real-session-local/result.log
       - name: Preserve actual local-validator proof and failure diagnostics
         if: always()
