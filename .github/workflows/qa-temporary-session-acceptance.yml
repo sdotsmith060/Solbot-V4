@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 7fcdfd808e4a5763aa0cfc476d7c158049ada2ed
+          ref: 272e3cab9cafd222062a0e959d63cdd8ba0c82e6
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -38,7 +38,7 @@ jobs:
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '7fcdfd808e4a5763aa0cfc476d7c158049ada2ed'
+          test "$(git rev-parse HEAD)" = '272e3cab9cafd222062a0e959d63cdd8ba0c82e6'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
       - name: Compile full Next API and spawned worker
@@ -68,7 +68,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 7fcdfd808e4a5763aa0cfc476d7c158049ada2ed
+          ref: 272e3cab9cafd222062a0e959d63cdd8ba0c82e6
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -78,7 +78,7 @@ jobs:
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '7fcdfd808e4a5763aa0cfc476d7c158049ada2ed'
+          test "$(git rev-parse HEAD)" = '272e3cab9cafd222062a0e959d63cdd8ba0c82e6'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
       - name: Build production Next.js dashboard
@@ -115,7 +115,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 7fcdfd808e4a5763aa0cfc476d7c158049ada2ed
+          ref: 272e3cab9cafd222062a0e959d63cdd8ba0c82e6
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -125,7 +125,7 @@ jobs:
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '7fcdfd808e4a5763aa0cfc476d7c158049ada2ed'
+          test "$(git rev-parse HEAD)" = '272e3cab9cafd222062a0e959d63cdd8ba0c82e6'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
       - name: Install actual Solana local validator
