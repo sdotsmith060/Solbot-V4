@@ -1,0 +1,41 @@
+name: Bot verified live trading code compilation (no broadcast)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-trading-code-typecheck.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-typecheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      RPC_URL: 'http://127.0.0.1:1'
+      SESSION_DIR: /tmp/qa-static-sessions
+      RECOVERY_DIR: /tmp/qa-static-recovery
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 15c5588b6b6b0b4e51715aa70476cfcb4708e8ff
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile exact confirmed AMM v4 feature branch, application and transaction engine
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '15c5588b6b6b0b4e51715aa70476cfcb4708e8ff'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+          echo 'LIVE_BOT_SOURCE_TYPECHECK_PASS_NO_BROADCAST'
