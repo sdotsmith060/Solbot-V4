@@ -16,11 +16,7 @@ jobs:
       - name: Live GET TIP ACCOUNTS read-only JSON-RPC -- NO transactions, NO sendBundle
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --max-time 16 --retry 2 \\
-            --retry-all-errors --retry-delay 2 \\
-            -H 'Content-Type: application/json' -X POST \\
-            --data '{"jsonrpc":"2.0","id":1,"method":"getTipAccounts","params":[]}' \\
-            "$JITO_READONLY_ENDPOINT" > /tmp/jito-tip-response.json
+          curl --fail --silent --show-error --max-time 16 --retry 2 --retry-all-errors --retry-delay 2 -H 'Content-Type: application/json' -X POST --data '{"jsonrpc":"2.0","id":1,"method":"getTipAccounts","params":[]}' "$JITO_READONLY_ENDPOINT" > /tmp/jito-tip-response.json
           python3 - <<'PY'
           import json
           import re
