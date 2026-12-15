@@ -1,0 +1,80 @@
+name: Solbot V4 - Real Raydium LaunchLab initial token buy LOCAL BPF
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/real-launchlab-creator-buy-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sdotsmith-launchlab-creator-buy-local-bpf
+  cancel-in-progress: false
+jobs:
+  launchlab-real-local:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      LOCAL_RPC_URL: 'http://127.0.0.1:8899'
+      SOURCE_RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c08dc4df82812d7c38167881c0b021634bdce87f
+          path: bot
+          persist-credentials: false
+      - name: Pin immutable bot source and install dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'c08dc4df82812d7c38167881c0b021634bdce87f'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          node --check qa/real-launchlab-initialize-creator-buy-local.cjs
+      - name: Install Solana local BPF validator
+        run: |
+          set -euo pipefail
+          curl -fsSL https://release.anza.xyz/stable/install -o /tmp/agave-local.sh
+          sh /tmp/agave-local.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Boot real LaunchLab program and mainnet SOL curve config
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/launchlab-local
+          solana-test-validator --reset --rpc-port 8899 \
+            --ledger /tmp/launchlab-local/ledger \
+            --url "$SOURCE_RPC_URL" \
+            --clone-upgradeable-program LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj \
+            --clone 6s1xP3hpbAfFoNtUNF8mfHsjr2Bd97JxFJRWLbL6aHuX \
+            >/tmp/launchlab-local/validator.log 2>&1 &
+          echo "$!" >/tmp/launchlab-local/pid
+          for i in $(seq 1 90); do
+            if curl -fsS --max-time 2 -H 'content-type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' \
+              http://127.0.0.1:8899/ | grep -q '"blockhash"'; then exit 0; fi
+            if ! kill -0 "$(cat /tmp/launchlab-local/pid)" 2>/dev/null; then
+              tail -n 80 /tmp/launchlab-local/validator.log; exit 1; fi
+            sleep 3
+          done
+          tail -n 100 /tmp/launchlab-local/validator.log
+          exit 1
+      - name: Execute real LaunchLab InitializeV2 and creator buy and atomic fee
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          node qa/real-launchlab-initialize-creator-buy-local.cjs 2>&1 | tee /tmp/launchlab-local/result.log
+          grep -q '^REAL_LAUNCHLAB_CREATOR_BUY_ATOMIC_FEE_LOCAL_BPF_PASS=' /tmp/launchlab-local/result.log
+      - name: Preserve real transaction receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-launchlab-creator-buy-proof-${{ github.run_id }}
+          path: |
+            /tmp/launchlab-local/result.log
+            /tmp/launchlab-local/validator.log
+          if-no-files-found: warn
+          retention-days: 14
