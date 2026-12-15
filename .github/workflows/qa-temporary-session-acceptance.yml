@@ -53,6 +53,12 @@ jobs:
           set -euo pipefail
           ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
           echo COMPLETE_DASHBOARD_JEST_PASS
+      - name: Verify autonomous recovery scheduler retry behavior
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          npm run test:recovery-monitor
+          echo RECOVERY_MONITOR_SCHEDULER_PASS
   real-browser-all-pages:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
