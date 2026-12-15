@@ -25,12 +25,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: c400594939fe9c0765c678bc526051c010956eb5
+          ref: 8ba55b07f0b7b8ac1623c414827878034cc5de36
           path: bot
           persist-credentials: false
       - name: Verify immutable source commit
         run: |
-          test "$(git -C bot rev-parse HEAD)" = 'c400594939fe9c0765c678bc526051c010956eb5'
+          test "$(git -C bot rev-parse HEAD)" = '8ba55b07f0b7b8ac1623c414827878034cc5de36'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
