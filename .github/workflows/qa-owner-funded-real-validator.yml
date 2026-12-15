@@ -103,6 +103,10 @@ jobs:
           ./node_modules/.bin/playwright install --with-deps chromium
           ./node_modules/.bin/playwright test tests/e2e/dashboard-owner-funded-local-validator.spec.ts --project=chromium --workers=1 --retries=0
           echo REAL_FUNDED_OWNER_DASHBOARD_CHAIN_PASS
+      - name: Validate native distribution accounting on local validator
+        working-directory: bot
+        run: |
+          ./node_modules/.bin/playwright test tests/e2e/dashboard-distribution-local-validator.spec.ts --project=chromium --workers=1 --retries=0
       - name: Verify fully automatic 12h generated-wallet recovery with real local ledger
         working-directory: bot
         run: |
