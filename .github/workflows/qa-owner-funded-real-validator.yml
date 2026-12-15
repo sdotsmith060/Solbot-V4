@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: da5e136ea62a4344223a3538847ba4f33b226cd3
+          ref: ab7832eb90433679434dacf1344128b9b55340a5
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -43,10 +43,18 @@ jobs:
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'da5e136ea62a4344223a3538847ba4f33b226cd3'
+          test "$(git rev-parse HEAD)" = 'ab7832eb90433679434dacf1344128b9b55340a5'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           ./node_modules/.bin/tsc --noEmit
+      - name: Verify custody eligibility, restart and RPC regression guards
+        working-directory: bot
+        env:
+          DRY_RUN: 'true'
+          RPC_URL: 'http://127.0.0.1:1'
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand tests/unit/auto-sweep-eligibility.test.ts tests/unit/temporary-session-lease.test.ts tests/unit/platform-wallet-issuance.test.ts tests/unit/scheduled-recovery-review.test.ts tests/unit/custody-crash-boundaries.test.ts tests/unit/custody-rpc-stress.test.ts tests/unit/atomic-custody-idempotency.test.ts tests/unit/owner-recovery-review.test.ts
       - name: Start genuine isolated Solana validator
         run: |
           set -euo pipefail
