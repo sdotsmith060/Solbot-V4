@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: c26bd5b5cf425c61be5db8fb34d33b9d6fc86377
+          ref: c16e63ce878b99996b362b4c54070f0178aa82ac
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -35,7 +35,7 @@ jobs:
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'c26bd5b5cf425c61be5db8fb34d33b9d6fc86377'
+          test "$(git rev-parse HEAD)" = 'c16e63ce878b99996b362b4c54070f0178aa82ac'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
       - name: Typecheck dashboard, API and trading worker (no broadcast)
