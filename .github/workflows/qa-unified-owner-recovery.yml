@@ -1,4 +1,4 @@
-name: Unified source validation - Owner recovery
+name: Unified source validation - Funded local recovery after genuine preflight rejection
 on:
   push:
     branches: [qa/unified-real-acceptance-2026-12-15]
@@ -52,8 +52,8 @@ jobs:
       - name: Verify real preflight rejection, expired hash, unchanged balances and journal fence
         run: |
           set -euo pipefail
-          node qa/manual-recovery-preflight-local.cjs bot | tee /tmp/owner-recovery-result.log
-          grep -q '^REAL_OWNER_PREFLIGHT_RECOVERY_GATE_PASS=' /tmp/owner-recovery-result.log
+          node qa/manual-recovery-funded-transfer-local.cjs bot | tee /tmp/owner-recovery-result.log
+          grep -q '^REAL_OWNER_PREFLIGHT_FUNDED_CUSTODY_PASS=' /tmp/owner-recovery-result.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
