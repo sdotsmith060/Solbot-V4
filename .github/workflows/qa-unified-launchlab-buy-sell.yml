@@ -24,14 +24,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 3f19b9e4e5a2886aac4e7fd5c6a4c4313c3bf04f
+          ref: 229d2d2bb945bf229292266a44cda25d09a27a2e
           path: bot
           persist-credentials: false
       - name: Pin immutable bot source and install dependencies
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '3f19b9e4e5a2886aac4e7fd5c6a4c4313c3bf04f'
+          test "$(git rev-parse HEAD)" = '229d2d2bb945bf229292266a44cda25d09a27a2e'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           node --check qa/real-launchlab-followup-buy-sell-local.cjs
