@@ -1,0 +1,97 @@
+name: Funded owner dashboard custody test - genuine local Solana (no mainnet)
+on:
+  push:
+    branches: [qa/full-dashboard-acceptance-2026-12-15]
+    paths: [.github/workflows/qa-owner-funded-real-validator.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  owner-funded-transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      DRY_RUN: 'false'
+      RPC_URL: 'http://127.0.0.1:8899'
+      NEXT_TELEMETRY_DISABLED: '1'
+      JITO_ENABLED: 'false'
+      AUTO_SWEEP_ENABLED: 'false'
+      RECOVERY_MONITOR_ENABLED: 'false'
+      SESSION_AUTH_SECRET: 'dashboard-browser-qa-local-nonproduction-signing-secret-2026'
+      SESSION_ENCRYPTION_KEY: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+      OWNER_TOKEN: 'raydiumPump-test-admin-token-12345'
+      OWNER_CONSOLE_PATH: 'test-admin-console-path'
+      SESSION_DIR: '/tmp/owner-dashboard-funded-qa/sessions'
+      RECOVERY_DIR: '/tmp/owner-dashboard-funded-qa/recovery'
+      USER_SETTINGS_DIR: '/tmp/owner-dashboard-funded-qa/settings'
+      TRADE_JOURNAL_DIR: '/tmp/owner-dashboard-funded-qa/trade-journal'
+      TEST_BASE_URL: 'http://127.0.0.1:3100'
+      PLAYWRIGHT_HTML_OPEN: 'never'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fd3cc41adefddb2e9adf779a626420bb27b01818
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact audited code and dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'fd3cc41adefddb2e9adf779a626420bb27b01818'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          ./node_modules/.bin/tsc --noEmit
+      - name: Start genuine isolated Solana validator
+        run: |
+          set -euo pipefail
+          curl -fsSL https://release.anza.xyz/stable/install -o /tmp/solana-owner-funded-install.sh
+          sh /tmp/solana-owner-funded-install.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Create test-only ledger and wait for local RPC
+        run: |
+          set -euo pipefail
+          solana-test-validator --reset --rpc-port 8899 --ticks-per-slot 8 --ledger /tmp/qa-owner-funded-ledger >/tmp/qa-owner-funded-validator.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 2 -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' http://127.0.0.1:8899/ | grep -q '"blockhash"'; then exit 0; fi
+            if ! kill -0 "$pid" 2>/dev/null; then tail -n 70 /tmp/qa-owner-funded-validator.log; exit 1; fi
+            sleep 2
+          done
+          tail -n 70 /tmp/qa-owner-funded-validator.log
+          exit 1
+      - name: Start real local Next.js owner dashboard (isolated from production)
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          mkdir -p "$SESSION_DIR" "$RECOVERY_DIR" "$USER_SETTINGS_DIR" "$TRADE_JOURNAL_DIR"
+          npm run dev -- --hostname 127.0.0.1 --port 3100 >/tmp/qa-owner-funded-next.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 90); do
+            if curl -fsS --max-time 4 http://127.0.0.1:3100/api/health | grep -q '"ok":true'; then exit 0; fi
+            if ! kill -0 "$pid" 2>/dev/null; then tail -n 80 /tmp/qa-owner-funded-next.log; exit 1; fi
+            sleep 2
+          done
+          tail -n 80 /tmp/qa-owner-funded-next.log
+          exit 1
+      - name: Browser owner action -> real HTTP -> finalized SOL transfer -> destination balance
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright install --with-deps chromium
+          ./node_modules/.bin/playwright test tests/e2e/dashboard-owner-funded-local-validator.spec.ts --project=chromium --workers=1 --retries=0
+          echo REAL_FUNDED_OWNER_DASHBOARD_CHAIN_PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: funded-owner-dashboard-receipt-${{ github.run_id }}
+          path: |
+            bot/test-results/
+            bot/playwright-report/
+            /tmp/qa-owner-funded-validator.log
+            /tmp/qa-owner-funded-next.log
+          if-no-files-found: ignore
