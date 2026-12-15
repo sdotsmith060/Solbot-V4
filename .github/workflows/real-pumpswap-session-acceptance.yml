@@ -66,6 +66,7 @@ jobs:
             --clone ADyA8hdefvWN2dbGGWFotbzWxrAvLW83WG6QCVXvJKqw \
             --clone C2aFPdENg4A2HQsmrd5rTw5TaYBX5Ku887cWjbFKtZpw \
             --clone 5PHirr8joyTMp9JMm6nW7hNDVyEYdkzDqazxPD7RaTjx \
+            --clone C2aFPdENg4A2HQsmrd5rTw5TaYBX5Ku887cWjbFKtZpw \
             >/tmp/real-session-local/validator.log 2>&1 &
           echo "$!" > /tmp/real-session-local/pid
           for i in $(seq 1 100); do
