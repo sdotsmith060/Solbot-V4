@@ -1,0 +1,83 @@
+name: Dashboard controls acceptance - browser and API (no broadcast)
+on:
+  push:
+    branches: [qa-dashboard-control-2026-12-15]
+    paths: ['.github/workflows/qa-dashboard-control-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dashboard-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      RPC_URL: 'http://127.0.0.1:1'
+      JITO_ENABLED: 'false'
+      AUTO_SWEEP_ENABLED: 'false'
+      RECOVERY_MONITOR_ENABLED: 'false'
+      SESSION_AUTH_SECRET: 'dashboard-browser-qa-local-nonproduction-signing-secret-2026'
+      SESSION_ENCRYPTION_KEY: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+      NEXT_TELEMETRY_DISABLED: '1'
+      PLAYWRIGHT_HTML_OPEN: 'never'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c26bd5b5cf425c61be5db8fb34d33b9d6fc86377
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact source dependencies and assert source commit
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'c26bd5b5cf425c61be5db8fb34d33b9d6fc86377'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Typecheck dashboard, API and trading worker (no broadcast)
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+      - name: Validate real API contracts, ownership, status and existing dashboard tests
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent --runTestsByPath \
+            tests/unit/session-control-truth.test.ts \
+            tests/unit/session-event-authorization.test.ts \
+            tests/unit/session-events.test.ts \
+            tests/unit/wallet-balance-api-truth.test.ts \
+            tests/unit/volume-dashboard-hook-order.test.ts \
+            tests/unit/dashboard-launch-request-safety.test.ts \
+            tests/unit/session-create-input-safety.test.ts
+      - name: Build exact Next.js dashboard from reviewed commit
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          npm run build
+          echo DASHBOARD_NEXT_PRODUCTION_BUILD_PASS
+      - name: Install local Chromium for actual browser tests
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Exercise real Next.js dashboard controls in a headless browser
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test tests/e2e/dashboard-control-connection.spec.ts --project=chromium --workers=1
+          echo DASHBOARD_BROWSER_CONTROLS_PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dashboard-controls-acceptance-${{ github.run_id }}
+          path: |
+            bot/test-results/
+            bot/playwright-report/
+          if-no-files-found: ignore
