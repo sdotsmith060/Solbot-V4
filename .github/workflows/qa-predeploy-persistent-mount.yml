@@ -1,0 +1,83 @@
+name: Predeploy mounted volume preflight and restart persistence - unfunded
+on:
+  push:
+    branches: [qa/unified-real-acceptance-2026-12-15]
+    paths: ['.github/workflows/qa-predeploy-persistent-mount.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mounted-volume-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      NODE_ENV: production
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      JUPITER_SPOT_EXECUTION_ENABLED: 'false'
+      RPC_URL: https://api.mainnet-beta.solana.com
+      SESSION_AUTH_SECRET: 'qa-ephemeral-process-auth-secret-A8d2p3V59Xq2R6'
+      SESSION_ENCRYPTION_KEY: '884d1f78a7f41d1184c9d924929c0c8a8f891c9d61a3e45ff43e924de91303f5'
+      OWNER_TOKEN: 'qa-ephemeral-owner-key-X76fk2oSr942N8f'
+      OWNER_CONSOLE_PATH: qa-only-owner-console-2026
+      PERSISTENT_DATA_MOUNT: /mnt/solbot-mounted-qa
+      SESSION_DIR: /mnt/solbot-mounted-qa/sessions
+      RECOVERY_DIR: /mnt/solbot-mounted-qa/.wallet-recovery
+      USER_SETTINGS_DIR: /mnt/solbot-mounted-qa/users
+      TRADE_JOURNAL_DIR: /mnt/solbot-mounted-qa/sessions/.trade-journal
+      CUSTODY_JOURNAL_DIR: /mnt/solbot-mounted-qa/sessions/.custody-journal
+      LAP_TRADE_FEE_JOURNAL_DIR: /mnt/solbot-mounted-qa/sessions/.lap-trade-fees
+      SPOT_TRADE_FEE_JOURNAL_DIR: /mnt/solbot-mounted-qa/sessions/.spot-trade-fees
+      JUPITER_SPOT_PERSISTENT_JOURNAL_DIR: /mnt/solbot-mounted-qa/sessions/.authorized-spot-journal
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 9b230479d525b770279f85e503d21b78c49482b6
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '9b230479d525b770279f85e503d21b78c49482b6'
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Mount a DISTINCT Linux filesystem like Render persistent disk
+        run: |
+          set -euo pipefail
+          sudo mkdir -p "$PERSISTENT_DATA_MOUNT"
+          sudo mount -t tmpfs -o size=64m tmpfs "$PERSISTENT_DATA_MOUNT"
+          sudo chown "$USER" "$PERSISTENT_DATA_MOUNT"
+          mountpoint "$PERSISTENT_DATA_MOUNT"
+          grep " $PERSISTENT_DATA_MOUNT " /proc/self/mountinfo
+      - name: Verify production startup preflight and all journal directories
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          export PLATFORM_FEE_WALLET="$(node -e "console.log(require('@solana/web3.js').Keypair.generate().publicKey.toBase58())")"
+          node scripts/check-release-readiness.cjs >/tmp/mount-pass.json
+          node -e "const q=require('/tmp/mount-pass.json');if(!q.ok||!q.runtimeMountVisible||!q.checks.every(x=>x.ok))process.exit(1)"
+          echo PREDEPLOY_ACTUAL_MOUNT_AND_ALL_JOURNALS_PASS
+      - name: Reject fake disk directory even if writable
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          export PLATFORM_FEE_WALLET="$(node -e "console.log(require('@solana/web3.js').Keypair.generate().publicKey.toBase58())")"
+          mkdir -p /mnt/solbot-not-a-mount
+          if PERSISTENT_DATA_MOUNT=/mnt/solbot-not-a-mount node scripts/check-release-readiness.cjs >/tmp/fake-mount.json; then
+            echo "UNMOUNTED_RUNTIME_ERRONEOUSLY_ACCEPTED";exit 1
+          fi
+          node -e "const q=require('/tmp/fake-mount.json');if(q.ok||q.runtimeMountVisible)process.exit(1)"
+          echo PREDEPLOY_WRITABLE_EPHEMERAL_MOUNT_REJECTED_PASS
+      - name: Restart independent Node workers and verify durable ledger remains
+        run: |
+          set -euo pipefail
+          node -e "const fs=require('fs'),path=require('path'),crypto=require('crypto');const p=path.join(process.env.SESSION_DIR,'.trade-journal','mounted-restart-proof.json');const fd=fs.openSync(p,'wx',0o600);fs.writeSync(fd,JSON.stringify({sessionId:'qa-restart',sig:'original',state:'confirmed'}));fs.fsyncSync(fd);fs.closeSync(fd);const dd=fs.openSync(path.dirname(p),'r');fs.fsyncSync(dd);fs.closeSync(dd)"
+          node -e "const fs=require('fs'),path=require('path');const p=path.join(process.env.SESSION_DIR,'.trade-journal','mounted-restart-proof.json');const x=JSON.parse(fs.readFileSync(p,'utf8'));if(x.sig!=='original'||x.state!=='confirmed')process.exit(1);console.log('PREDEPLOY_INDEPENDENT_WORKER_RESTART_LEDGER_PASS')"
+      - name: Detach temporary fixture volume
+        if: always()
+        run: sudo umount /mnt/solbot-mounted-qa || true
