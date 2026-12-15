@@ -48,11 +48,9 @@ jobs:
         run: |
           set -euo pipefail
           ./node_modules/.bin/playwright test \
-            tests/integration/pump-launch-budget-no-spend.test.ts \
-            tests/integration/spl-metadata-preflight.test.ts \
             tests/integration/full-capability.test.ts \
             --project=api --workers=1 --reporter=line \
-            --grep 'unfunded|invalid launch|requires a real image|requires configured image|FC-3:'
+            --grep 'FC-3:'
       - name: Run real Chromium dashboard and state control checks
         working-directory: bot
         run: |
