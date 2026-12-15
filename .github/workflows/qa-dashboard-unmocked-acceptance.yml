@@ -1,0 +1,61 @@
+name: Dashboard -> actual API -> real worker acceptance (no chain transactions)
+on:
+  push:
+    branches: [qa-dashboard-unmocked-2026-12-15]
+    paths: ['.github/workflows/qa-dashboard-unmocked-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dashboard-real-backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      RPC_URL: 'http://127.0.0.1:1'
+      JITO_ENABLED: 'false'
+      AUTO_SWEEP_ENABLED: 'false'
+      RECOVERY_MONITOR_ENABLED: 'false'
+      SESSION_AUTH_SECRET: 'dashboard-browser-qa-local-nonproduction-signing-secret-2026'
+      SESSION_ENCRYPTION_KEY: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+      NEXT_TELEMETRY_DISABLED: '1'
+      PLAYWRIGHT_HTML_OPEN: 'never'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: a05745278b027b8177803c068a8f5381c48a2c72
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify actual commit and install application + real subprocess
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'a05745278b027b8177803c068a8f5381c48a2c72'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+      - name: Install Chromium for live browser to actual Next.js HTTP server
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: End-to-end real HTTP + session file + child PID and SSE tests
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test tests/e2e/dashboard-real-backend.spec.ts --project=chromium --workers=1
+          echo REAL_DASHBOARD_BACKEND_ACCEPTANCE_PASSED
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dashboard-unmocked-acceptance-${{ github.run_id }}
+          path: |
+            bot/test-results/
+            bot/playwright-report/
+          if-no-files-found: ignore
