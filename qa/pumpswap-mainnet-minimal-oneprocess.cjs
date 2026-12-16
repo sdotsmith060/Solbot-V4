@@ -6,9 +6,10 @@ const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('n
 const r=createRequire(path.join(process.cwd(),'bot/src/package.json'));
 process.env.TS_NODE_PROJECT=path.join(process.cwd(),'bot/src/tsconfig.json');
 r('ts-node/register/transpile-only');
-const {Connection,Keypair,PublicKey,TransactionMessage,VersionedTransaction}=r('@solana/web3.js');
+const {Connection,Keypair,PublicKey,SystemProgram,TransactionMessage,VersionedTransaction}=r('@solana/web3.js');
 const {
- createMint,createAssociatedTokenAccount,mintTo,getAssociatedTokenAddressSync,
+ MINT_SIZE,createInitializeMintInstruction,createAssociatedTokenAccountIdempotentInstruction,
+ createMintToInstruction,getAssociatedTokenAddressSync,
  getAccount,NATIVE_MINT,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,createCloseAccountInstruction
 }=r('@solana/spl-token');
 const {OnlinePumpAmmSdk,PUMP_AMM_SDK}=r('@pump-fun/pump-swap-sdk');
@@ -42,12 +43,12 @@ async function final(conn,sig){
   await pause(900);
  }err('ORIGINAL_TRANSACTION_OUTCOME_UNKNOWN_'+sig);
 }
-async function submit(conn,owner,ixs,name){
+async function submit(conn,owner,ixs,name,extraSigners=[]){
  const {blockhash}=await conn.getLatestBlockhash('confirmed');
  const tx=new VersionedTransaction(new TransactionMessage({
   payerKey:owner.publicKey,recentBlockhash:blockhash,instructions:ixs
  }).compileToV0Message());
- tx.sign([owner]);
+ tx.sign([owner,...extraSigners]);
  verifySignedVersionedTransaction(tx);
  chk(tx.serialize().length<=1232,'SIGNED_PACKET_TOO_LARGE_'+name);
  const sim=await conn.simulateTransaction(tx,{sigVerify:true,commitment:'confirmed'});
@@ -101,10 +102,25 @@ async function main(){
   buyLamports:BUY,mintRentLamports:rentMint,tokenAccountRentLamports:rentAta,
   estimatedPoolRentLamports:rentPool,canProceed:start>=necessary});
  chk(start>=necessary,'PUMPSWAP_UNDERFUNDED_NO_POOL_OR_MINT_CREATED');
- const mint=await createMint(conn,owner,owner.publicKey,null,6);
- log('PUMPSWAP_MINT_CREATED',{mint:mint.toBase58()});
- const baseAta=await createAssociatedTokenAccount(conn,owner,mint,owner.publicKey);
- await mintTo(conn,owner,mint,baseAta,owner,100_000_000_000n);
+ // Keep original signed mint creation and owner-ATA funding as explicit,
+ // locally pre-simulated, journaled transactions. No legacy duplicate RPC
+ // preflight, no fresh signing after an uncertain original send.
+ const mintSigner=Keypair.generate();
+ const mint=mintSigner.publicKey;
+ const mintSig=await submit(conn,owner,[
+  SystemProgram.createAccount({
+   fromPubkey:owner.publicKey,newAccountPubkey:mint,
+   lamports:rentMint,space:MINT_SIZE,programId:TOKEN_PROGRAM_ID
+  }),
+  createInitializeMintInstruction(mint,6,owner.publicKey,null)
+ ],'mint_create',[mintSigner]);
+ log('PUMPSWAP_MINT_CREATED',{mint:mint.toBase58(),signature:mintSig});
+ const baseAta=getAssociatedTokenAddressSync(mint,owner.publicKey,false,TOKEN_PROGRAM_ID);
+ await submit(conn,owner,[
+  createAssociatedTokenAccountIdempotentInstruction(
+   owner.publicKey,baseAta,owner.publicKey,mint,TOKEN_PROGRAM_ID),
+  createMintToInstruction(mint,baseAta,owner.publicKey,100_000_000_000n)
+ ],'mint_funding');
  const created=await buildVerifiedPumpSwapDirectPool({
   connection:conn,owner,baseMint:mint,baseUnits:20_000_000_000n,
   solLamports:BigInt(LIQUIDITY),poolIndex:0,
