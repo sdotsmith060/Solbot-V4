@@ -40,7 +40,7 @@ jobs:
               const r=await fetch(q,{signal:AbortSignal.timeout(12000)});
               if(!r.ok)throw Error('RAYDIUM_MARKET_HTTP_'+r.status);
               const j=await r.json();
-              const pools=j.data?.data?.data||[];
+              const pools=Array.isArray(j.data?.data)?j.data.data:Array.isArray(j.data?.data?.data)?j.data.data.data:[];
               for(const p of pools){
                 if(![CPMM,AMM].includes(p.programId))continue;
                 if(![a,b].includes(p.mintA?.address)||![a,b].includes(p.mintB?.address))continue;
