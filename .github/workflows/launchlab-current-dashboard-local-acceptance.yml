@@ -1,0 +1,90 @@
+name: Current LaunchLab dashboard creation and worker - real BPF no SOL
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/launchlab-current-dashboard-local-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  launchlab-real-dashboard-worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      LOCAL_RPC_URL: 'http://127.0.0.1:8899'
+      SOURCE_RPC_URL: 'https://api.mainnet-beta.solana.com'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Record actual integration SHA and install pinned libraries
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          node --check qa/real-launchlab-dashboard-worker.cjs
+      - name: Install real Solana validator
+        run: |
+          set -euo pipefail
+          curl -fsSL https://release.anza.xyz/stable/install -o /tmp/agave-launchlab.sh
+          sh /tmp/agave-launchlab.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Boot real LaunchLab and Metaplex BPF on isolated validator
+        run: |
+          set -euo pipefail
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          test "$LOCAL_RPC_URL" = 'http://127.0.0.1:8899'
+          mkdir -p /tmp/launchlab-dashboard-local
+          solana-test-validator --reset --rpc-port 8899 \
+            --ledger /tmp/launchlab-dashboard-local/ledger \
+            --url "$SOURCE_RPC_URL" \
+            --clone-upgradeable-program LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj \
+            --clone-upgradeable-program metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s \
+            --clone 6s1xP3hpbAfFoNtUNF8mfHsjr2Bd97JxFJRWLbL6aHuX \
+            --clone 4Bu96XjU84XjPDSpveTVf6LYGCkfW5FK7SNkREWcEfV4 \
+            > /tmp/launchlab-dashboard-local/validator.log 2>&1 &
+          echo $! >/tmp/launchlab-dashboard-local/pid
+          for i in $(seq 1 100); do
+            if curl -fsS --max-time 2 -H 'content-type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' \
+              http://127.0.0.1:8899/ | grep -q '"blockhash"'; then
+              echo REAL_LAUNCHLAB_BPF_LOCAL_READY
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/launchlab-dashboard-local/pid)" 2>/dev/null; then
+              tail -n 70 /tmp/launchlab-dashboard-local/validator.log
+              exit 1
+            fi
+            sleep 3
+          done
+          tail -n 70 /tmp/launchlab-dashboard-local/validator.log
+          exit 1
+      - name: Validate original dashboard API create and real worker trade recovery end-to-end
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          node qa/real-launchlab-dashboard-worker.cjs 2>&1 | tee /tmp/launchlab-dashboard-local/results.log
+          grep -q '^REAL_LAUNCHLAB_DASHBOARD_TO_WORKER_FINALIZED_PASS=' /tmp/launchlab-dashboard-local/results.log
+      - name: Save real BPF / UI handoff evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launchlab-dashboard-real-bpf-${{ github.run_id }}
+          path: |
+            /tmp/launchlab-dashboard-local/results.log
+            /tmp/launchlab-dashboard-local/validator.log
+          retention-days: 14
+          if-no-files-found: warn
