@@ -48,6 +48,7 @@ jobs:
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
       # Also verifies the original new-session ID appears on recovery page,
       # using same cookie-authenticated real GET API; do not mock session listing.
+      # Current source reports exact session-list omission reason without secrets.
       - name: Run real Next browser routes, launch, control and handoff tests
         working-directory: bot
         run: |
