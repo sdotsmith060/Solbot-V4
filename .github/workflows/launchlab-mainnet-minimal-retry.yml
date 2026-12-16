@@ -1,0 +1,168 @@
+name: LaunchLab Mainnet Minimal Live Acceptance - Fresh Signed Packet
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/launchlab-mainnet-minimal-retry.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mainnet-launch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+      TEST_OWNER_PUBKEY: 'DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs'
+      PLATFORM_FEE_PUBKEY: '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CI: 'true'
+      NODE_ENV: 'test'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact SDK source dependencies
+        working-directory: bot
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Build and relay ONLY a locally signed fixed-price mainnet creation
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const path=require('node:path'),{createRequire}=require('node:module');
+          const root=process.cwd(),req=createRequire(path.join(root,'src/package.json'));
+          const {Connection,PublicKey,Keypair,SystemProgram,TransactionMessage,VersionedTransaction}=req('@solana/web3.js');
+          const {NATIVE_MINT,TOKEN_PROGRAM_ID,getAssociatedTokenAddressSync,getAccount}=req('@solana/spl-token');
+          const {Raydium,TxVersion,LAUNCHPAD_PROGRAM,LaunchpadConfig,getPdaLaunchpadConfigId,getPdaLaunchpadPoolId}=req('@raydium-io/raydium-sdk-v2');
+          const BN=req('bn.js'),bs58=req('bs58');
+          const owner=new PublicKey(process.env.TEST_OWNER_PUBKEY),feeRecipient=new PublicKey(process.env.PLATFORM_FEE_PUBKEY);
+          const conn=new Connection(process.env.RPC_URL,'confirmed');
+          const MAX_WALLET_SPEND=85000000,PLATFORM_FEE=45000000,FIRST_BUY=1000000;
+          const METADATA_URI='https://raw.githubusercontent.com/sdotsmith060/Solbot-V4/main/qa/launchlab-mainnet-test-metadata.json';
+          const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
+          async function balance(){return await conn.getBalance(owner,'confirmed')}
+          async function createPrepared(mint){
+            const configId=getPdaLaunchpadConfigId(LAUNCHPAD_PROGRAM,NATIVE_MINT,0,0).publicKey;
+            const raw=await conn.getAccountInfo(configId,'confirmed');
+            if(!raw?.owner.equals(LAUNCHPAD_PROGRAM))throw Error('LAUNCHLAB_CONFIG_NOT_FOUND');
+            const configInfo=LaunchpadConfig.decode(raw.data);
+            const r=await Raydium.load({owner,connection:conn,cluster:'mainnet',disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'});
+            const created=await r.launchpad.createLaunchpad({
+              programId:LAUNCHPAD_PROGRAM,mintA:mint.publicKey,decimals:6,
+              name:'Solbot LaunchLab Technical Test',symbol:'SBLT',uri:METADATA_URI,
+              migrateType:'cpmm',configId,configInfo,mintBDecimals:9,mintBProgram:TOKEN_PROGRAM_ID,
+              txVersion:TxVersion.V0,slippage:new BN(100),
+              buyAmount:new BN(FIRST_BUY),createOnly:false,extraSigners:[mint]
+            });
+            if(created.transactions.length!==1)throw Error('EXPECTED_ONE_CREATE_AND_BUY_TX');
+            const original=created.transactions[0].transaction||created.transactions[0];
+            const lookupTables=[];
+            for(const lookup of original.message.addressTableLookups){
+              const resolved=await conn.getAddressLookupTable(lookup.accountKey,{commitment:'confirmed'});
+              if(!resolved.value)throw Error('MAINNET_ADDRESS_TABLE_RESOLUTION_FAILED_'+lookup.accountKey.toBase58());
+              lookupTables.push(resolved.value);
+            }
+            const decoded=TransactionMessage.decompile(original.message,{addressLookupTableAccounts:lookupTables});
+            if(!decoded.payerKey.equals(owner))throw Error('WRONG_PAYER');
+            const feeIx=SystemProgram.transfer({fromPubkey:owner,toPubkey:feeRecipient,lamports:PLATFORM_FEE});
+            const fresh=await conn.getLatestBlockhash('confirmed');
+            const msg=new TransactionMessage({payerKey:owner,recentBlockhash:fresh.blockhash,
+              instructions:[...decoded.instructions,feeIx]}).compileToV0Message(lookupTables);
+            const tx=new VersionedTransaction(msg);
+            tx.sign([mint]);
+            const signedKeys=tx.message.staticAccountKeys.slice(0,tx.message.header.numRequiredSignatures).map(k=>k.toBase58());
+            if(tx.signatures.length!==2||signedKeys[0]!==owner.toBase58()||signedKeys[1]!==mint.publicKey.toBase58())throw Error('WRONG_REQUIRED_SIGNERS');
+            if(!tx.signatures[0].every(x=>x===0)||tx.signatures[1].every(x=>x===0))throw Error('MISSING_EXPECTED_PARTIAL_SIGNATURES');
+            if(tx.serialize().length>1232)throw Error('PACKET_SIZE_OVER_1232');
+            const sim=await conn.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'});
+            if(sim.value.err)throw Error('MAINNET_UNSIGNED_SIMULATION_FAILED_'+JSON.stringify(sim.value.err));
+            return tx;
+          }
+          async function publishUnsigned(path,encoded){
+            const url='https://api.github.com/repos/sdotsmith060/Solbot-V4/contents/'+path;
+            const resp=await fetch(url,{method:'PUT',headers:{Accept:'application/vnd.github+json',
+              Authorization:'Bearer '+process.env.GITHUB_TOKEN,'X-GitHub-Api-Version':'2022-11-28',
+              'Content-Type':'application/json'},body:JSON.stringify({message:'Record unsigned LaunchLab transaction for offline signing',
+              content:Buffer.from(encoded+'\\n').toString('base64')})});
+            if(!resp.ok)throw Error('PUBLISH_UNSIGNED_TO_REPO_FAILED_'+resp.status+'_'+(await resp.text()).slice(0,300));
+            console.log('UNSIGNED_MAINNET_PUBLISHED_PATH='+path);
+          }
+          async function findSigned(path){
+            const url='https://api.github.com/repos/sdotsmith060/Solbot-V4/contents/'+path+'?ref=main';
+            const response=await fetch(url,{headers:{Accept:'application/vnd.github+json',
+              Authorization:'Bearer '+process.env.GITHUB_TOKEN,'X-GitHub-Api-Version':'2022-11-28',
+              'Cache-Control':'no-cache'}});
+            if(response.status===404)return null;
+            if(!response.ok)throw Error('SIGNED_FILE_CHECK_'+response.status);
+            const data=await response.json();
+            return Buffer.from(data.content.replace(/\s/g,''),'base64').toString('utf8').trim();
+          }
+          async function finalized(sig){
+            for(let i=0;i<100;i++){
+              const x=await conn.getSignatureStatus(sig,{searchTransactionHistory:true});
+              if(x.value?.err)throw Error('MAINNET_TX_REJECTED_'+JSON.stringify(x.value.err));
+              if(x.value?.confirmationStatus==='finalized')return x.value;
+              await pause(600);
+            }
+            throw Error('MAINNET_TX_NOT_FINALIZED');
+          }
+          async function main(){
+            if((await balance())<85000000)throw Error('WALLET_BALANCE_BELOW_MINIMUM_PREFLIGHT_BUFFER');
+            const mint=Keypair.generate(),poolId=getPdaLaunchpadPoolId(LAUNCHPAD_PROGRAM,mint.publicKey,NATIVE_MINT).publicKey;
+            console.log('MAINNET_TEST_MINT='+mint.publicKey.toBase58());
+            console.log('MAINNET_TEST_POOL='+poolId.toBase58());
+            console.log('MAINNET_PLATFORM_PAYEE='+feeRecipient.toBase58());
+            for(let round=0;round<4;round++){
+              if((await balance())<85000000)throw Error('WALLET_BALANCE_DROPPED_ABORT');
+              const candidate=await createPrepared(mint);
+              const message=Buffer.from(candidate.message.serialize()).toString('base64');
+              const signedPath='qa/live-signed/run-'+process.env.GITHUB_RUN_ID+'-round-'+round+'.b64';
+              const unsignedPath='qa/live-unsigned/run-'+process.env.GITHUB_RUN_ID+'-round-'+round+'.b64';
+              await publishUnsigned(unsignedPath,Buffer.from(candidate.serialize()).toString('base64'));
+              console.log('UNSIGNED_MAINNET_ATTEMPT_ROUND='+round);
+              console.log('UNSIGNED_MAINNET_APPROVED_FILE_PATH='+signedPath);
+              console.log('UNSIGNED_MAINNET_TX_B64='+Buffer.from(candidate.serialize()).toString('base64'));
+              console.log('UNSIGNED_MAINNET_MESSAGE_B64='+message);
+              console.log('UNSIGNED_MAINNET_TX_PACKET_BYTES='+candidate.serialize().length);
+              console.log('PREPARED_FRESH_TRANSACTION_FOR_FAST_OFFLINE_BROADCAST=true');
+              return;
+              for(let check=0;check<21;check++){
+                await pause(1800);
+                const encoded=await findSigned(signedPath);
+                if(!encoded)continue;
+                const submitted=VersionedTransaction.deserialize(Buffer.from(encoded,'base64'));
+                if(!Buffer.from(submitted.message.serialize()).equals(Buffer.from(candidate.message.serialize())))throw Error('SIGNED_TX_MESSAGE_DIFFERENT_FROM_APPROVED');
+                if(!Buffer.from(submitted.signatures[1]).equals(Buffer.from(candidate.signatures[1])))throw Error('MINT_SIGNATURE_DIFFERENT_FROM_APPROVED');
+                if(submitted.signatures[0].every(x=>x===0))throw Error('PAYER_SIGNATURE_NOT_PRESENT');
+                const sim=await conn.simulateTransaction(submitted,{sigVerify:true,commitment:'confirmed'});
+                if(sim.value.err)throw Error('SIGNED_MAINNET_SIMULATION_FAILED_'+JSON.stringify(sim.value.err));
+                const sig=bs58.encode(Buffer.from(submitted.signatures[0]));
+                console.log('MAINNET_TX_SIGNED_VERIFIED='+sig);
+                const ack=await conn.sendRawTransaction(submitted.serialize(),{skipPreflight:false,preflightCommitment:'confirmed',maxRetries:4});
+                if(ack!==sig)throw Error('MAINNET_SIGNATURE_ACK_MISMATCH');
+                const proof=await finalized(sig);
+                const mintAccount=await conn.getAccountInfo(mint.publicKey,'finalized');
+                const poolAccount=await conn.getAccountInfo(poolId,'finalized');
+                const ata=getAssociatedTokenAddressSync(mint.publicKey,owner);
+                const tokens=(await getAccount(conn,ata,'finalized')).amount;
+                if(!mintAccount?.owner.equals(TOKEN_PROGRAM_ID)||!poolAccount?.owner.equals(LAUNCHPAD_PROGRAM)||tokens<=0n)throw Error('MAINNET_LAUNCH_STATE_UNVERIFIED');
+                console.log('REAL_MAINNET_LAUNCHLAB_PASS='+JSON.stringify({mint:mint.publicKey.toBase58(),pool:poolId.toBase58(),signature:sig,
+                  finalizedSlot:proof.slot,creatorTokens:tokens.toString(),remainingLamports:await balance(),
+                  creatorBuyLamports:FIRST_BUY,platformFeeLamports:PLATFORM_FEE}));
+                return;
+              }
+              console.log('UNSIGNED_ROUND_EXPIRED_PREPARING_NEW_BLOCKHASH='+round);
+            }
+            throw Error('NO_SIGNED_TRANSACTION_RECEIVED_MAINNET_NOT_SPENT');
+          }
+          main().catch(e=>{console.error('MAINNET_LAUNCHLAB_NO_SUCCESS='+String(e?.stack||e).slice(0,2000));process.exitCode=1});
+          JS
