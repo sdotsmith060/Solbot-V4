@@ -1,8 +1,5 @@
 name: PumpSwap one-shot full mainnet acceptance (manual only)
 on:
-  push:
-    branches: [main]
-    paths: ['qa/pumpswap-real-funded-run-once-2026-12-16.request']
   workflow_dispatch:
     inputs:
       authorization:
@@ -27,7 +24,7 @@ jobs:
       NODE_ENV: 'test'
       RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
       SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
-      PUMPSWAP_MAINNET_AUTHORIZATION: ${{ inputs.authorization || 'ONE_PUMPSWAP_POOL_AND_RECOVERY' }}
+      PUMPSWAP_MAINNET_AUTHORIZATION: ${{ inputs.authorization }}
     steps:
       - uses: actions/checkout@v4
         with:
