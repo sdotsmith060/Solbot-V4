@@ -1,0 +1,126 @@
+name: Verify current payee SOL balance and subsequent transactions (read only)
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/payee-wallet-current-sol-audit.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - name: Check current payee wallet on Helius and reconcile transactions
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const rpcUrl=process.env.RPC_URL||'';
+          if(!rpcUrl || new URL(rpcUrl).hostname!=='mainnet.helius-rpc.com')
+            throw new Error('HELIUS_RPC_URL_2_MISSING');
+          const payee='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
+          const feeSigs={
+            buy:'3AroLRBamVxxUdQjMhz1Nys774h9K8bBJXc2vrT3WR7BEnoVrEmQgq9eHrZmR1Vf7Vm7EfmGESGxkgTTPygLDABB',
+            sell:'3JyNk2i3NNM7LKE7tM5SQJSDFRi4CCzxWqtGRMAJ9HfjvNEVzBSoJqw7SKvE5oy3ujw4ycnRNjDYvBLT6gUyxkSL'
+          };
+          const baseFeeSlot=482085445,previousBalance=160864334;
+          let rid=0;
+          async function rpc(method,params){
+            for(let attempt=0;attempt<4;attempt++){
+              const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),12000);
+              try{
+                const resp=await fetch(rpcUrl,{
+                  method:'POST',headers:{'content-type':'application/json'},
+                  body:JSON.stringify({jsonrpc:'2.0',id:++rid,method,params}),signal:ac.signal
+                });
+                const data=await resp.json();
+                if(resp.ok&&!data.error)return data.result;
+                const msg='HTTP_'+resp.status+'_RPC_'+(data.error?.code||'unknown');
+                if(attempt===3||!(resp.status===429||resp.status>=500||data.error?.code===429))
+                  throw Error(method+'_'+msg);
+              }finally{clearTimeout(timer)}
+              await new Promise(r=>setTimeout(r,400*(attempt+1)));
+            }
+          }
+          function acctDelta(tx){
+            const keys=tx?.transaction?.message?.accountKeys||[];
+            const index=keys.findIndex(x=>(typeof x==='string'?x:x.pubkey)===payee);
+            if(index<0||!tx.meta)return null;
+            const before=tx.meta.preBalances[index],after=tx.meta.postBalances[index];
+            return {beforeLamports:before,afterLamports:after,deltaLamports:after-before};
+          }
+          (async()=>{
+            const [final,confirmed,accountInfo]=await Promise.all([
+              rpc('getBalance',[payee,{commitment:'finalized'}]),
+              rpc('getBalance',[payee,{commitment:'confirmed'}]),
+              rpc('getAccountInfo',[payee,{encoding:'base64',commitment:'finalized'}])
+            ]);
+            console.log('PAYEE_CURRENT_CHAIN_BALANCE='+JSON.stringify({
+              address:payee,checkedAtUtc:new Date().toISOString(),
+              finalizedLamports:final.value,finalizedSol:final.value/1e9,
+              confirmedLamports:confirmed.value,confirmedSol:confirmed.value/1e9,
+              previousVerifiedLamports:previousBalance,
+              changeSincePreviousAuditLamports:final.value-previousBalance,
+              accountExists:Boolean(accountInfo.value),
+              accountOwnerProgram:accountInfo.value?.owner||null,
+              contextSlot:final.context.slot
+            }));
+            for(const [name,signature] of Object.entries(feeSigs)){
+              const t=await rpc('getTransaction',[signature,{
+                encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0
+              }]);
+              if(!t||t.meta?.err!==null)throw Error('PAST_FEE_TRANSACTION_NOT_FINALIZED_'+name);
+              const delta=acctDelta(t);
+              if(!delta)throw Error('PAYEE_NOT_IN_FEE_TRANSACTION_'+name);
+              console.log('PAYEE_FEE_CHAIN_PROOF_'+name.toUpperCase()+'='+JSON.stringify({
+                signature,slot:t.slot,blockTime:t.blockTime,
+                ...delta,valid:true
+              }));
+            }
+            const all=[];
+            let before;
+            for(let p=0;p<3;p++){
+              const param={limit:100,...(before?{before}:{})};
+              const page=await rpc('getSignaturesForAddress',[payee,param,'finalized']);
+              if(!page?.length)break;
+              all.push(...page);
+              if(page.some(x=>x.slot<=baseFeeSlot))break;
+              before=page[page.length-1].signature;
+            }
+            const newer=all.filter(x=>x.slot>baseFeeSlot&&!x.err);
+            const olderSeen=all.some(x=>x.slot<=baseFeeSlot);
+            console.log('PAYEE_POST_FEE_ACTIVITY_SUMMARY='+JSON.stringify({
+              signaturesExamined:all.length,newerSignatures:newer.length,
+              reachedLastKnownFeeSlot:olderSeen,
+              newestSignature:newer[0]?.signature||null,newestSlot:newer[0]?.slot||null
+            }));
+            const changes=[];
+            for(const row of newer.slice().reverse().slice(0,45)){
+              const tx=await rpc('getTransaction',[row.signature,{
+                encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0
+              }]);
+              const delta=acctDelta(tx);
+              if(delta?.deltaLamports){
+                changes.push({
+                  signature:row.signature,slot:row.slot,
+                  blockTime:row.blockTime,err:row.err,
+                  ...delta,signer:tx.transaction.message.accountKeys.find(x=>x.signer)?.pubkey||null
+                });
+              }
+            }
+            console.log('PAYEE_POST_FEE_BALANCE_CHANGES='+JSON.stringify(changes));
+            console.log('PAYEE_READ_ONLY_AUDIT_PASS='+JSON.stringify({
+              address:payee,finalizedSol:final.value/1e9,
+              deltaLamportsSinceOldSnapshot:final.value-previousBalance,
+              postFeeBalanceChangingTransactionsFound:changes.length,
+              zeroBroadcast:true
+            }));
+          })().catch(error=>{
+            console.error('PAYEE_READ_ONLY_AUDIT_ERROR='+String(error.stack||error).slice(0,900));
+            process.exitCode=1;
+          });
+          JS
