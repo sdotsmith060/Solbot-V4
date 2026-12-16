@@ -19,6 +19,7 @@ jobs:
       PINATA_JWT: ''
       SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
       SESSION_AUTH_SECRET: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+      LAP_TRADE_FEE_JOURNAL_DIR: '${{ github.workspace }}/bot/.qa-lap-trade-fees'
     steps:
       - uses: actions/checkout@v4
         with:
