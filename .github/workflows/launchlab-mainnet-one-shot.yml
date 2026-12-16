@@ -65,11 +65,17 @@ jobs:
             });
             if(created.transactions.length!==1)throw Error('EXPECTED_ONE_CREATE_AND_BUY_TX');
             const original=created.transactions[0].transaction||created.transactions[0];
-            const decoded=TransactionMessage.decompile(original.message);
-            if(!decoded.payerKey.equals(owner)||original.message.addressTableLookups.length)throw Error('WRONG_PAYER_OR_UNVERIFIED_ALT');
+            const lookupTables=[];
+            for(const lookup of original.message.addressTableLookups){
+              const resolved=await conn.getAddressLookupTable(lookup.accountKey,{commitment:'confirmed'});
+              if(!resolved.value)throw Error('MAINNET_ADDRESS_TABLE_RESOLUTION_FAILED_'+lookup.accountKey.toBase58());
+              lookupTables.push(resolved.value);
+            }
+            const decoded=TransactionMessage.decompile(original.message,{addressLookupTableAccounts:lookupTables});
+            if(!decoded.payerKey.equals(owner))throw Error('WRONG_PAYER');
             const feeIx=SystemProgram.transfer({fromPubkey:owner,toPubkey:feeRecipient,lamports:PLATFORM_FEE});
             const msg=new TransactionMessage({payerKey:owner,recentBlockhash:decoded.recentBlockhash,
-              instructions:[...decoded.instructions,feeIx]}).compileToV0Message();
+              instructions:[...decoded.instructions,feeIx]}).compileToV0Message(lookupTables);
             const tx=new VersionedTransaction(msg);
             tx.sign([mint]);
             const signedKeys=tx.message.staticAccountKeys.slice(0,tx.message.header.numRequiredSignatures).map(k=>k.toBase58());
