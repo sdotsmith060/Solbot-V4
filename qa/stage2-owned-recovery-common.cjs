@@ -1,7 +1,7 @@
 'use strict';
 // Isolated real-mainnet QA: all signing keys derive from the existing funded
-// GitHub test signer, and the recovery destination is THAT SAME signer.
-// No customer addresses or production recovery destination are used.
+// GitHub test signer. Only platform-generated test wallets are eligible
+// for the 12-hour sweep to the explicitly configured platform payee.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {createRequire}=require('node:module');
 const root=path.join(process.cwd(),'bot');
@@ -9,7 +9,8 @@ const req=createRequire(path.join(root,'src/package.json'));
 const {Connection,Keypair,PublicKey,Transaction,SystemProgram}=req('@solana/web3.js');
 const bs58=req('bs58');
 function ensure(ok,msg){if(!ok)throw Error(msg);}
-ensure(process.env.STAGE2_QA_APPROVED==='FUNDED_OWNED_WALLETS_RETURN_TO_SOURCE',
+ensure(['FUNDED_OWNED_WALLETS_RETURN_TO_SOURCE',
+ 'RECOVER_EXISTING_FUNDED_WALLETS_TO_PAYEE'].includes(process.env.STAGE2_QA_APPROVED),
  'STAGE2_EXPLICIT_REAL_SOL_TEST_APPROVAL_REQUIRED');
 ensure(process.env.CI==='true'&&process.env.DRY_RUN==='false'&&
  process.env.NODE_ENV==='test','STAGE2_BOUNDED_TEST_ENV_REQUIRED');
@@ -46,7 +47,7 @@ for(const [k,v] of Object.entries({
  SPOT_TRADE_FEE_JOURNAL_DIR:path.join(base,'spot-fees'),
  JUPITER_SPOT_PERSISTENT_JOURNAL_DIR:path.join(base,'spot-operations'),
  PLATFORM_FEE_WALLET:'5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s',
- PLATFORM_RECOVERY_PAYEE_WALLET:owner.publicKey.toBase58(),
+ PLATFORM_RECOVERY_PAYEE_WALLET:'5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s',
  AUTO_SWEEP_ENABLED:'true',
  RECOVERY_CUSTODY_TRANSFERS_ENABLED:'true',
  RECOVERY_MONITOR_ENABLED:'false'
