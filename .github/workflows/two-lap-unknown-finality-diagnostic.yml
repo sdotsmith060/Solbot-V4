@@ -1,0 +1,92 @@
+name: Diagnose two-lap unknown signatures and balances - read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/two-lap-unknown-finality-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - name: Verify two unknown mainnet signatures and actual balances without signing
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const url=process.env.RPC_URL||'';
+          if(!url||new URL(url).hostname!=='mainnet.helius-rpc.com')throw Error('HELIUS_RPC_REQUIRED');
+          const wallet='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const payee='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
+          const usdc='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+          const signatures={
+            firstRunUnknownBuy:'53vTRkS5W4ccfErPnxo8dXMX3m4D1RsxQNkQPmKEGuxGFYUpWKiRePQCCMrhnfZdaUuyJedfUSSCQ6hsp4WqvdQV',
+            lap1Buy:'3Q4T1jEXuFh4SmMCB7sys9L7ipggiurmjsE7DDcyAFczrsrMRA4WBRiBwQhhHvvaVLQvLj97EkDFJUv1S57p1giC',
+            lap1BuyFee:'25TEQfAQEUxzzpa9CpfEvA1d2CA8EfJK2RJ168Q7ck1QEuyknsnoaeevQcwXmL4poU6PAkBRgaDvUqUGJwFMvyuS',
+            lap1Sell:'3aSjigcrPpFCdSGjMRYr7ZHX3F5Hb7GsFFVZMAkpebLHVbyWDNochqcN5RHBmjeFQzeLVJVuyBAQgSmu5SsfmrsB',
+            lap1SellFee:'DBarZmmDcqcFJACkaBC6Wv31htwFCU5Ng3Q3ofZApiwiJLJZoCwqFMdib6ZC9vPWtEw7v7eQDpyrMLmK3qyaGDF',
+            lap2Buy:'3fYEmyymTzUFiZVbKRw9p8Ni4bhK9G4qKWyeEguKHZK4W7b53cxzxFDQmu98yYZg2Zkb8ohsrvRcVcurJJhMiCEX',
+            lap2BuyFee:'3YXDvob8sCLc8LqyyFcseacmjqWGeQtnBwArimAtUuekntpm3s568bC3JutEwnqUPYaZajUCbXuF5dPsufF2WdhA',
+            lap2UnknownSell:'VCA7omv3z9E7ycQY78PNwhnAeEQn1mJe94giLv8qYv7LHB4vJuY7q3KAvZ894LaYvCSgi5v1VhVkYHjtRLX5asr'
+          };
+          let seq=0;
+          async function rpc(method,params){
+            let last;
+            for(let n=0;n<3;n++){
+              const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),12000);
+              try{
+                const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},
+                  body:JSON.stringify({jsonrpc:'2.0',id:++seq,method,params}),signal:ac.signal});
+                const j=await r.json();
+                if(!r.ok||j.error){
+                  last=method+'_HTTP_'+r.status+'_RPC_'+(j.error?.code||'unknown');
+                  if(n===2||!(r.status===429||r.status>=500||j.error?.code===429))throw Error(last);
+                } else return j.result;
+              }finally{clearTimeout(timer)}
+              await new Promise(r=>setTimeout(r,350*(n+1)));
+            }
+            throw Error(last||'RPC_UNAVAILABLE');
+          }
+          (async()=>{
+            const entries=Object.entries(signatures);
+            const [status,balance,received,accounts,height,history]=await Promise.all([
+              rpc('getSignatureStatuses',[entries.map(x=>x[1]),{searchTransactionHistory:true}]),
+              rpc('getBalance',[wallet,{commitment:'finalized'}]),
+              rpc('getBalance',[payee,{commitment:'finalized'}]),
+              rpc('getTokenAccountsByOwner',[wallet,{mint:usdc},{encoding:'jsonParsed',commitment:'finalized'}]),
+              rpc('getBlockHeight',[{commitment:'finalized'}]),
+              rpc('getSignaturesForAddress',[wallet,{limit:20,commitment:'finalized'}])
+            ]);
+            const units=accounts.value.reduce((sum,x)=>sum+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
+            const results={};
+            for(let i=0;i<entries.length;i++){
+              const [name,sig]=entries[i],s=status.value?.[i]||null;
+              let transaction=null;
+              try{
+                const tx=await rpc('getTransaction',[sig,{
+                  encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0
+                }]);
+                if(tx)transaction={slot:tx.slot,blockTime:tx.blockTime,
+                  err:tx.meta?.err||null,
+                  signedByWallet:tx.transaction.message.accountKeys.some(k=>k.pubkey===wallet&&k.signer),
+                  tokenChange:tx.meta?.postTokenBalances?.filter(k=>k.mint===usdc).map(k=>({
+                    owner:k.owner,units:k.uiTokenAmount?.amount})),feeLamports:tx.meta?.fee};
+              }catch(e){transaction={readError:String(e.message||e).slice(0,150)}}
+              results[name]={signature:sig,status:s?{
+                confirmationStatus:s.confirmationStatus,slot:s.slot,err:s.err}:null,
+                transaction};
+            }
+            console.log('TWO_LAP_ONCHAIN_OUTCOME='+JSON.stringify({
+              checkedAtUtc:new Date().toISOString(),finalizedBlockHeight:height,
+              walletSolLamports:balance.value,walletUsdcUnits:units.toString(),
+              payeeSolLamports:received.value,
+              recentWalletSignatures:history.slice(0,12).map(x=>({signature:x.signature,slot:x.slot,err:x.err})),
+              results,readOnly:true
+            }));
+            console.log('TWO_LAP_OUTCOME_READ_ONLY_AUDIT_PASS');
+          })().catch(e=>{console.error('TWO_LAP_OUTCOME_READ_ONLY_ERROR='+String(e.stack||e).slice(0,1000));process.exitCode=1});
+          JS
