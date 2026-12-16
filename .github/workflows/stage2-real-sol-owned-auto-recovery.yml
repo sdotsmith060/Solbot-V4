@@ -1,4 +1,4 @@
-name: STAGE 2 - REAL SOL funded generated wallet automatic 12h recovery
+name: STAGE 2 - REAL SOL recovery of existing generated wallets to platform payee
 on:
   push:
     branches: [main]
@@ -9,11 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       authorization:
-        description: 'Fund 3 generated QA wallets and 1 imported QA wallet, auto-recover generated to ORIGINAL funding wallet, then verify replay'
+        description: 'Recover 3 already-funded generated QA wallets to 5B payee; leave imported untouched automatically, then verify restart'
         type: choice
         required: true
         options:
-          - FUNDED_OWNED_WALLETS_RETURN_TO_SOURCE
+          - RECOVER_EXISTING_FUNDED_WALLETS_TO_PAYEE
 permissions:
   contents: read
 concurrency:
@@ -37,7 +37,7 @@ jobs:
           node --check qa/stage2-owned-recovery-common.cjs
           node --check qa/stage2-owned-recovery-run.cjs
           grep -q STAGE2_EXPLICIT_REAL_SOL_TEST_APPROVAL_REQUIRED qa/stage2-owned-recovery-common.cjs
-          grep -q STAGE2_PREVIOUS_RUN_FOUND_NO_REFUNDING qa/stage2-owned-recovery-run.cjs
+          grep -q STAGE2_EXISTING_WALLET_ACTIVITY_CHANGED_STOP qa/stage2-owned-recovery-run.cjs
           grep -q STAGE2_RESTART_DUPLICATE_SWEEP_DETECTED qa/stage2-owned-recovery-run.cjs
           echo STAGE2_REAL_SOL_TEST_SCRIPT_SOURCE_PASS_NO_SPEND
   real-recovery-route-load-no-spend:
@@ -93,7 +93,7 @@ jobs:
           })().catch(e=>{console.error(String(e.stack||e).slice(0,1600));process.exitCode=1});
           JS
   funded-automatic-recovery:
-    name: Real funding plus real mainnet production 12h sweep
+    name: Resume prior 0.006 SOL funding; auto-sweep three generated wallets to 5B
     needs: [qa-source-check, real-recovery-route-load-no-spend]
     if: github.event_name == 'workflow_dispatch'
     environment: Test
@@ -125,7 +125,7 @@ jobs:
       - name: Verify explicit real-SOL authorization and correct RPC
         run: |
           set -euo pipefail
-          test "$STAGE2_QA_APPROVED" = FUNDED_OWNED_WALLETS_RETURN_TO_SOURCE
+          test "$STAGE2_QA_APPROVED" = RECOVER_EXISTING_FUNDED_WALLETS_TO_PAYEE
           test "$DRY_RUN" = false
           test "$JITO_ENABLED" = false
           node -e "const u=process.env.RPC_URL;if(!u||new URL(u).hostname!=='mainnet.helius-rpc.com')throw Error('HELIUS_MAINNET_REQUIRED');console.log('STAGE2_TEST_WALLET_REAL_MAINNET_AUTHORIZED')"
@@ -136,11 +136,11 @@ jobs:
           npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
           node --check qa-home/qa/stage2-owned-recovery-common.cjs
           node --check qa-home/qa/stage2-owned-recovery-run.cjs
-      - name: Fund actual QA generated admin trading holder and imported wallets
+      - name: Reconcile original funded wallets and establish recovery eligibility - NO NEW FUNDING
         run: |
           set -euo pipefail
-          node qa-home/qa/stage2-owned-recovery-run.cjs fund 2>&1 | tee /tmp/stage2-funded.log
-          grep -q '^STAGE2_REAL_MAINNET_TEST_WALLETS_FUNDED=' /tmp/stage2-funded.log
+          node qa-home/qa/stage2-owned-recovery-run.cjs prepare-existing 2>&1 | tee /tmp/stage2-funded.log
+          grep -q '^STAGE2_EXISTING_FUNDS_READY_NO_NEW_FUNDING=' /tmp/stage2-funded.log
       - name: Call actual production session-expiry and auto-sweep routes on real SOL
         run: |
           set -euo pipefail
@@ -172,8 +172,8 @@ jobs:
           SWEEP: ${{ needs.funded-automatic-recovery.result }}
         run: |
           set -euo pipefail
-          echo "# Stage 2 real funded recovery" >> "$GITHUB_STEP_SUMMARY"
+          echo "# Stage 2 existing funded recovery to 5B payee" >> "$GITHUB_STEP_SUMMARY"
           echo "QA source: $SETUP; funded recovery: $SWEEP" >> "$GITHUB_STEP_SUMMARY"
-          echo 'Uses real SOL on mainnet with a 13-hour-aged isolated QA lease; does not wait 13 real hours or prove Render persistent storage.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Only existing 0.006 SOL is used. Three generated wallets recover to 5B, imported test wallet is manually returned to original signer. 13-hour-aged isolated QA lease; does not prove Render disk.' >> "$GITHUB_STEP_SUMMARY"
           test "$SETUP" = success && test "$ROUTES" = success && test "$SWEEP" = success
           echo STAGE2_FUNDED_ALL_GENERATED_RECOVERY_AND_RESTART_PASS
