@@ -1,4 +1,4 @@
-name: Two-lap outstanding 55963 USDC sell, signed and simulated, no send
+name: Two-lap outstanding 55963 USDC sell, signed simulation after RPC correction, no send
 on:
   push:
     branches: [main]
