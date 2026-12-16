@@ -17,6 +17,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
           ref: fix/launchlab-migration-jito-handoff-2026-12-16
           path: bot
@@ -26,6 +30,8 @@ jobs:
           node-version: '22'
       - name: Install real Solana client - no test keys, no signing
         run: npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Validate recovery runner JavaScript without executing transactions
+        run: node --check qa-home/qa/unified-spot-mainnet-fee-resume.cjs
       - name: Verify original live swap, attempted fee, wallet tokens, and simulate fee without signing
         run: |
           set -euo pipefail
