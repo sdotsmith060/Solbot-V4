@@ -1,0 +1,50 @@
+name: Raydium CPMM mainnet config and cost - read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cpmm-config-no-spend.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mainnet-read-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact SDK dependencies and script check
+        run: |
+          set -euo pipefail
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/cpmm-mainnet-config-no-spend.cjs
+      - name: Verify current CPMM protocol config zero, fees, and live wallet balance
+        run: |
+          set -euo pipefail
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          node qa-home/qa/cpmm-mainnet-config-no-spend.cjs 2>&1 | tee /tmp/cpmm-live-cost.log
+          grep -q '^CPMM_REAL_MAINNET_POOL_COST_AND_CLONE_CONFIG=' /tmp/cpmm-live-cost.log
+      - name: Preserve fee and config evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpmm-read-only-mainnet-${{ github.run_id }}
+          path: /tmp/cpmm-live-cost.log
+          retention-days: 14
+          if-no-files-found: warn
