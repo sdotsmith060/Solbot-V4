@@ -21,30 +21,47 @@ console.log('UNIFIED_SPOT_MAINNET_READONLY_WALLET='+JSON.stringify({
  wallet,balanceLamports:balance,tokenMint:usdc,tokenDecimals:6,
  nativeInputLamports:1_000_000,noBroadcast:true
 }));
-for(const direction of ['buy']){
+const intents=[
+ {direction:'buy',input:'1000000',decimals:9,delivery:'standard'},
+ {direction:'sell',input:'50000',decimals:6,delivery:'standard'},
+ {direction:'buy',input:'1000000',decimals:9,delivery:'jito'},
+ {direction:'sell',input:'50000',decimals:6,delivery:'jito'}
+];
+for(const i of intents){
  try{
   const p=await prepareUnifiedSpotPlan({
-   owner:wallet,direction,tokenMint:usdc,inputAmountBaseUnits:'1000000',tokenDecimals:9
-  },conn,{},'standard');
-  let details={kind:p.kind,routeAvailable:true,
-   observedAtMs:p.checkedAt,noBroadcast:true};
+    owner:wallet,direction:i.direction,tokenMint:usdc,
+    inputAmountBaseUnits:i.input,tokenDecimals:i.decimals
+  },conn,{},i.delivery);
+  let details={direction:i.direction,delivery:i.delivery,kind:p.kind,
+   routeAvailable:true,observedAtMs:p.checkedAt,noBroadcast:true};
   if(p.kind==='executable-quote')details={
    ...details,venue:p.forward.selection.venue,
-   router:p.forward.selection.router,
-   executableQuote:true,estimatedOutputBaseUnits:p.estimatedOutputBaseUnits,
+   router:p.forward.selection.router,executableQuote:true,
+   estimatedOutputBaseUnits:p.estimatedOutputBaseUnits,
    estimatedNetworkFeeLamports:p.estimatedNetworkFeeLamports,
    estimatedPlatformFeeLamports:p.estimatedPlatformFeeLamports,
    comparedVenues:p.comparedVenues
-  }; else if(p.kind==='direct-fallback')details={
-   ...details,venue:p.direct.venue,
-   poolId:p.direct.pool.poolId,
+  };
+  else if(p.kind==='jito-build')details={
+   ...details,venue:p.selectedVenue,router:'metis',jitoTipLamports:p.tipLamports,
+   estimatedOutputBaseUnits:p.estimatedOutputBaseUnits,
+   estimatedNetworkFeeLamports:p.estimatedNetworkFeeLamports,
+   estimatedPlatformFeeLamports:p.estimatedPlatformFeeLamports,
+   executableQuote:true
+  };
+  else if(p.kind==='direct-fallback')details={
+   ...details,venue:p.direct.venue,poolId:p.direct.pool.poolId,
    executableQuote:false,
    estimatedPlatformFeeLamports:p.estimatedPlatformFeeLamports
   };
   console.log('UNIFIED_SPOT_LIVE_READONLY_ROUTE_AVAILABLE='+JSON.stringify(details));
  }catch(e){
-  console.log('UNIFIED_SPOT_LIVE_READONLY_ROUTE_ERROR='+String(e.stack||e).slice(0,1500));
-  process.exitCode=1;
+  console.log('UNIFIED_SPOT_LIVE_READONLY_ROUTE_ERROR='+JSON.stringify({
+   direction:i.direction,delivery:i.delivery,
+   error:String(e.stack||e).slice(0,1100),noBroadcast:true
+  }));
+  if(i.delivery==='standard')process.exitCode=1;
  }
 }
 })().catch(e=>{console.error('UNIFIED_SPOT_ROUTE_PREFLIGHT_FAILED='+String(e.stack||e).slice(0,1300));process.exitCode=1});
