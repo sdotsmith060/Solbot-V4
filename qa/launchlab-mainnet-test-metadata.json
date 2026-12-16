@@ -1,0 +1,17 @@
+{
+  "name": "Solbot LaunchLab Technical Test",
+  "symbol": "SBLT",
+  "description": "Small engineering acceptance test of a token launch via Raydium LaunchLab. Not a public fundraising or investment offering. No promised value.",
+  "image": "https://raw.githubusercontent.com/raydium-io/raydium-sdk-V2-demo/master/src/launchpad/testPic.png",
+  "external_url": "https://github.com/sdotsmith060/Solbot-V4",
+  "attributes": [
+    {
+      "trait_type": "Purpose",
+      "value": "Mainnet integration acceptance test"
+    },
+    {
+      "trait_type": "Financial claims",
+      "value": "None"
+    }
+  ]
+}
