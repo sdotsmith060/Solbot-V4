@@ -8,7 +8,7 @@ r('ts-node/register/transpile-only');
 const {Connection,Keypair,TransactionMessage,VersionedTransaction}=r('@solana/web3.js');
 const {
  createMint,createAssociatedTokenAccount,mintTo,getAssociatedTokenAddressSync,
- getAccount,NATIVE_MINT,TOKEN_PROGRAM_ID,createCloseAccountInstruction
+ getAccount,NATIVE_MINT,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,createCloseAccountInstruction
 }=r('@solana/spl-token');
 const {OnlinePumpAmmSdk,PUMP_AMM_SDK}=r('@pump-fun/pump-swap-sdk');
 const BN=r('bn.js');
@@ -73,7 +73,7 @@ async function main(){
  const state=await online.liquiditySolanaState(pool,owner.publicKey);
  const lpMint=state.pool.lpMint;
  assert(lpMint?.toBase58,'LOCAL_LP_MINT_MISSING');
- const lpAta=getAssociatedTokenAddressSync(lpMint,owner.publicKey);
+ const lpAta=getAssociatedTokenAddressSync(lpMint,owner.publicKey,false,TOKEN_2022_PROGRAM_ID);
  console.log('PUMPSWAP_STAGE_LP_ATA='+lpAta.toBase58());
  const lpMintAccount=await conn.getAccountInfo(lpMint,'finalized');
  const lpTokenAccount=await conn.getAccountInfo(lpAta,'finalized');
@@ -89,7 +89,7 @@ async function main(){
    amount:x.account.data.parsed.info.tokenAmount.amount
   }))
  }));
- const lpBefore=(await getAccount(conn,lpAta,'finalized')).amount;
+ const lpBefore=(await getAccount(conn,lpAta,'finalized',TOKEN_2022_PROGRAM_ID)).amount;
  console.log('PUMPSWAP_STAGE_LP_BALANCE='+lpBefore.toString());
  assert(lpBefore>0n,'LOCAL_CREATOR_LP_UNAVAILABLE');
  const baseAta=getAssociatedTokenAddressSync(mint,owner.publicKey);
@@ -103,7 +103,7 @@ async function main(){
  assert(Array.isArray(ixs)&&ixs.length>0,'LOCAL_LP_SDK_INSTRUCTIONS_MISSING');
  const withdrawSig=await signSubmit(owner,ixs);
  console.log('PUMPSWAP_STAGE_WITHDRAW_LANDED='+withdrawSig);
- const lpAfter=(await getAccount(conn,lpAta,'finalized')).amount;
+ const lpAfter=(await getAccount(conn,lpAta,'finalized',TOKEN_2022_PROGRAM_ID)).amount;
  console.log('PUMPSWAP_STAGE_LP_AFTER='+lpAfter.toString());
  const baseAfter=(await getAccount(conn,baseAta,'finalized')).amount;
  const wsolInfo=await conn.getAccountInfo(wsolAta,'finalized');
