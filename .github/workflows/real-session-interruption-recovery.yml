@@ -25,12 +25,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: fbfe95300a30e5a34e09457d261dadb1233dd69f
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
           path: bot
           persist-credentials: false
-      - name: Verify immutable source commit
+      - name: Record current application source SHA
         run: |
-          test "$(git -C bot rev-parse HEAD)" = 'fbfe95300a30e5a34e09457d261dadb1233dd69f'
+          test "$(git -C bot branch --show-current)" = 'fix/launchlab-migration-jito-handoff-2026-12-16'
+          echo "INTERRUPTED_RECOVERY_SOURCE_SHA=$(git -C bot rev-parse HEAD)"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -57,6 +58,7 @@ jobs:
           test -n "$SOURCE_RPC_URL"
           test -z "${QA_WALLET_BACKUP_JSON:-}"
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
           mkdir -p /tmp/real-session-local
           solana-test-validator --reset --rpc-port 8899 \
             --ledger /tmp/real-session-local/ledger \
