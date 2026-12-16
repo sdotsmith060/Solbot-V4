@@ -1,0 +1,126 @@
+name: STAGE 2 - REAL SOL funded generated wallet automatic 12h recovery
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/stage2-real-sol-owned-auto-recovery.yml'
+      - 'qa/stage2-owned-recovery-common.cjs'
+      - 'qa/stage2-owned-recovery-run.cjs'
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: 'Fund 3 generated QA wallets and 1 imported QA wallet, auto-recover generated to ORIGINAL funding wallet, then verify replay'
+        type: choice
+        required: true
+        options:
+          - FUNDED_OWNED_WALLETS_RETURN_TO_SOURCE
+permissions:
+  contents: read
+concurrency:
+  group: unified-one-wallet-one-minimum-spot-roundtrip
+  cancel-in-progress: false
+jobs:
+  qa-source-check:
+    name: Syntax and manual-authorization validation (zero SOL)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify syntax and guarded read-only setup
+        run: |
+          set -euo pipefail
+          node --check qa/stage2-owned-recovery-common.cjs
+          node --check qa/stage2-owned-recovery-run.cjs
+          grep -q STAGE2_EXPLICIT_REAL_SOL_TEST_APPROVAL_REQUIRED qa/stage2-owned-recovery-common.cjs
+          grep -q STAGE2_PREVIOUS_RUN_FOUND_NO_REFUNDING qa/stage2-owned-recovery-run.cjs
+          grep -q STAGE2_RESTART_DUPLICATE_SWEEP_DETECTED qa/stage2-owned-recovery-run.cjs
+          echo STAGE2_REAL_SOL_TEST_SCRIPT_SOURCE_PASS_NO_SPEND
+  funded-automatic-recovery:
+    name: Real funding plus real mainnet production 12h sweep
+    needs: qa-source-check
+    if: github.event_name == 'workflow_dispatch'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      STAGE2_QA_APPROVED: ${{ inputs.authorization }}
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit real-SOL authorization and correct RPC
+        run: |
+          set -euo pipefail
+          test "$STAGE2_QA_APPROVED" = FUNDED_OWNED_WALLETS_RETURN_TO_SOURCE
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = false
+          node -e "const u=process.env.RPC_URL;if(!u||new URL(u).hostname!=='mainnet.helius-rpc.com')throw Error('HELIUS_MAINNET_REQUIRED');console.log('STAGE2_TEST_WALLET_REAL_MAINNET_AUTHORIZED')"
+      - name: Install same actual production recovery code and validate QA entrypoints
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/stage2-owned-recovery-common.cjs
+          node --check qa-home/qa/stage2-owned-recovery-run.cjs
+      - name: Fund actual QA generated admin trading holder and imported wallets
+        run: |
+          set -euo pipefail
+          node qa-home/qa/stage2-owned-recovery-run.cjs fund 2>&1 | tee /tmp/stage2-funded.log
+          grep -q '^STAGE2_REAL_MAINNET_TEST_WALLETS_FUNDED=' /tmp/stage2-funded.log
+      - name: Call actual production session-expiry and auto-sweep routes on real SOL
+        run: |
+          set -euo pipefail
+          node qa-home/qa/stage2-owned-recovery-run.cjs recover 2>&1 | tee /tmp/stage2-recovered.log
+          grep -q '^STAGE2_REAL_SOL_AUTOMATIC_RECOVERY_PASS=' /tmp/stage2-recovered.log
+      - name: Restart node process and require zero duplicate sweeps; return imported QA funds
+        run: |
+          set -euo pipefail
+          node qa-home/qa/stage2-owned-recovery-run.cjs replay-and-return 2>&1 | tee /tmp/stage2-restarted.log
+          grep -q '^STAGE2_REAL_SOL_RECOVERY_COMPLETE_PASS=' /tmp/stage2-restarted.log
+      - name: Upload public-address and transaction-receipt proofs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage2-real-sol-own-wallet-recovery-${{ github.run_id }}
+          path: /tmp/solbot-stage2-owned-qa-receipts/*.json
+          retention-days: 30
+          if-no-files-found: ignore
+  acceptance-gate:
+    name: Stage 2 end-to-end funded acceptance
+    if: github.event_name == 'workflow_dispatch' && always()
+    needs: [qa-source-check, funded-automatic-recovery]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual funded recovery to pass
+        env:
+          SETUP: ${{ needs.qa-source-check.result }}
+          SWEEP: ${{ needs.funded-automatic-recovery.result }}
+        run: |
+          set -euo pipefail
+          echo "# Stage 2 real funded recovery" >> "$GITHUB_STEP_SUMMARY"
+          echo "QA source: $SETUP; funded recovery: $SWEEP" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Uses real SOL on mainnet with a 13-hour-aged isolated QA lease; does not wait 13 real hours or prove Render persistent storage.' >> "$GITHUB_STEP_SUMMARY"
+          test "$SETUP" = success && test "$SWEEP" = success
+          echo STAGE2_FUNDED_ALL_GENERATED_RECOVERY_AND_RESTART_PASS
