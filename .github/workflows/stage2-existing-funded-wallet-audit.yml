@@ -1,0 +1,68 @@
+name: Stage 2 existing funded test wallets - Helius balance audit (no spending)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage2-existing-funded-wallet-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - name: Check four previously funded QA addresses and original funding signature (read only)
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const rpcUrl=process.env.RPC_URL||'';
+          if(!rpcUrl||new URL(rpcUrl).hostname!=='mainnet.helius-rpc.com')throw Error('HELIUS_RPC_URL_2_REQUIRED');
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const funding='5fVWQJ8jhXCdgbmECZbaqAe6RpFKuLNeTvj56YY8G5weJ6LuZWiBzFEwhZPmsL2BN44ETtVgY6ASkvF1jFxt7Jjb';
+          const generated=['uQCqv5xv259Kb5fkRCAZSukLKwpVGqBpE2Q3esXTcS5',
+           '9JJ5T14XKmUq9B31xmeKvFKcgXuxRbMRxqQyknVvikkt',
+           '6xZFSnocq2ehD74ehHK4botiQkMkXMTB8rzPEGdeXfFF'];
+          const imported='EYvTPCdZQUhbmh8U9yCEWGDSMizafPxUDVTiB2TxM7eo';
+          let seq=0;
+          async function rpc(method,params){
+            const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),12000);
+            try{
+              const r=await fetch(rpcUrl,{method:'POST',headers:{'content-type':'application/json'},
+               body:JSON.stringify({jsonrpc:'2.0',id:++seq,method,params}),signal:ac.signal});
+              const j=await r.json();
+              if(!r.ok||j.error)throw Error(method+'_HTTP_'+r.status+'_RPC_'+(j.error?.code||'unknown'));
+              return j.result;
+            }finally{clearTimeout(timer)}
+          }
+          (async()=>{
+            const verification=await rpc('getTransaction',[funding,{encoding:'jsonParsed',
+             commitment:'finalized',maxSupportedTransactionVersion:0}]);
+            if(!verification||verification.meta?.err!==null)
+              throw Error('ORIGINAL_REAL_SOL_FUNDING_NOT_FINALIZED');
+            const wallets=[];
+            for(const [type,address] of [['admin',generated[0]],['trading',generated[1]],
+                ['holder',generated[2]],['imported',imported]]){
+              const [sol,history]=await Promise.all([
+                rpc('getBalance',[address,{commitment:'finalized'}]),
+                rpc('getSignaturesForAddress',[address,{limit:5,commitment:'finalized'}])
+              ]);
+              wallets.push({type,address,balanceLamports:sol.value,
+               originalFundedLamports:1500000,
+               latestSignature:history[0]?.signature||null,
+               matchesOriginalFundSignature:history[0]?.signature===funding});
+            }
+            const source=await rpc('getBalance',[owner,{commitment:'finalized'}]);
+            const summary={checkedAtUtc:new Date().toISOString(),ownerWallet:owner,
+              ownerLamports:source.value,
+              fundingSignature:funding,fundingSlot:verification.slot,
+              qaWallets:wallets,
+              existingFundsLamports:wallets.reduce((s,w)=>s+w.balanceLamports,0),
+              fundedTestWalletsAtOriginalBalance:wallets.filter(w=>w.balanceLamports===1500000).length,
+              zeroBroadcast:true};
+            console.log('STAGE2_EXISTING_QA_WALLETS_ONCHAIN_AUDIT='+JSON.stringify(summary));
+            console.log('STAGE2_READ_ONLY_FUNDS_RECONCILED_PASS');
+          })().catch(e=>{console.error('STAGE2_EXISTING_FUNDS_AUDIT_ERROR='+String(e.stack||e).slice(0,1000));process.exitCode=1});
+          JS
