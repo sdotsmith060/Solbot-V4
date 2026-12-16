@@ -1,0 +1,90 @@
+name: Complete outstanding second-lap USDC sale (manual funded)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/finish-existing-second-lap-usdc-mainnet.yml'
+      - 'qa/finalize-two-lap-existing-usdc.cjs'
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: 'Sell the EXISTING 0.055963 USDC once, collect the 0.5% fee, and make NO buys'
+        required: true
+        type: choice
+        options:
+          - SELL_EXISTING_55963_USDC_ONCE
+permissions:
+  contents: read
+concurrency:
+  group: unified-one-wallet-one-minimum-spot-roundtrip
+  cancel-in-progress: false
+jobs:
+  no-spend-guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate one-sale-only recovery script syntax without loading wallet
+        run: |
+          set -euo pipefail
+          node --check qa/finalize-two-lap-existing-usdc.cjs
+          grep -q "EXPLICIT_ONE_SALE_AUTHORIZATION_REQUIRED" qa/finalize-two-lap-existing-usdc.cjs
+          grep -q "WALLET_ALREADY_CHANGED_ABORT" qa/finalize-two-lap-existing-usdc.cjs
+          echo SECOND_LAP_SCRIPT_NO_SPEND_GUARDS_PASS
+  actual-mainnet-sale:
+    needs: no-spend-guard
+    if: github.event_name == 'workflow_dispatch'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      NODE_ENV: test
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      FUNDED_SELL_AUTHORIZATION: ${{ inputs.authorization }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Enforce Helius RPC and one-sale-only authorization
+        run: |
+          set -euo pipefail
+          test "$FUNDED_SELL_AUTHORIZATION" = SELL_EXISTING_55963_USDC_ONCE
+          node -e "const r=process.env.RPC_URL; if(!r||new URL(r).hostname!=='mainnet.helius-rpc.com')throw Error('HELIUS_RPC_URL_2_MISSING'); console.log('HELIUS_SECOND_LAP_SELL_ONLY')"
+      - name: Install current production trading code
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/finalize-two-lap-existing-usdc.cjs
+      - name: Sell existing second-lap USDC and verify the on-chain fee
+        run: |
+          set -euo pipefail
+          node qa-home/qa/finalize-two-lap-existing-usdc.cjs 2>&1 | tee /tmp/second-lap-funded-receipt.log
+          grep -q '^SECOND_LAP_REAL_FUNDED_SALE_COMPLETE=' /tmp/second-lap-funded-receipt.log
+      - name: Save receipt metadata without signer material
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: second-lap-real-funded-recovery-${{ github.run_id }}
+          path: /tmp/finalize-second-lap/second_lap_*.json
+          retention-days: 30
+          if-no-files-found: ignore
