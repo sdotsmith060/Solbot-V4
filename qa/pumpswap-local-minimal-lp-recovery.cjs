@@ -47,6 +47,7 @@ async function main(){
  const owner=Keypair.generate(),payee=Keypair.generate();
  await finalized(await conn.requestAirdrop(owner.publicKey,2_000_000_000));
  const mint=await createMint(conn,owner,owner.publicKey,null,6);
+ console.log('PUMPSWAP_STAGE_MINT_READY='+mint.toBase58());
  const ata=await createAssociatedTokenAccount(conn,owner,mint,owner.publicKey);
  await mintTo(conn,owner,mint,ata,owner,100_000_000_000n);
  const balanceBeforePool=await conn.getBalance(owner.publicKey,'finalized');
@@ -59,9 +60,11 @@ async function main(){
  const sim=await conn.simulateTransaction(created.transaction,{
   sigVerify:true,commitment:'confirmed'});
  assert(!sim.value.err,'LOCAL_PUMPSWAP_POOL_PREBROADCAST_FAILED_'+JSON.stringify(sim.value.err));
+ console.log('PUMPSWAP_STAGE_SIGNED_POOL_READY='+created.poolId.toBase58());
  const poolSig=await conn.sendRawTransaction(created.transaction.serialize(),{
   skipPreflight:false,preflightCommitment:'confirmed',maxRetries:8});
  await finalized(poolSig);
+ console.log('PUMPSWAP_STAGE_POOL_LANDED='+poolSig);
  assert((await conn.getBalance(payee.publicKey,'finalized'))===45_000_000,
   'LOCAL_ATOMIC_LAUNCH_FEE_NOT_PAID');
  const balanceAfterCreate=await conn.getBalance(owner.publicKey,'finalized');
@@ -71,7 +74,9 @@ async function main(){
  const lpMint=state.pool.lpMint;
  assert(lpMint?.toBase58,'LOCAL_LP_MINT_MISSING');
  const lpAta=getAssociatedTokenAddressSync(lpMint,owner.publicKey);
+ console.log('PUMPSWAP_STAGE_LP_ATA='+lpAta.toBase58());
  const lpBefore=(await getAccount(conn,lpAta,'finalized')).amount;
+ console.log('PUMPSWAP_STAGE_LP_BALANCE='+lpBefore.toString());
  assert(lpBefore>0n,'LOCAL_CREATOR_LP_UNAVAILABLE');
  const baseAta=getAssociatedTokenAddressSync(mint,owner.publicKey);
  const wsolAta=getAssociatedTokenAddressSync(NATIVE_MINT,owner.publicKey);
@@ -83,7 +88,9 @@ async function main(){
  const ixs=Array.isArray(raw)?raw:raw?.instructions;
  assert(Array.isArray(ixs)&&ixs.length>0,'LOCAL_LP_SDK_INSTRUCTIONS_MISSING');
  const withdrawSig=await signSubmit(owner,ixs);
+ console.log('PUMPSWAP_STAGE_WITHDRAW_LANDED='+withdrawSig);
  const lpAfter=(await getAccount(conn,lpAta,'finalized')).amount;
+ console.log('PUMPSWAP_STAGE_LP_AFTER='+lpAfter.toString());
  const baseAfter=(await getAccount(conn,baseAta,'finalized')).amount;
  const wsolInfo=await conn.getAccountInfo(wsolAta,'finalized');
  const wsolAfter=wsolInfo?(await getAccount(conn,wsolAta,'finalized')).amount:0n;
