@@ -51,7 +51,7 @@ async function main(){
  const mint=Keypair.generate();
  const metadata={
   name:'Solbot Pump Jito Technical Test',symbol:'SBJT',
-  uri:'https://raw.githubusercontent.com/sdotsmith060/Solbot-V4/main/qa/launchlab-mainnet-test-metadata.json'
+  uri:'https://raw.githubusercontent.com/sdotsmith060/Solbot-V4/main/qa/pumpfun-mainnet-test-metadata.json'
  };
  const built=await buildPumpFunCreateV2AndCreatorBuyBundleWithAtomicFee({
   owner,mint,connection:conn,metadata,creatorBuyLamports:FIRST_BUY,
