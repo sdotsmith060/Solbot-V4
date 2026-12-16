@@ -13,7 +13,8 @@ req('ts-node/register/transpile-only');
 const {Connection,Keypair,PublicKey,LAMPORTS_PER_SOL}=req('@solana/web3.js');
 const {createMint,createAssociatedTokenAccount,mintTo,getAccount,getAssociatedTokenAddressSync,TOKEN_PROGRAM_ID}=req('@solana/spl-token');
 const bs58=req('bs58');
-const {CREATE_CPMM_POOL_PROGRAM,CREATE_CPMM_POOL_FEE_ACC}=req('@raydium-io/raydium-sdk-v2');
+const {Raydium,TxVersion,Percent,CREATE_CPMM_POOL_PROGRAM,CREATE_CPMM_POOL_FEE_ACC}=req('@raydium-io/raydium-sdk-v2');
+const BN=req('bn.js');
 const {buildVerifiedCpmmPoolOnly}=require(path.join(process.cwd(),'bot/src/launch/verifiedCpmmPoolBuilder.ts'));
 const {submitVerifiedCpmmPoolOnly}=require(path.join(process.cwd(),'bot/src/launch/verifiedDirectCpmmSettlement.ts'));
 const {verifySignedVersionedTransaction}=require(path.join(process.cwd(),'bot/src/launch/verifiedJitoLaunchEnvelope.ts'));
@@ -102,6 +103,60 @@ async function main(){
  await finalized(sellSig);
  const afterSell=(await getAccount(conn,ata,'finalized')).amount;
  chk(afterSell===beforeBuy,'CPMM_FIRST_BUY_TOKENS_NOT_FULLY_SOLD');
+ // Creator redeems the actual LP tokens minted by Raydium's CPMM BPF.
+ // The installed official SDK builds the withdraw, no synthetic receipts.
+ const lpMintInfo=await conn.getAccountInfo(built.lpMint,'finalized');
+ chk(!!lpMintInfo,'CPMM_CREATED_LP_MINT_MISSING');
+ const lpTokenProgram=lpMintInfo.owner;
+ const lpAta=getAssociatedTokenAddressSync(built.lpMint,admin.publicKey,false,lpTokenProgram);
+ const lpAccount=await conn.getAccountInfo(lpAta,'finalized');
+ chk(!!lpAccount,'CPMM_CREATOR_LP_ACCOUNT_NOT_CREATED');
+ const lpBalance=(await getAccount(conn,lpAta,'finalized',lpTokenProgram)).amount;
+ chk(lpBalance>0n,'CPMM_CREATOR_HAS_NO_REDEEMABLE_LP');
+ const beforeTokens=(await getAccount(conn,ata,'finalized')).amount;
+ const beforeNative=await conn.getBalance(admin.publicKey,'finalized');
+ const raydium=await Raydium.load({
+   owner:admin,connection:conn,cluster:'mainnet',disableFeatureCheck:true,
+   disableLoadToken:true,blockhashCommitment:'confirmed'
+ });
+ await raydium.account.fetchWalletTokenAccounts({forceUpdate:true});
+ const lpPool=await raydium.cpmm.getPoolInfoFromRpc(built.poolId.toBase58());
+ const planned=await raydium.cpmm.withdrawLiquidity({
+   poolInfo:lpPool.poolInfo,poolKeys:lpPool.poolKeys,
+   lpAmount:new BN(lpBalance.toString()),slippage:new Percent(1,100),
+   txVersion:TxVersion.V0,closeWsol:true,
+   computeBudgetConfig:{units:500000,microLamports:50000}
+ });
+ const withdrawal=planned.transaction;
+ chk(!!withdrawal?.serialize,'CPMM_LP_WITHDRAW_SDK_NO_SIGNED_TRANSACTION');
+ withdrawal.sign([admin,...(planned.signers||[])]);
+ verifySignedVersionedTransaction(withdrawal);
+ const lpSim=await conn.simulateTransaction(withdrawal,{
+   sigVerify:true,commitment:'confirmed'
+ });
+ chk(!lpSim.value.err,'CPMM_LP_WITHDRAW_REAL_BPF_SIM_FAILED_'+JSON.stringify({
+  error:lpSim.value.err,logs:lpSim.value.logs?.slice(-14)
+ }));
+ const withdrawalSig=await conn.sendRawTransaction(withdrawal.serialize(),{
+   skipPreflight:false,preflightCommitment:'confirmed',maxRetries:10
+ });
+ const lpReceipt=await finalized(withdrawalSig);
+ const afterLpInfo=await conn.getAccountInfo(lpAta,'finalized');
+ const remainingLp=afterLpInfo?
+   (await getAccount(conn,lpAta,'finalized',lpTokenProgram)).amount:0n;
+ const afterTokens=(await getAccount(conn,ata,'finalized')).amount;
+ const afterNative=await conn.getBalance(admin.publicKey,'finalized');
+ chk(remainingLp===0n,'CPMM_LP_WALLET_BALANCE_NOT_ZERO');
+ chk(afterTokens>beforeTokens,'CPMM_LP_BASE_ASSET_NOT_RECOVERED');
+ chk(afterNative>beforeNative,'CPMM_LP_NATIVE_SOL_NOT_RETURNED');
+ emit('CPMM_REAL_BPF_FULL_LP_WITHDRAWAL_PASS',{
+  pool:built.poolId.toBase58(),lpMint:built.lpMint.toBase58(),
+  signature:withdrawalSig,slot:lpReceipt.slot,
+  lpBurnedUnits:lpBalance.toString(),remainingLpUnits:remainingLp.toString(),
+  baseReturnedUnits:(afterTokens-beforeTokens).toString(),
+  nativeBalanceIncreaseLamports:afterNative-beforeNative,
+  mainnetSolSpent:0
+ });
  const finish=await conn.getBalance(admin.publicKey,'finalized');
  emit('CPMM_REAL_MAINNET_PROGRAM_FULL_LOCAL_PASS',{
   pool:built.poolId.toBase58(),mint:mint.toBase58(),
@@ -110,6 +165,7 @@ async function main(){
   initialLamports:startLamports,endingLamports:finish,
   platformFeeLamports:platformFee,protocolFeeLamports:built.protocolFeeLamports.toString(),
   poolRealBpfExecuted:true,poolReceiptFinalized:true,twoSwapsFinalized:true,
+  lpWithdrawSignature:withdrawalSig,allCreatorLpRecovered:true,
   mainnetSolSpent:0
  });
 }
