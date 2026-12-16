@@ -1,0 +1,71 @@
+name: STAGE 2 optional owned test funds return only (manual rescue)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage2-owned-qa-funds-rescue-only.yml']
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: 'Return only funded QA wallets back to the original funded signer'
+        type: choice
+        required: true
+        options:
+          - RETURN_EXISTING_TEST_FUNDS_TO_SOURCE_ONLY
+permissions:
+  contents: read
+concurrency:
+  group: unified-one-wallet-one-minimum-spot-roundtrip
+  cancel-in-progress: false
+jobs:
+  syntax:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check qa/stage2-owned-rescue.cjs
+          grep -q STAGE2_EXPLICIT_QA_RESCUE_AUTHORIZATION_REQUIRED qa/stage2-owned-rescue.cjs
+          echo STAGE2_QA_RESCUE_SCRIPT_VALIDATED_NO_FUNDS
+  return-owned-qa:
+    needs: syntax
+    if: github.event_name == 'workflow_dispatch'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      STAGE2_QA_APPROVED: FUNDED_OWNED_WALLETS_RETURN_TO_SOURCE
+      STAGE2_RESCUE_APPROVED: ${{ inputs.authorization }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$STAGE2_RESCUE_APPROVED" = RETURN_EXISTING_TEST_FUNDS_TO_SOURCE_ONLY
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node qa-home/qa/stage2-owned-rescue.cjs 2>&1 | tee /tmp/stage2-qa-rescue.log
+          grep -q '^STAGE2_FUNDED_QA_ONLY_SOURCE_WALLET_RESCUE_PASS=' /tmp/stage2-qa-rescue.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage2-qa-refund-only-receipts-${{ github.run_id }}
+          path: /tmp/solbot-stage2-owned-qa-receipts/*.json
+          if-no-files-found: ignore
