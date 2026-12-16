@@ -1,0 +1,68 @@
+name: Two real funded SOL-USDC round trips and payee fee proof (manual authorization)
+on:
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: 'Authorize exactly 2 SOL-USDC-SOL laps, each with one 0.001 SOL buy, with 0.5 percent fee per trade'
+        required: true
+        type: choice
+        options:
+          - TWO_0_001_SOL_ROUND_TRIPS
+permissions:
+  contents: read
+concurrency:
+  group: unified-one-wallet-one-minimum-spot-roundtrip
+  cancel-in-progress: false
+jobs:
+  two-fund-backed-roundtrips:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      NODE_ENV: test
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      UNIFIED_SPOT_MAINNET_AUTHORIZED: ${{ inputs.authorization }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Require Helius and exact two-lap authorization
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = false
+          test "$UNIFIED_SPOT_MAINNET_AUTHORIZED" = TWO_0_001_SOL_ROUND_TRIPS
+          node -e "const raw=process.env.RPC_URL; if(!raw||new URL(raw).hostname!=='mainnet.helius-rpc.com')throw Error('HELIUS_RPC_URL_2_REQUIRED');console.log('TWO_LAP_AUTHORIZED_HELIUS_MAINNET')"
+      - name: Install existing actual trading engine and check funded test code
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/unified-spot-mainnet-two-lap.cjs
+      - name: Execute exactly two 0.001 SOL buy-sell laps; verify every payee credit
+        run: |
+          set -euo pipefail
+          node qa-home/qa/unified-spot-mainnet-two-lap.cjs 2>&1 | tee /tmp/two-lap-real-mainnet.log
+          grep -q '^TWO_LAP_REAL_MAINNET_ALL_FOUR_TRADES_AND_FEES_PASS=' /tmp/two-lap-real-mainnet.log
+      - name: Preserve sanitized on-chain receipts, never wallet signing material
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unified-real-two-lap-fee-receipts-${{ github.run_id }}
+          path: /tmp/unified-spot-two-lap-mainnet/two_lap_*.json
+          retention-days: 30
+          if-no-files-found: ignore
