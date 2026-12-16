@@ -1,4 +1,4 @@
-name: Stage 2 existing funded test wallets - Helius balance audit (no spending)
+name: Stage 2 existing funded wallets - current Helius balance and transfer-history audit
 on:
   push:
     branches: [main]
