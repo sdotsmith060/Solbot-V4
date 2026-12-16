@@ -15,10 +15,12 @@ const PAYEE='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
 const ONE_MILLION=1000000n;
 const qa='/tmp/unified-spot-real-one-shot';
 fs.mkdirSync(qa,{recursive:true,mode:0o700});
-process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR=path.join(qa,'spot-journal');
-process.env.TRADE_JOURNAL_DIR=path.join(qa,'trade-journal');
-process.env.SPOT_TRADE_FEE_JOURNAL_DIR=path.join(qa,'fee-journal');
-process.env.CUSTODY_JOURNAL_DIR=path.join(qa,'custody-journal');
+// Keep live journals outside /tmp; the production fee collector rejects temporary paths.
+const journalRoot=path.join(process.env.HOME||'/home/runner','.solbot-funded-spot-acceptance');
+process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR=path.join(journalRoot,'spot-journal');
+process.env.TRADE_JOURNAL_DIR=path.join(journalRoot,'trade-journal');
+process.env.SPOT_TRADE_FEE_JOURNAL_DIR=path.join(journalRoot,'fee-journal');
+process.env.CUSTODY_JOURNAL_DIR=path.join(journalRoot,'custody-journal');
 const assert=(x,m)=>{if(!x)throw Error(m)};
 const record=(k,data)=>{
  console.log(k+'='+JSON.stringify(data));
