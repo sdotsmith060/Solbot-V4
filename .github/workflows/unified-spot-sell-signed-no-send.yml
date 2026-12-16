@@ -1,0 +1,56 @@
+name: Existing USDC sell signed mainnet acceptance, no send
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/unified-spot-sell-signed-no-send.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-usdc-signed-sell-no-spend:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: 'NONE_NO_BROADCAST'
+      CI: 'true'
+      RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install current trading engine and check exact no-broadcast script
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/unified-spot-sell-signed-no-send.cjs
+      - name: Sign and simulate existing USDC sell without broadcasting
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = 'true'
+          test "$PAYMENT_AUTHORIZATION" = 'NONE_NO_BROADCAST'
+          node qa-home/qa/unified-spot-sell-signed-no-send.cjs 2>&1 | tee /tmp/solbot-sell-signed-no-send.log
+          grep -q '^UNIFIED_SPOT_SIGNED_REAL_USDC_SELL_MAINNET_NO_SEND_PASS=' /tmp/solbot-sell-signed-no-send.log
+      - name: Keep key-free simulation receipt only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: solbot-real-usdc-sell-signed-no-send-${{ github.run_id }}
+          path: /tmp/solbot-sell-signed-no-send.log
+          retention-days: 14
+          if-no-files-found: ignore
