@@ -2,7 +2,7 @@ name: PumpSwap exact one-process mint pool buy sell withdraw - local BPF no SOL
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/pumpswap-oneprocess-local.yml']
+    paths: ['.github/workflows/pumpswap-oneprocess-local.yml', 'qa/pumpswap-mainnet-minimal-oneprocess.cjs']
   workflow_dispatch:
 permissions:
   contents: read
