@@ -1,0 +1,121 @@
+name: Stage 2 existing 0.0045 SOL generated wallets - Helius signed simulation NO SEND
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage2-existing-wallets-mainnet-simulation-no-send.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  signed-payee-transfer-preflight:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 11
+    env:
+      DRY_RUN: 'true'
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact current Solana client dependency
+        run: |
+          set -euo pipefail
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Simulate original funded test-wallet principal transfers to configured payee; never broadcast
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = 'true'
+          node <<'JS'
+          const path=require('node:path'),crypto=require('node:crypto');
+          const {createRequire}=require('node:module');
+          const req=createRequire(path.join(process.cwd(),'bot/src/package.json'));
+          const {Connection,Keypair,PublicKey,VersionedTransaction,TransactionMessage,SystemProgram}=req('@solana/web3.js');
+          const expected={
+            'generated-admin':'uQCqv5xv259Kb5fkRCAZSukLKwpVGqBpE2Q3esXTcS5',
+            'generated-trading':'9JJ5T14XKmUq9B31xmeKvFKcgXuxRbMRxqQyknVvikkt',
+            'generated-holder':'6xZFSnocq2ehD74ehHK4botiQkMkXMTB8rzPEGdeXfFF'
+          };
+          const imported='EYvTPCdZQUhbmh8U9yCEWGDSMizafPxUDVTiB2TxM7eo';
+          const address='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
+          const url=process.env.RPC_URL||'';
+          if(!url||new URL(url).hostname!=='mainnet.helius-rpc.com')throw Error('HELIUS_MAINNET_REQUIRED');
+          const secret=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64||'','base64');
+          if(secret.length!==64)throw Error('EXISTING_FUNDER_SIGNER_NOT_CONFIGURED');
+          const master=Keypair.fromSecretKey(new Uint8Array(secret));
+          if(master.publicKey.toBase58()!=='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs')
+            throw Error('WRONG_EXISTING_QA_FUNDER');
+          const derive=label=>Keypair.fromSeed(crypto.createHash('sha256')
+            .update('solbot-stage2-explicit-owned-funds-2026-12-16-')
+            .update(label).update(secret).digest());
+          const keys=Object.entries(expected).map(([label,expectedAddress])=>{
+            const key=derive(label);
+            if(key.publicKey.toBase58()!==expectedAddress)throw Error('DERIVED_SIGNER_IDENTITY_MISMATCH_'+label);
+            return {label,key};
+          });
+          if(derive('test-external-imported').publicKey.toBase58()!==imported)
+            throw Error('IMPORTED_SIGNER_IDENTITY_MISMATCH');
+          secret.fill(0);
+          delete process.env.SOLBOT_TEST_KEYPAIR_B64;
+          const payee=new PublicKey(address);
+          if(!PublicKey.isOnCurve(payee.toBytes()))throw Error('PAYEE_ADDRESS_NOT_SIGNER_ADDRESS');
+          const conn=new Connection(url,'confirmed');
+          (async()=>{
+            const [beforePayee,beforeImported]=await Promise.all([
+              conn.getBalance(payee,'finalized'),
+              conn.getBalance(new PublicKey(imported),'finalized')
+            ]);
+            if(beforeImported!==1500000)throw Error('IMPORTED_WALLET_BALANCE_CHANGED');
+            const signatures=[];
+            let aggregate=0;
+            for(const {label,key} of keys){
+              const original=await conn.getBalance(key.publicKey,'finalized');
+              if(original!==1500000)throw Error('GENERATED_WALLET_BALANCE_CHANGED_'+label);
+              const latest=await conn.getLatestBlockhash('confirmed');
+              const instruction=SystemProgram.transfer({
+                fromPubkey:key.publicKey,toPubkey:payee,lamports:1495000
+              });
+              const message=new TransactionMessage({
+                payerKey:key.publicKey,recentBlockhash:latest.blockhash,
+                instructions:[instruction]
+              }).compileToV0Message();
+              const networkFee=await conn.getFeeForMessage(message,'confirmed');
+              if(networkFee.value!==5000)throw Error('UNEXPECTED_SOL_NETWORK_FEE_'+label+'_'+networkFee.value);
+              const packet=new VersionedTransaction(message);
+              packet.sign([key]);
+              const sim=await conn.simulateTransaction(packet,{
+                sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'
+              });
+              if(sim.value.err!==null)throw Error('MAINNET_SIGNED_SIMULATION_FAILED_'+label+'_'+JSON.stringify(sim.value.err));
+              const after=await conn.getBalance(key.publicKey,'finalized');
+              if(after!==original)throw Error('SIMULATION_BROADCAST_DETECTED');
+              aggregate+=1495000;
+              signatures.push({role:label,source:key.publicKey.toBase58(),recipient:address,
+                simulatedTransferLamports:1495000,
+                networkFeeLamports:networkFee.value,
+                signatureForSimulation:require('bs58').encode(packet.signatures[0]),
+                unitsConsumed:sim.value.unitsConsumed||null,
+                signedSimulationPassed:true,zeroBroadcast:true});
+            }
+            const [afterPayee,afterImported]=await Promise.all([
+              conn.getBalance(payee,'finalized'),
+              conn.getBalance(new PublicKey(imported),'finalized')
+            ]);
+            if(afterPayee!==beforePayee||afterImported!==beforeImported)
+              throw Error('READ_ONLY_TEST_COINCIDENT_WALLET_ACTIVITY_CHANGED');
+            console.log('STAGE2_EXISTING_MAINNET_3_SIGNED_TRANSFERS_SIMULATE_PASS='+JSON.stringify({
+              checkedAtUtc:new Date().toISOString(),
+              generatedWallets:3,payee:address,importedUntouched:true,
+              fundsAlreadyOnMainnet:true,principalHeldLamports:4500000,
+              expectedAggregateNetRecipientLamports:aggregate,
+              transfers:signatures,signedNoBroadcast:true
+            }));
+          })().catch(e=>{console.error('STAGE2_EXISTING_MAINNET_SIMULATION_ERROR='+String(e.stack||e).slice(0,900));process.exitCode=1});
+          JS
