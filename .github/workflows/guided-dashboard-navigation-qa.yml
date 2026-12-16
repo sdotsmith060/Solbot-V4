@@ -1,7 +1,7 @@
-name: Guided Dashboard Navigation - Browser QA (No Spend)
+name: SEO Stage 1 - Baseline Browser QA (No Spend)
 on:
   push:
-    branches: ['qa/guided-dashboard-navigation-2026-12-16']
+    branches: ['qa/solana-launch-tools-seo-2026-12-16']
     paths: ['.github/workflows/guided-dashboard-navigation-qa.yml']
   workflow_dispatch:
 permissions:
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: da31d875024b5025cc13e6e45fa2f1a2e92ad1ee
+          ref: 02fc942c5ab0d2d0a306de762206d3c2867ded75
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and check exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = da31d875024b5025cc13e6e45fa2f1a2e92ad1ee
+          test "$(git rev-parse HEAD)" = 02fc942c5ab0d2d0a306de762206d3c2867ded75
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: guided-dashboard-browser-evidence
+          name: seo-stage-1-baseline-browser-evidence
           path: |
             artifacts/
             test-results/
