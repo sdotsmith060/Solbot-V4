@@ -1,4 +1,4 @@
-name: Current Solbot complete engine regression - no real SOL - same payee regression verification
+name: Current Solbot complete engine regression - no real SOL - recovery error visibility verification
 on:
   push:
     branches: [main]
