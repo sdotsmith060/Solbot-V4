@@ -1,0 +1,45 @@
+name: LaunchLab genuine mainnet graduation to CPMM - READ ONLY
+on:
+  push:
+    branches: [qa/unified-real-acceptance-2026-12-15]
+    paths: ['.github/workflows/qa-launchlab-graduated-mainnet-readonly.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  launchlab-mainnet-readonly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      SOURCE_RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: ee55b522f70041d0d4e3fb6d3c2d3fa7a0218ca5
+          path: bot
+          persist-credentials: false
+      - name: Install immutable source and SDK dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'ee55b522f70041d0d4e3fb6d3c2d3fa7a0218ca5'
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          node --check qa/real-launchlab-graduation-mainnet-readonly.cjs
+      - name: Prove actual on-chain migration with no signer and no transaction
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          node qa/real-launchlab-graduation-mainnet-readonly.cjs 2>&1 | tee /tmp/launchlab-mainnet-graduation-readonly.log
+          grep -q '^REAL_MAINNET_LAUNCHLAB_GRADUATED_CPMM_READONLY_PASS=' /tmp/launchlab-mainnet-graduation-readonly.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launchlab-graduation-mainnet-readonly-${{ github.run_id }}
+          path: /tmp/launchlab-mainnet-graduation-readonly.log
+          if-no-files-found: warn
+          retention-days: 14
