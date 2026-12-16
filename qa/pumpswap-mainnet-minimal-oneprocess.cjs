@@ -23,8 +23,8 @@ const {verifySignedVersionedTransaction}=require(
  path.join(process.cwd(),'bot/src/launch/verifiedJitoLaunchEnvelope.ts'));
 const {prepareTradeJournal,markTradeJournal}=require(
  path.join(process.cwd(),'bot/src/tradeJournal.ts'));
-const OWNER='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
-const PAYEE='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
+let OWNER='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+let PAYEE='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
 const FEE=45_000_000,LIQUIDITY=1_000_000,BUY=1_000_000;
 const dir='/tmp/pumpswap-oneprocess-proof';
 fs.mkdirSync(dir,{recursive:true,mode:0o700});
@@ -65,14 +65,31 @@ async function submit(conn,owner,ixs,name){
  return sig;
 }
 async function main(){
- chk(process.env.PUMPSWAP_MAINNET_AUTHORIZATION==='ONE_PUMPSWAP_POOL_AND_RECOVERY','NOT_AUTHORIZED');
- chk(process.env.DRY_RUN==='false','NOT_FUNDED_MODE');
- const bytes=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64||'','base64');
- chk(bytes.length===64,'TEST_ENV_SECRET_MISSING');
- const owner=Keypair.fromSecretKey(new Uint8Array(bytes));
- bytes.fill(0);delete process.env.SOLBOT_TEST_KEYPAIR_B64;
- chk(owner.publicKey.toBase58()===OWNER,'TEST_ENV_WALLET_MISMATCH');
- const conn=new Connection(process.env.RPC_URL||'https://api.mainnet-beta.solana.com','confirmed');
+ const local=process.env.PUMPSWAP_LOCAL_VALIDATION==='true';
+ chk(process.env.DRY_RUN==='false','ONLY_SIGNED_TRANSACTIONS_TESTED');
+ if(local){
+  chk(/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(process.env.LOCAL_RPC_URL||''),
+   'PUMPSWAP_LOCAL_LOOPBACK_ONLY');
+  chk(!process.env.SOLBOT_TEST_KEYPAIR_B64,'LOCAL_MODE_REJECTS_REAL_WALLET_SECRET');
+  chk(process.env.JITO_ENABLED==='false','LOCAL_MODE_NO_JITO');
+ }else{
+  chk(process.env.PUMPSWAP_MAINNET_AUTHORIZATION==='ONE_PUMPSWAP_POOL_AND_RECOVERY','NOT_AUTHORIZED');
+ }
+ let owner;
+ if(local){
+  owner=Keypair.generate();
+  OWNER=owner.publicKey.toBase58();
+  PAYEE=Keypair.generate().publicKey.toBase58();
+ }else{
+  const bytes=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64||'','base64');
+  chk(bytes.length===64,'TEST_ENV_SECRET_MISSING');
+  owner=Keypair.fromSecretKey(new Uint8Array(bytes));
+  bytes.fill(0);delete process.env.SOLBOT_TEST_KEYPAIR_B64;
+  chk(owner.publicKey.toBase58()===OWNER,'TEST_ENV_WALLET_MISMATCH');
+ }
+ const conn=new Connection(local?process.env.LOCAL_RPC_URL:
+  (process.env.RPC_URL||'https://api.mainnet-beta.solana.com'),'confirmed');
+ if(local)await final(conn,await conn.requestAirdrop(owner.publicKey,2_000_000_000));
  const start=await conn.getBalance(owner.publicKey,'confirmed');
  const rentMint=await conn.getMinimumBalanceForRentExemption(82,'confirmed');
  const rentAta=await conn.getMinimumBalanceForRentExemption(165,'confirmed');
@@ -149,7 +166,8 @@ async function main(){
   fullBuyAndSell:true,purchasedBaseUnits:acquired.toString(),
   lpRecovered:lp.toString(),lpRemaining:'0',liquidityQuoteReturnedLamports:(qAfter-qBefore).toString(),
   walletBalanceStartLamports:start,walletBalanceFinalLamports:fin,
-  netWalletSpendLamports:start-fin,platformFeeLamports:FEE,onePoolOnly:true
+  netWalletSpendLamports:start-fin,platformFeeLamports:FEE,onePoolOnly:true,
+  actualMainnetSubmission:!local
  });
 }
 main().catch(e=>{console.error('PUMPSWAP_ONE_TIME_MAINNET_ERROR='+
