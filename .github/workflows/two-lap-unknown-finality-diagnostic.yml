@@ -87,6 +87,31 @@ jobs:
               recentWalletSignatures:history.slice(0,12).map(x=>({signature:x.signature,slot:x.slot,err:x.err})),
               results,readOnly:true
             }));
+            // Only the previous buy fee must be the wallet's last finalized
+            // transaction. Require both timed-out signatures absent, all
+            // previously completed legs finalized, and an expired old hash
+            // before regarding a new sale as an eligible next operation.
+            const oldBuy=results.firstRunUnknownBuy;
+            const oldSell=results.lap2UnknownSell;
+            if(oldBuy.status!==null||oldBuy.transaction!==null||
+               oldSell.status!==null||oldSell.transaction!==null)
+              throw Error('PREVIOUS_UNKNOWN_SIGNATURE_LANDED_OR_UNRESOLVED');
+            if(history[0]?.signature!==signatures.lap2BuyFee)
+              throw Error('WALLET_ACTIVITY_CHANGED_RECONCILE_BEFORE_SELL');
+            if(units!==55963n)throw Error('EXISTING_USDC_BALANCE_CHANGED');
+            if(height<=460095250)throw Error('OLD_SIGNED_PACKET_NOT_EXPIRED_CHECK_LATER');
+            for(const name of ['lap1Buy','lap1BuyFee','lap1Sell','lap1SellFee','lap2Buy','lap2BuyFee']){
+              if(results[name].status?.confirmationStatus!=='finalized'||
+                 results[name].status?.err!==null||!results[name].transaction||
+                 results[name].transaction.err!==null)
+                throw Error('PRIOR_VERIFIED_TRADE_RECHECK_FAILED_'+name);
+            }
+            console.log('TWO_LAP_OUTSTANDING_SELL_ELIGIBLE_AFTER_EXPIRATION_NO_SEND='+JSON.stringify({
+              outstandingUsdcUnits:units.toString(),oldBuySignatureAbsent:true,
+              oldSellSignatureAbsent:true,finalizedBlockHeight:height,
+              latestWalletSignature:history[0].signature,
+              payeeLamports:received.value,zeroBroadcast:true
+            }));
             console.log('TWO_LAP_OUTCOME_READ_ONLY_AUDIT_PASS');
           })().catch(e=>{console.error('TWO_LAP_OUTCOME_READ_ONLY_ERROR='+String(e.stack||e).slice(0,1000));process.exitCode=1});
           JS
