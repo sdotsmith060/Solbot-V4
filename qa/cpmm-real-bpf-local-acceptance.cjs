@@ -1,0 +1,112 @@
+'use strict';
+// Actual mainnet Raydium CPMM BPF clone, locally executed.
+// Production pool-only builder, atomic platform fee and direct CPMM swaps.
+// All SOL comes from local validator airdrop to freshly generated keypairs.
+const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('node:module');
+const req=createRequire(path.join(process.cwd(),'bot/src/package.json'));
+process.env.TS_NODE_PROJECT=path.join(process.cwd(),'bot/src/tsconfig.json');
+req('ts-node/register/transpile-only');
+const {Connection,Keypair,PublicKey,LAMPORTS_PER_SOL}=req('@solana/web3.js');
+const {createMint,createAssociatedTokenAccount,mintTo,getAccount,getAssociatedTokenAddressSync,TOKEN_PROGRAM_ID}=req('@solana/spl-token');
+const bs58=req('bs58');
+const {CREATE_CPMM_POOL_PROGRAM,CREATE_CPMM_POOL_FEE_ACC}=req('@raydium-io/raydium-sdk-v2');
+const {buildVerifiedCpmmPoolOnly}=require(path.join(process.cwd(),'bot/src/launch/verifiedCpmmPoolBuilder.ts'));
+const {submitVerifiedCpmmPoolOnly}=require(path.join(process.cwd(),'bot/src/launch/verifiedDirectCpmmSettlement.ts'));
+const {verifySignedVersionedTransaction}=require(path.join(process.cwd(),'bot/src/launch/verifiedJitoLaunchEnvelope.ts'));
+const {launchPlatformFeeLamports}=require(path.join(process.cwd(),'bot/src/launch/launchPricing.ts'));
+const RaydiumSwap=require(path.join(process.cwd(),'bot/src/RaydiumSwap.ts')).default;
+const {verifyFinalizedAtomicLaunchFee}=require(path.join(process.cwd(),'bot/lib/launch-atomic-fee-receipt.ts'));
+const url=process.env.LOCAL_RPC_URL;
+if(!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(url||'') ||
+ process.env.JITO_ENABLED!=='false' || process.env.DRY_RUN!=='false' ||
+ process.env.SOLBOT_TEST_KEYPAIR_B64)throw Error('CPMM_REAL_VALIDATOR_LOCAL_ONLY');
+const conn=new Connection(url,'confirmed'),admin=Keypair.generate(),payee=Keypair.generate();
+const session='cpmm-real-bpf-'+String(process.env.GITHUB_RUN_ID||'manual');
+const fail=(m)=>{throw Error(m);};
+const chk=(b,m)=>{if(!b)fail(m);};
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function finalized(sig){
+ for(let i=0;i<100;i++){const s=(await conn.getSignatureStatus(sig,{searchTransactionHistory:true})).value;
+  if(s?.err)throw Error('CPMM_ONCHAIN_TX_FAILED_'+JSON.stringify(s.err));
+  if(s?.confirmationStatus==='finalized')return s;
+  await pause(400);
+ }throw Error('CPMM_REAL_LOCAL_FINALITY_TIMEOUT_'+sig);
+}
+function emit(k,obj){console.log(k+'='+JSON.stringify(obj));}
+async function main(){
+ process.env.RPC_URL=url;
+ process.env.TRADE_JOURNAL_DIR='/tmp/cpmm-local-bpf/trade-journal';
+ const mintSupply=100_000_000_000n,liquidityTokens=20_000_000_000n;
+ const liquiditySol=100_000_000n,platformFee=launchPlatformFeeLamports('raydium-cpmm');
+ chk(platformFee===90_000_000,'CPMM_PLATFORM_FEE_CHANGED');
+ await finalized(await conn.requestAirdrop(admin.publicKey,3*LAMPORTS_PER_SOL));
+ const startLamports=await conn.getBalance(admin.publicKey,'finalized');
+ const mint=await createMint(conn,admin,admin.publicKey,null,6);
+ const ata=await createAssociatedTokenAccount(conn,admin,mint,admin.publicKey);
+ await mintTo(conn,admin,mint,ata,admin,mintSupply);
+ emit('CPMM_MINT_LOCAL_CREATED',{mint:mint.toBase58(),owner:admin.publicKey.toBase58(),initialTokens:mintSupply.toString()});
+ const built=await buildVerifiedCpmmPoolOnly({
+  connection:conn,owner:admin,mint,mintDecimals:6,
+  tokenUnits:liquidityTokens,solLamports:liquiditySol,
+  fee:{recipient:payee.publicKey,lamports:platformFee}
+ });
+ chk(built.protocolFeeLamports===150_000_000n,'CPMM_MAINNET_PROTOCOL_FEE_NOT_0_15');
+ chk(built.protocolFeeReceiver.equals(CREATE_CPMM_POOL_FEE_ACC),'CPMM_WRONG_FEE_RECEIVER');
+ verifySignedVersionedTransaction(built.transaction);
+ const sim=await conn.simulateTransaction(built.transaction,{sigVerify:true,commitment:'confirmed'});
+ chk(!sim.value.err,'CPMM_PREBROADCAST_SIMULATION_FAILED_'+JSON.stringify({
+  error:sim.value.err,logs:sim.value.logs?.slice(-14)}));
+ emit('CPMM_REAL_BPF_SIGNED_CREATE_READY',{
+  mint:mint.toBase58(),pool:built.poolId.toBase58(),lpMint:built.lpMint.toBase58(),
+  protocolFeeLamports:built.protocolFeeLamports.toString(),platformFeeLamports:platformFee,
+  packetBytes:built.transaction.serialize().length
+ });
+ const outcome=await submitVerifiedCpmmPoolOnly(
+  built.transaction,conn,session,90000,'simulate-before-relay');
+ chk(outcome.status==='landed','CPMM_ORIGINAL_POOL_OUTCOME_NOT_LANDED_NO_RECREATE');
+ const poolInfo=await conn.getAccountInfo(built.poolId,'finalized');
+ chk(poolInfo?.owner.equals(CREATE_CPMM_POOL_PROGRAM),'CPMM_REAL_PROGRAM_NOT_EXECUTED');
+ const feeReceipt=await verifyFinalizedAtomicLaunchFee(
+  conn,outcome.signatures[0],admin.publicKey.toBase58(),payee.publicKey.toBase58(),platformFee);
+ chk(feeReceipt.proven,'CPMM_ATOMIC_FEE_NOT_PROVEN');
+ chk((await conn.getBalance(payee.publicKey,'finalized'))===platformFee,
+  'CPMM_PLATFORM_FEE_BALANCE_MISMATCH');
+ emit('CPMM_REAL_BPF_POOL_CREATE_AND_FEE_PASS',{
+  pool:built.poolId.toBase58(),mint:mint.toBase58(),lpMint:built.lpMint.toBase58(),
+  signature:outcome.signatures[0],protocolFeeLamports:built.protocolFeeLamports.toString(),
+  platformFeeLamports:platformFee,slot:(await finalized(outcome.signatures[0])).slot
+ });
+ const swap=new RaydiumSwap(url,bs58.encode(admin.secretKey));
+ swap.connection=conn;
+ const beforeBuy=(await getAccount(conn,ata,'finalized')).amount;
+ const pool={id:built.poolId.toBase58(),type:'CPMM'};
+ const buyTx=await swap.buildTx('buy',0.001,mint.toBase58(),pool,'CPMM',0.05);
+ verifySignedVersionedTransaction(buyTx);
+ const buySig=await conn.sendRawTransaction(buyTx.serialize(),{
+  skipPreflight:false,preflightCommitment:'confirmed',maxRetries:10});
+ await finalized(buySig);
+ const afterBuy=(await getAccount(conn,ata,'finalized')).amount;
+ chk(afterBuy>beforeBuy,'CPMM_FIRST_BUY_NOT_RECEIVED');
+ emit('CPMM_REAL_BPF_BUY_PASS',{
+  signature:buySig,purchasedUnits:(afterBuy-beforeBuy).toString()
+ });
+ const acquired=Number(afterBuy-beforeBuy)/1e6;
+ const sellTx=await swap.buildTx('sell',acquired,mint.toBase58(),pool,'CPMM',0.05);
+ verifySignedVersionedTransaction(sellTx);
+ const sellSig=await conn.sendRawTransaction(sellTx.serialize(),{
+  skipPreflight:false,preflightCommitment:'confirmed',maxRetries:10});
+ await finalized(sellSig);
+ const afterSell=(await getAccount(conn,ata,'finalized')).amount;
+ chk(afterSell===beforeBuy,'CPMM_FIRST_BUY_TOKENS_NOT_FULLY_SOLD');
+ const finish=await conn.getBalance(admin.publicKey,'finalized');
+ emit('CPMM_REAL_MAINNET_PROGRAM_FULL_LOCAL_PASS',{
+  pool:built.poolId.toBase58(),mint:mint.toBase58(),
+  poolSignature:outcome.signatures[0],buySignature:buySig,sellSignature:sellSig,
+  boughtSoldBaseUnits:(afterBuy-beforeBuy).toString(),
+  initialLamports:startLamports,endingLamports:finish,
+  platformFeeLamports:platformFee,protocolFeeLamports:built.protocolFeeLamports.toString(),
+  poolRealBpfExecuted:true,poolReceiptFinalized:true,twoSwapsFinalized:true,
+  mainnetSolSpent:0
+ });
+}
+main().catch(e=>{console.error('CPMM_REAL_LOCAL_BPF_FAILURE='+String(e.stack||e).slice(0,2200));process.exitCode=1;});
