@@ -1,0 +1,91 @@
+name: Unified spot existing buy and fee preflight diagnostic - no SOL
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/unified-spot-fee-mainnet-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  existing-buy-no-spend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      DRY_RUN: 'true'
+      CI: 'true'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install real Solana client - no test keys, no signing
+        run: npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Verify original live swap, attempted fee, wallet tokens, and simulate fee without signing
+        run: |
+          set -euo pipefail
+          test "${DRY_RUN}" = true
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          cd bot/src
+          node <<'JS'
+          const {Connection,PublicKey,Transaction,SystemProgram}=require('@solana/web3.js');
+          const endpoint=process.env.RPC_URL;
+          const c=new Connection(endpoint,{commitment:'confirmed',disableRetryOnRateLimit:true});
+          const owner=new PublicKey('DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs');
+          const payee=new PublicKey('5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s');
+          const usdc=new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+          const swapSig='2h889awr3pdKUBSKDcZXP1FbC9T1JL5647vurzrvchHDE4DRDSWSnuUQbm2sqaSPsDTLwctqFAY9CEt1qQw7ZsEg';
+          const feeSig='4C4cnxVDtEdb2pfu7Mu1f4HpSsPKq8c9jHgrYBpY5eDrdpQHbX1DUp3Npg3XBVsPUV9ucq1qoKj15wdzK6vvHKFb';
+          function emit(name,obj){console.log(name+'='+JSON.stringify(obj));}
+          async function main(){
+            const status=await c.getSignatureStatuses([swapSig,feeSig],{searchTransactionHistory:true});
+            const [wallet,feeAcct,accounts,bh,blockHeight]=await Promise.all([
+              c.getAccountInfo(owner,'confirmed'),
+              c.getAccountInfo(payee,'confirmed'),
+              c.getParsedTokenAccountsByOwner(owner,{mint:usdc},'confirmed'),
+              c.getLatestBlockhash('confirmed'),
+              c.getBlockHeight('confirmed')
+            ]);
+            const usdcUnits=accounts.value.reduce((n,x)=>n+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
+            emit('ORIGINAL_MAINNET_STATE',{
+              swap:{signature:swapSig,status:status.value[0]},
+              attemptedFee:{signature:feeSig,status:status.value[1]},
+              walletLamports:wallet?.lamports??null,
+              usdcUnits:usdcUnits.toString(),
+              payee:{exists:!!feeAcct,lamports:feeAcct?.lamports??null,
+                ownerProgram:feeAcct?.owner.toBase58()??null,space:feeAcct?.data.length??null},
+              recentBlockHeight:blockHeight,lastValidBlockHeight:bh.lastValidBlockHeight
+            });
+            const tx= new Transaction({feePayer:owner,recentBlockhash:bh.blockhash})
+              .add(SystemProgram.transfer({fromPubkey:owner,toPubkey:payee,lamports:5000}));
+            try {
+              const sim=await c.simulateTransaction(tx,{
+                sigVerify:false,replaceRecentBlockhash:true,commitment:'confirmed'
+              });
+              emit('EXACT_FEE_SIMULATION_NO_SEND',{
+                err:sim.value.err,logs:sim.value.logs,unitsConsumed:sim.value.unitsConsumed,
+                replacementBlockhash:!!sim.value.replacementBlockhash
+              });
+            }catch(e){
+              emit('EXACT_FEE_SIMULATION_RPC_ERROR',{
+                message:String(e.message||e).slice(0,650),
+                logs:(e.logs||[]).slice(-12)
+              });
+            }
+            const swap=await c.getParsedTransaction(swapSig,{
+              commitment:'confirmed',maxSupportedTransactionVersion:0});
+            emit('ORIGINAL_SWAP_FINALIZED_DETAILS',{
+              exists:!!swap,slot:swap?.slot??null,err:swap?.meta?.err??null,
+              feeLamports:swap?.meta?.fee??null,confirmations:status.value[0]?.confirmationStatus??null
+            });
+            if(!status.value[0]||status.value[0].err||
+                status.value[0].confirmationStatus!=='finalized')
+              throw Error('ORIGINAL_SWAP_NOT_VERIFIED_FINALIZED');
+          }
+          main().catch(e=>{console.error('NO_SPEND_DIAGNOSTIC_ERROR='+String(e.message||e));process.exitCode=1});
+          JS
