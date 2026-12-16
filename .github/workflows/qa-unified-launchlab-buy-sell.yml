@@ -24,14 +24,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 793a1f3f31d97cbf83b6327bd67d970fa9688876
+          ref: a88b3cd3a20a4e9f364ff172ecec5178203b4f94
           path: bot
           persist-credentials: false
       - name: Pin immutable bot source and install dependencies
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '793a1f3f31d97cbf83b6327bd67d970fa9688876'
+          test "$(git rev-parse HEAD)" = 'a88b3cd3a20a4e9f364ff172ecec5178203b4f94'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           node --check qa/real-launchlab-followup-buy-sell-local.cjs
@@ -70,6 +70,7 @@ jobs:
           set -euo pipefail
           node qa/real-launchlab-followup-buy-sell-local.cjs 2>&1 | tee /tmp/launchlab-local/result.log
           grep -q '^REAL_LAUNCHLAB_FOLLOWUP_BUY_SELL_LOCAL_BPF_PASS=' /tmp/launchlab-local/result.log
+          grep -q '^REAL_LAUNCHLAB_JITO_READY_SIGNED_BUY_SELL_LOCAL_BPF_PASS=' /tmp/launchlab-local/result.log
       - name: Execute actual LaunchLab dashboard API to existing trading worker and finalized two-wallet custody
         working-directory: bot
         run: |
