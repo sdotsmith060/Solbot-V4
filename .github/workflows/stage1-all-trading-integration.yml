@@ -1,0 +1,433 @@
+name: STAGE 1 - ALL trading Jito Raydium and multiwallet integration acceptance
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/stage1-all-trading-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: all-stage1-trading-acceptance
+  cancel-in-progress: false
+jobs:
+  jito-signed-mainnet-no-broadcast:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: 'NONE_NO_BROADCAST'
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact current production trading libraries
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/unified-jito-signed-mainnet-no-send.cjs
+      - name: Signed real mainnet Jupiter Build simulation only
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          node qa-home/qa/unified-jito-signed-mainnet-no-send.cjs 2>&1 | tee /tmp/unified-jito-signed-only.log
+          grep -q '^UNIFIED_JITO_BUILD_SIGNED_REAL_MAINNET_SIMULATION_PASS=' /tmp/unified-jito-signed-only.log
+      - name: Exercise current Jito bundle/recovery and Raydium Jito routing regressions
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache \
+            tests/unit/jito-bundle.test.ts \
+            tests/unit/unified-jito-delivery.test.ts \
+            tests/unit/dashboard-jito-launch-recovery.test.ts \
+            tests/unit/amm-v4-launch-reconciliation.test.ts \
+            2>&1 | tee /tmp/stage1-jito-unit.log
+          echo STAGE1_JITO_BUNDLE_AND_RECOVERY_REGRESSIONS_PASS
+      - name: Save sanitized no-spend signature proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unified-spot-jito-signed-no-send-${{ github.run_id }}
+          path: |
+            /tmp/unified-jito-signed-only.log
+            /tmp/stage1-jito-unit.log
+          retention-days: 14
+          if-no-files-found: warn
+  raydium-cpmm-two-wallet-local-bpf:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      LOCAL_RPC_URL: 'http://127.0.0.1:8899'
+      SOURCE_RPC_URL: ${{ secrets.RPC_URL_2 }}
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - name: Verify exact current production source branch
+        run: |
+          test "$(git -C bot branch --show-current)" = 'fix/launchlab-migration-jito-handoff-2026-12-16'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact application and trading dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          node --check qa/real-session-local-worker.cjs
+          node --check qa/real-session-local-discovery-hook.cjs
+      - name: Install official local Solana test validator
+        run: |
+          set -euo pipefail
+          curl -fsSL https://release.anza.xyz/stable/install -o /tmp/agave-local.sh
+          sh /tmp/agave-local.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Boot real Raydium CPMM mainnet BPF with local-only transaction endpoint
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = false
+          test "$LOCAL_RPC_URL" = 'http://127.0.0.1:8899'
+          test -n "$SOURCE_RPC_URL"
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          mkdir -p /tmp/real-session-local
+          solana-test-validator --reset --rpc-port 8899 \
+            --ledger /tmp/real-session-local/ledger \
+            --url "$SOURCE_RPC_URL" \
+            --clone-upgradeable-program CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C \
+            --clone D4FPEruKEHrG5TenZ2mpDGEfu1iUvTiqBxvpU8HLBvC2 \
+            --clone DNXgeM9EiiaAbaWvwjHj9fQQLAX5ZsfHyvmYUNRAdNC8 \
+            >/tmp/real-session-local/validator.log 2>&1 &
+          echo "$!" > /tmp/real-session-local/pid
+          for i in $(seq 1 100); do
+            if curl -fsS --max-time 2 -H 'content-type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' \
+              http://127.0.0.1:8899/ | grep -q '"blockhash"'; then
+              echo REAL_MAINNET_RAYDIUM_BPF_LOCAL_VALIDATOR_READY
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/real-session-local/pid)" 2>/dev/null; then
+              tail -n 80 /tmp/real-session-local/validator.log
+              exit 1
+            fi
+            sleep 3
+          done
+          tail -n 80 /tmp/real-session-local/validator.log
+          exit 1
+      - name: Actual SessionManager to sessionRunner worker real wallets trades fees recovery
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          node qa/real-session-local-worker.cjs 2>&1 | tee /tmp/real-session-local/result.log
+          grep -q '^EXISTING_BOT_SESSION_MANAGER_AND_WORKER_REAL_BPF_PASS=' /tmp/real-session-local/result.log
+      - name: Preserve actual local-validator proof and failure diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: actual-bot-session-worker-local-bpf-${{ github.run_id }}
+          path: |
+            /tmp/real-session-local/result.log
+            /tmp/real-session-local/validator.log
+          if-no-files-found: warn
+          retention-days: 14
+  raydium-amm-v4-two-wallet-local-bpf:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      LOCAL_RPC_URL: 'http://127.0.0.1:8899'
+      SOURCE_RPC_URL: ${{ secrets.RPC_URL_2 }}
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - name: Record exact current production source commit under test
+        run: |
+          test "$(git -C bot branch --show-current)" = 'fix/launchlab-migration-jito-handoff-2026-12-16'
+          echo "AMM_V4_PRODUCTION_COMMIT=$(git -C bot rev-parse HEAD)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact application and trading dependencies
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          node --check qa/real-session-amm-v4-worker.cjs
+          node --check qa/real-session-amm-v4-discovery-hook.cjs
+      - name: Install official local Solana test validator
+        run: |
+          set -euo pipefail
+          curl -fsSL https://release.anza.xyz/stable/install -o /tmp/agave-local.sh
+          sh /tmp/agave-local.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Run live-code AMM V4 Jito, fee, and uncertain-bundle regression tests (no broadcast)
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          DRY_RUN=true JITO_ENABLED=false ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache \
+            tests/unit/amm-v4-pool-cost-quote.test.ts \
+            tests/unit/amm-v4-launch-reconciliation.test.ts \
+            tests/unit/jito-bundle.test.ts \
+            tests/unit/dashboard-jito-launch-recovery.test.ts \
+            tests/unit/launch-pricing.test.ts \
+            tests/unit/unified-jito-delivery.test.ts \
+            2>&1 | tee /tmp/amm-v4-no-spend-unit.log
+      - name: Boot real Raydium AMM V4 mainnet BPF with local-only transaction endpoint
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = false
+          test "$LOCAL_RPC_URL" = 'http://127.0.0.1:8899'
+          test -n "$SOURCE_RPC_URL"
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          test -z "${UNIFIED_SPOT_MAINNET_AUTHORIZED:-}"
+          test -z "${PUMPFUN_MAINNET_AUTHORIZATION:-}"
+          test -z "${LAUNCHLAB_REAL_AUTHORIZED:-}"
+          mkdir -p /tmp/real-session-local
+          AMM_V4_FEE_ACCOUNT=$(cd bot && node -e "console.log(require('./src/node_modules/@raydium-io/raydium-sdk-v2').FEE_DESTINATION_ID.toBase58())")
+          test -n "$AMM_V4_FEE_ACCOUNT"
+          AMM_V4_CONFIG_PDA=$(cd bot && node -e "const {PublicKey}=require('./src/node_modules/@solana/web3.js'); const p=new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8'); console.log(PublicKey.findProgramAddressSync([Buffer.from('amm_config_account_seed')],p)[0].toBase58())")
+          test -n "$AMM_V4_CONFIG_PDA"
+          solana-test-validator --reset --rpc-port 8899 \
+            --ledger /tmp/real-session-local/ledger \
+            --url "$SOURCE_RPC_URL" \
+            --clone-upgradeable-program 675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8 \
+            --clone "$AMM_V4_FEE_ACCOUNT" \
+            --clone "$AMM_V4_CONFIG_PDA" \
+            >/tmp/real-session-local/validator.log 2>&1 &
+          echo "$!" > /tmp/real-session-local/pid
+          for i in $(seq 1 100); do
+            if curl -fsS --max-time 2 -H 'content-type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' \
+              http://127.0.0.1:8899/ | grep -q '"blockhash"'; then
+              echo REAL_MAINNET_RAYDIUM_BPF_LOCAL_VALIDATOR_READY
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/real-session-local/pid)" 2>/dev/null; then
+              tail -n 80 /tmp/real-session-local/validator.log
+              exit 1
+            fi
+            sleep 3
+          done
+          tail -n 80 /tmp/real-session-local/validator.log
+          exit 1
+      - name: AMM v4 signed pool and first buys plus original worker trades and fee return
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          echo "AMM_V4_REAL_BPF_WITH_ONLY_LOCAL_VALIDATOR_127_0_0_1"
+          node qa/real-session-amm-v4-worker.cjs 2>&1 | tee /tmp/real-session-local/result.log
+          grep -q '^AMM_V4_REAL_SIGNED_JITO_BUNDLE_NO_SEND_PASS=' /tmp/real-session-local/result.log
+          grep -q '^EXISTING_BOT_AMM_V4_SESSION_REAL_BPF_PASS=' /tmp/real-session-local/result.log
+          grep -q '^AMM_V4_REAL_BPF_CREATOR_LP_WITHDRAWAL_PASS=' /tmp/real-session-local/result.log
+          node -e "const fs=require('fs');const lines=fs.readFileSync('/tmp/real-session-local/result.log','utf8').split('\\n');const s=lines.find(x=>x.startsWith('EXISTING_BOT_AMM_V4_SESSION_REAL_BPF_PASS='));const j=JSON.parse(s.split('=').slice(1).join('='));if(j.launchFeeLamports!==180000000||j.jitoSignedBundleSlots!==4||j.jitoLiveBroadcast!==false||j.mainnetTransactions!==0||j.confirmedSwaps<4||j.buys!==2||j.sells!==2)process.exit(1);console.log('AMM_V4_CURRENT_POLICY_AND_NO_MAINNET_ASSERTIONS_PASS')"
+      - name: Preserve actual local-validator proof and failure diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: actual-bot-amm-v4-real-session-local-bpf-${{ github.run_id }}
+          path: |
+            /tmp/real-session-local/result.log
+            /tmp/amm-v4-no-spend-unit.log
+            /tmp/real-session-local/validator.log
+          if-no-files-found: warn
+          retention-days: 14
+  dashboard-real-browser-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      PINATA_JWT: ''
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      SESSION_AUTH_SECRET: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+      LAP_TRADE_FEE_JOURNAL_DIR: '${{ github.workspace }}/bot/.qa-lap-trade-fees'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact current app and SDK versions
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium for actual browser tests
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Reject real wallet submission or any paid operation
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+      # Also verifies the original new-session ID appears on recovery page,
+      # using same cookie-authenticated real GET API; do not mock session listing.
+      - name: Run real Next browser routes, launch, control and handoff tests
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dashboard-e2e-proof
+          ./node_modules/.bin/playwright test \
+            tests/e2e/dashboard-full-routes.spec.ts \
+            tests/e2e/dashboard-launch-dryrun-safe.spec.ts \
+            tests/e2e/dashboard-control-connection.spec.ts \
+            tests/e2e/functional-handoffs.spec.ts \
+            --project=chromium --workers=1 --reporter=line 2>&1 | tee /tmp/dashboard-e2e-proof/acceptance.log
+      - name: Preserve dashboard and API browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: current-solbot-dashboard-e2e-${{ github.run_id }}
+          path: |
+            /tmp/dashboard-e2e-proof/acceptance.log
+            bot/test-results/results.json
+            bot/test-results/**/trace.zip
+          retention-days: 14
+          if-no-files-found: warn
+  engine-full-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      PINATA_JWT: ''
+      NEXT_TELEMETRY_DISABLED: '1'
+      SESSION_DIR: /tmp/current-solbot-sessions
+      RECOVERY_DIR: /tmp/current-solbot-recovery
+      TRADE_JOURNAL_DIR: /tmp/current-solbot-journal
+      CUSTODY_JOURNAL_DIR: /tmp/current-solbot-custody
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Record exact release candidate
+        run: |
+          echo "ENGINE_SOURCE_COMMIT=$(git -C bot rev-parse HEAD)"
+          test "$(git -C bot branch --show-current)" = fix/launchlab-migration-jito-handoff-2026-12-16
+      - name: Install exact dependency locks
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Reject private wallet imports and any funded operation
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+      - name: Compile dashboard and real trading engine
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+      - name: Run every original bot Jest unit suite on current code
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache --silent 2>&1 | tee /tmp/current-engine-regression.log
+      - name: Save actual current-source regression proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: current-solbot-engine-regression-${{ github.run_id }}
+          path: /tmp/current-engine-regression.log
+          retention-days: 14
+          if-no-files-found: warn
+  stage1-summary-gate:
+    name: Overall Stage 1 integration acceptance decision
+    runs-on: ubuntu-24.04
+    if: always()
+    needs:
+      - jito-signed-mainnet-no-broadcast
+      - raydium-cpmm-two-wallet-local-bpf
+      - raydium-amm-v4-two-wallet-local-bpf
+      - dashboard-real-browser-api
+      - engine-full-regression
+    steps:
+      - name: Require all five actual test jobs to pass
+        env:
+          JITO: ${{ needs.jito-signed-mainnet-no-broadcast.result }}
+          CPMM: ${{ needs.raydium-cpmm-two-wallet-local-bpf.result }}
+          AMM_V4: ${{ needs.raydium-amm-v4-two-wallet-local-bpf.result }}
+          DASHBOARD: ${{ needs.dashboard-real-browser-api.result }}
+          ENGINE: ${{ needs.engine-full-regression.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo '# Stage 1 combined integration acceptance'
+            echo '| Requirement | Outcome |'
+            echo '| --- | --- |'
+            echo "| Signed Jupiter Build Jito packet and Jito regressions | $JITO |"
+            echo "| Raydium CPMM real local BPF two-wallet start/stop/trades/fees | $CPMM |"
+            echo "| Raydium AMM V4 real local BPF two-wallet start/stop/trades/fees | $AMM_V4 |"
+            echo "| Real browser dashboard and Next API control | $DASHBOARD |"
+            echo "| Production engine typecheck and all Jest unit tests | $ENGINE |"
+            echo
+            echo 'Scope: real on-chain activity is confined to local Solana validators. Jito mainnet signed packet is never broadcast. No mainnet purchases, sells, pool launches, or fee transfers are authorized by this workflow.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf 'STAGE1_TEST_RESULTS jito=%s cpmm=%s amm_v4=%s dashboard=%s engine=%s\n' "$JITO" "$CPMM" "$AMM_V4" "$DASHBOARD" "$ENGINE"
+          test "$JITO" = success && test "$CPMM" = success && test "$AMM_V4" = success && test "$DASHBOARD" = success && test "$ENGINE" = success
+          echo STAGE1_COMPLETE_INTEGRATION_ALL_FIVE_PASS_NO_MAINNET_SPEND
