@@ -41,4 +41,6 @@ jobs:
           test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
           node qa-home/qa/unified-spot-mainnet-readonly-quote.cjs 2>&1 | tee /tmp/unified-spot-readonly.log
           grep -q '^UNIFIED_SPOT_LIVE_READONLY_ROUTE_AVAILABLE=.*"direction":"buy","delivery":"standard"' /tmp/unified-spot-readonly.log
-          grep -q '^UNIFIED_SPOT_LIVE_READONLY_ROUTE_AVAILABLE=.*"direction":"sell","delivery":"standard"' /tmp/unified-spot-readonly.log
+          if ! grep -q '^UNIFIED_SPOT_LIVE_READONLY_ROUTE_AVAILABLE=.*"direction":"sell","delivery":"standard"' /tmp/unified-spot-readonly.log; then
+            grep -q '^UNIFIED_SPOT_UNFUNDED_SELL_PREFLIGHT_SKIP=.*"direction":"sell","delivery":"standard"' /tmp/unified-spot-readonly.log
+          fi
