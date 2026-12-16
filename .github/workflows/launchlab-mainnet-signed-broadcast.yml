@@ -58,7 +58,7 @@ jobs:
           sim=rpc('simulateTransaction',[encoded,{'encoding':'base64','sigVerify':True,'commitment':'confirmed'}])
           if sim.get('err'):raise SystemExit('SIGNED_SIMULATION_FAILED_NO_BROADCAST='+json.dumps(sim['err']))
           print('MAINNET_SIGNED_SIMULATION_PASS=true',flush=True)
-          signature=rpc('sendTransaction',[encoded,{'encoding':'base64','skipPreflight':False,'preflightCommitment':'confirmed','maxRetries':4}])
+          signature=rpc('sendTransaction',[encoded,{'encoding':'base64','skipPreflight':True,'preflightCommitment':'confirmed','maxRetries':20}])
           print('MAINNET_SUBMITTED_SIGNATURE='+signature,flush=True)
           receipt=None
           for _ in range(80):
