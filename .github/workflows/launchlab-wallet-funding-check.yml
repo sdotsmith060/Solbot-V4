@@ -1,0 +1,48 @@
+name: Solbot - LaunchLab Test Wallet Balance (Read Only)
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/launchlab-wallet-funding-check.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-wallet-onchain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read Solana mainnet wallet balance
+        env:
+          TEST_WALLET: DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs
+          OPTIONAL_RPC_URL: ${{ secrets.RPC_URL }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,time,sys
+          address=os.environ['TEST_WALLET']
+          endpoints=[os.environ.get('OPTIONAL_RPC_URL',''),
+                     'https://api.mainnet-beta.solana.com',
+                     'https://solana-rpc.publicnode.com']
+          payload=json.dumps({'jsonrpc':'2.0','id':1,'method':'getBalance',
+                              'params':[address,{'commitment':'confirmed'}]}).encode()
+          for endpoint in dict.fromkeys(e for e in endpoints if e):
+              for attempt in range(3):
+                  try:
+                      request=urllib.request.Request(endpoint,payload,
+                         headers={'Content-Type':'application/json','User-Agent':'SolbotLaunchLabBalancePreflight/1.0'})
+                      with urllib.request.urlopen(request,timeout=12) as response:
+                          data=json.load(response)
+                      if 'error' in data: raise RuntimeError(data['error'])
+                      lamports=int(data['result']['value'])
+                      print('NETWORK=solana-mainnet-beta')
+                      print('WALLET_ADDRESS='+address)
+                      print('CONFIRMED_SLOT='+str(data['result']['context']['slot']))
+                      print('ONCHAIN_WALLET_BALANCE_LAMPORTS='+str(lamports))
+                      print('ONCHAIN_WALLET_BALANCE_SOL='+f'{lamports/1e9:.9f}')
+                      print('READ_ONLY_CHECK=PASS')
+                      sys.exit(0)
+                  except Exception as e:
+                      print(f'RPC attempt failed (endpoint {endpoints.index(endpoint)+1}, retry {attempt+1}): {type(e).__name__}')
+                      time.sleep(2)
+          sys.exit('READ_ONLY_CHECK=FAIL - Unable to verify chain balance; do not assume funds arrived')
+          PY
