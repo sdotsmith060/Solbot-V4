@@ -1,0 +1,173 @@
+name: STAGE 1 - ONE REAL SOL TEST - Jito Raydium CPMM AMM V4 two wallets dashboard
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/stage1-real-sol-all-at-once.yml'
+      - 'qa/stage1-mainnet-all-routes-funded.cjs'
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: 'Authorize real mainnet: 2 wallets funded with 0.04 SOL each, 2 Jito bundles, 4 direct Raydium swaps, fees, and recovery'
+        type: choice
+        required: true
+        options:
+          - RUN_ALL_REAL_SOL_JITO_RAYDIUM_TWO_WALLETS
+permissions:
+  contents: read
+concurrency:
+  group: unified-one-wallet-one-minimum-spot-roundtrip
+  cancel-in-progress: false
+jobs:
+  source-check:
+    name: Check real-funds script without using wallet
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify valid test script and prevent push-based spending
+        run: |
+          set -euo pipefail
+          node --check qa/stage1-mainnet-all-routes-funded.cjs
+          grep -q "EXPLICIT_STAGE1_FUNDED_MAINNET_AUTHORIZATION_REQUIRED" qa/stage1-mainnet-all-routes-funded.cjs
+          grep -q "QA_CHILD_ALREADY_FUNDED_STOP_NO_REPLAY" qa/stage1-mainnet-all-routes-funded.cjs
+          grep -q "STAGE1_ALL_REAL_SOL_MAINNET_JITO_CPMM_AMMV4_TWO_WALLET_PASS" qa/stage1-mainnet-all-routes-funded.cjs
+          echo STAGE1_REAL_MAINNET_SCRIPT_SYNTAX_PASS_ZERO_BROADCAST
+  funded-mainnet-trading:
+    needs: source-check
+    if: github.event_name == 'workflow_dispatch'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'true'
+      JITO_TIP_LAMPORTS: '10000'
+      DIST_JITTER_PERCENT: '0'
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      STAGE1_REAL_MAINNET_AUTHORIZED: ${{ inputs.authorization }}
+      PLATFORM_FEE_WALLET: '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Require manual authorization and Helius before loading any signing key
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = true
+          test "$STAGE1_REAL_MAINNET_AUTHORIZED" = RUN_ALL_REAL_SOL_JITO_RAYDIUM_TWO_WALLETS
+          node -e "const r=process.env.RPC_URL;if(!r||new URL(r).hostname!=='mainnet.helius-rpc.com')throw Error('EXPECTED_HELIUS_RPC_URL_2');console.log('REAL_MAINNET_JITO_RAYDIUM_FUNDED_AUTHORIZATION_ACCEPTED')"
+      - name: Install actual current trading engine and validate source
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/stage1-mainnet-all-routes-funded.cjs
+      - name: Execute two live wallets Jito grouped buys sells and direct Raydium CPMM AMM V4 buys sells
+        run: |
+          set -euo pipefail
+          node qa-home/qa/stage1-mainnet-all-routes-funded.cjs 2>&1 | tee /tmp/stage1-all-funded.log
+          grep -q '^STAGE1_ALL_REAL_SOL_MAINNET_JITO_CPMM_AMMV4_TWO_WALLET_PASS=' /tmp/stage1-all-funded.log
+      - name: Preserve on-chain evidence and recoverable wallet status without signer
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage1-real-mainnet-receipts-${{ github.run_id }}
+          path: /tmp/stage1-real-mainnet/stage1_*.json
+          retention-days: 30
+          if-no-files-found: warn
+  dashboard-control-browser:
+    name: Real dashboard browser API controls
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      PINATA_JWT: ''
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      SESSION_AUTH_SECRET: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+      LAP_TRADE_FEE_JOURNAL_DIR: '${{ github.workspace }}/bot/.qa-lap-trade-fees'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact current app and browser dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          (cd bot && ./node_modules/.bin/playwright install --with-deps chromium)
+      - name: Verify dashboard session and API controls without signing from UI test
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          ./node_modules/.bin/playwright test \
+            tests/e2e/dashboard-full-routes.spec.ts \
+            tests/e2e/dashboard-launch-dryrun-safe.spec.ts \
+            tests/e2e/dashboard-control-connection.spec.ts \
+            tests/e2e/functional-handoffs.spec.ts \
+            --project=chromium --workers=1 --reporter=line 2>&1 | tee /tmp/stage1-dashboard-browser.log
+      - name: Save browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage1-dashboard-browser-${{ github.run_id }}
+          path: /tmp/stage1-dashboard-browser.log
+          retention-days: 14
+          if-no-files-found: warn
+  stage1-final-gate:
+    name: Overall funded Stage 1 result
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'workflow_dispatch' && always()
+    needs: [source-check, funded-mainnet-trading, dashboard-control-browser]
+    steps:
+      - name: Require live funded trading and dashboard tests both completed successfully
+        env:
+          FUNDED: ${{ needs.funded-mainnet-trading.result }}
+          DASHBOARD: ${{ needs.dashboard-control-browser.result }}
+          SOURCE: ${{ needs.source-check.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo '# Stage 1 — Real mainnet acceptance'
+            echo "| Live mainnet Jito + Raydium CPMM + AMM V4, 2 wallets, 8 buys/sells and 8 paid platform fees | $FUNDED |"
+            echo "| Dashboard browser/API controls (no separate spend) | $DASHBOARD |"
+            echo "| Funded script preflight and no-replay guard | $SOURCE |"
+            echo
+            echo 'Only the funded trading job spends real SOL. Dashboard browser controls are tested separately in the same run.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$FUNDED" = success
+          test "$DASHBOARD" = success
+          test "$SOURCE" = success
+          echo STAGE1_REAL_FUNDED_ALL_ROUTES_AND_DASHBOARD_GATES_PASS
