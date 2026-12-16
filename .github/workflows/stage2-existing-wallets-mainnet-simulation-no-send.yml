@@ -100,7 +100,6 @@ jobs:
               signatures.push({role:label,source:key.publicKey.toBase58(),recipient:address,
                 simulatedTransferLamports:1495000,
                 networkFeeLamports:networkFee.value,
-                signatureForSimulation:require('bs58').encode(packet.signatures[0]),
                 unitsConsumed:sim.value.unitsConsumed||null,
                 signedSimulationPassed:true,zeroBroadcast:true});
             }
