@@ -102,6 +102,12 @@ jobs:
           node qa/real-session-pumpswap-worker.cjs 2>&1 | tee /tmp/real-session-local/result.log
           grep -q '^EXISTING_BOT_PUMPSWAP_SESSION_REAL_BPF_PASS=' /tmp/real-session-local/result.log
           grep -q '^REAL_PUMPSWAP_DASHBOARD_TO_WORKER_FINALIZED_PASS=' /tmp/real-session-local/result.log
+      - name: Full 0.001 SOL PumpSwap minimum pool, native LP withdrawal and wallet recovery
+        run: |
+          set -euo pipefail
+          node --check qa/pumpswap-local-minimal-lp-recovery.cjs
+          node qa/pumpswap-local-minimal-lp-recovery.cjs 2>&1 | tee /tmp/real-session-local/liquidity-recovery.log
+          grep -q '^PUMPSWAP_LOCAL_MINIMAL_POOL_AND_LP_RECOVERY_PASS=' /tmp/real-session-local/liquidity-recovery.log
       - name: Preserve actual local-validator proof and failure diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -109,6 +115,7 @@ jobs:
           name: actual-bot-pumpswap-real-session-local-bpf-${{ github.run_id }}
           path: |
             /tmp/real-session-local/result.log
+            /tmp/real-session-local/liquidity-recovery.log
             /tmp/pumpswap-preflight-regressions.log
             /tmp/real-session-local/validator.log
           if-no-files-found: warn
