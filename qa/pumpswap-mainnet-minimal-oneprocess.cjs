@@ -107,7 +107,7 @@ async function main(){
  await mintTo(conn,owner,mint,baseAta,owner,100_000_000_000n);
  const created=await buildVerifiedPumpSwapDirectPool({
   connection:conn,owner,baseMint:mint,baseUnits:20_000_000_000n,
-  solLamports:LIQUIDITY,poolIndex:0,
+  solLamports:BigInt(LIQUIDITY),poolIndex:0,
   fee:{recipient:new PublicKey(PAYEE),lamports:FEE}
  });
  const sim=await conn.simulateTransaction(created.transaction,{
