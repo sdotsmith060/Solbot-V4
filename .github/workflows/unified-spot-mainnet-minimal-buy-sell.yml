@@ -40,6 +40,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Require configured Helius RPC (no public fallback)
+        run: |
+          set -euo pipefail
+          node -e "const x=process.env.RPC_URL; if(!x) throw Error('RPC_URL_2_GITHUB_SECRET_MISSING'); const u=new URL(x); if(u.protocol!=='https:'||u.hostname!=='mainnet.helius-rpc.com') throw Error('EXPECTED_HELIUS_MAINNET_RPC_URL_2'); console.log('HELIUS_MAINNET_RPC_SELECTED')"
       - name: Install current real application and trading engine
         run: |
           set -euo pipefail
