@@ -1,0 +1,81 @@
+name: Unified spot mainnet RPC capability and rate-limit audit (no SOL)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/unified-spot-rpc-endpoint-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  read-only-rpc-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      DRY_RUN: 'true'
+      SOLBOT_TEST_KEYPAIR_B64: ''
+    steps:
+      - name: Compare real mainnet RPC read capabilities, no secrets or signing
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = 'true'
+          test -z "$SOLBOT_TEST_KEYPAIR_B64"
+          node <<'JS'
+          const endpoints={
+            solanaLabs:'https://api.mainnet-beta.solana.com',
+            publicNode:'https://solana-rpc.publicnode.com',
+            rpcNode:'https://public-solana-mainnet.rpcnode.dev'
+          };
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const mint='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+          const originalBuy='2h889awr3pdKUBSKDcZXP1FbC9T1JL5647vurzrvchHDE4DRDSWSnuUQbm2sqaSPsDTLwctqFAY9CEt1qQw7ZsEg';
+          const completedFee='3AroLRBamVxxUdQjMhz1Nys774h9K8bBJXc2vrT3WR7BEnoVrEmQgq9eHrZmR1Vf7Vm7EfmGESGxkgTTPygLDABB';
+          const tasks=[
+            ['getLatestBlockhash',[{commitment:'confirmed'}]],
+            ['getBlockHeight',[{commitment:'confirmed'}]],
+            ['getBalance',[owner,{commitment:'finalized'}]],
+            ['getTokenAccountsByOwner',[owner,{mint},{encoding:'jsonParsed',commitment:'finalized'}]],
+            ['getSignatureStatuses',[[originalBuy,completedFee],{searchTransactionHistory:true}]],
+            ['getTransaction',[originalBuy,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:0}]],
+          ];
+          async function query(url,method,params) {
+            const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),6500);
+            const start=Date.now();
+            try{
+              const response=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},
+                body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:controller.signal});
+              const raw=await response.text(),json=JSON.parse(raw);
+              return {ok:response.ok&&!json.error,http:response.status,
+                ms:Date.now()-start,code:json.error?.code||null,
+                message:(json.error?.message||'').slice(0,100),value:json.result||null};
+            }catch(e){return {ok:false,http:0,ms:Date.now()-start,
+              message:String(e.message||e).slice(0,100),value:null};}
+            finally{clearTimeout(timeout);}
+          }
+          async function main(){
+            const all={};
+            for(const [name,url] of Object.entries(endpoints)){
+              let total=0,ok=0,rate429=0; const checks=[];
+              for(const [method,args] of tasks){
+                const r=await query(url,method,args);
+                total++;if(r.ok)ok++;if(r.http===429||r.code===429)rate429++;
+                checks.push({method,ok:r.ok,http:r.http,code:r.code,message:r.message,ms:r.ms,
+                  ...(method==='getTokenAccountsByOwner'&&r.ok?{
+                    usdcUnits:r.value?.value?.reduce((s,x)=>s+BigInt(
+                      x.account.data.parsed.info.tokenAmount.amount),0n).toString()}:{}),
+                  ...(method==='getSignatureStatuses'&&r.ok?{
+                    buy:r.value?.value?.[0]?.confirmationStatus,
+                    fee:r.value?.value?.[1]?.confirmationStatus}:{}),
+                });
+                await new Promise(r=>setTimeout(r,170));
+              }
+              all[name]={ok,total,rate429,checks};
+              console.log('RPC_MAINNET_PRECHECK_'+name.toUpperCase()+'='+JSON.stringify(all[name]));
+            }
+            const viable=Object.entries(all).filter(([k,v])=>v.ok===v.total&&v.rate429===0)
+              .map(([name])=>name);
+            console.log('RPC_MAINNET_VIABLE='+JSON.stringify(viable));
+            if(viable.length===0)throw Error('NO_RELIABLE_READ_ONLY_ENDPOINT_AVAILABLE');
+          }
+          main().catch(e=>{console.error('RPC_MAINNET_NO_SPEND_AUDIT_FAILURE='+String(e));process.exitCode=1});
+          JS
