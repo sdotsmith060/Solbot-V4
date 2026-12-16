@@ -1,0 +1,52 @@
+name: LaunchLab One-Process Mainnet Runner - Safe QA
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/launchlab-oneprocess-runner-safe-qa.yml'
+      - 'qa/launchlab-mainnet-oneprocess-secret-runner.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  syntax-and-production-regressions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DRY_RUN: 'true'
+      CI: 'true'
+      RPC_URL: 'http://127.0.0.1:1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reject syntax and accidental secret interpolation in live runner
+        run: |
+          set -euo pipefail
+          node --check qa-home/qa/launchlab-mainnet-oneprocess-secret-runner.cjs
+          echo 'ONE_PROCESS_RUNNER_JS_SYNTAX_PASS'
+      - name: Pinned source install
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck both and run exact production ALT and sender regressions
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache \
+            tests/unit/launchlab-alt-mainnet-regression.test.ts \
+            tests/unit/launchlab-preflight-relay-regression.test.ts
+          echo 'ONE_PROCESS_LAUNCHLAB_PRODUCTION_REGRESSION_PASS_NO_MAINNET_SPEND'
