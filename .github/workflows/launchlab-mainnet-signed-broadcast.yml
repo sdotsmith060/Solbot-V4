@@ -43,7 +43,7 @@ jobs:
           v=0
           for c in expected:v=v*58+alphabet.index(c)
           pk=v.to_bytes(32,'big')
-          if msg[4]!=0 or msg[5:37]!=pk:raise SystemExit('SIGNER_WALLET_MISMATCH')
+          if msg[4]<2 or msg[4]>=128 or msg[5:37]!=pk:raise SystemExit('SIGNER_WALLET_MISMATCH')
           url=os.environ['SOLANA_MAINNET_RPC_URL']
           def rpc(method,params):
               payload=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode()
