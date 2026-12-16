@@ -71,6 +71,7 @@ jobs:
           test -z "${QA_WALLET_BACKUP_JSON:-}"
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          test -z "${UNIFIED_SPOT_MAINNET_AUTHORIZED:-}"
           test -z "${PUMPFUN_MAINNET_AUTHORIZATION:-}"
           test -z "${LAUNCHLAB_REAL_AUTHORIZED:-}"
           mkdir -p /tmp/real-session-local
@@ -109,6 +110,7 @@ jobs:
           node qa/real-session-amm-v4-worker.cjs 2>&1 | tee /tmp/real-session-local/result.log
           grep -q '^AMM_V4_REAL_SIGNED_JITO_BUNDLE_NO_SEND_PASS=' /tmp/real-session-local/result.log
           grep -q '^EXISTING_BOT_AMM_V4_SESSION_REAL_BPF_PASS=' /tmp/real-session-local/result.log
+          grep -q '^AMM_V4_REAL_BPF_CREATOR_LP_WITHDRAWAL_PASS=' /tmp/real-session-local/result.log
           node -e "const fs=require('fs');const lines=fs.readFileSync('/tmp/real-session-local/result.log','utf8').split('\\n');const s=lines.find(x=>x.startsWith('EXISTING_BOT_AMM_V4_SESSION_REAL_BPF_PASS='));const j=JSON.parse(s.split('=').slice(1).join('='));if(j.launchFeeLamports!==180000000||j.jitoSignedBundleSlots!==4||j.jitoLiveBroadcast!==false||j.mainnetTransactions!==0||j.confirmedSwaps<4||j.buys!==2||j.sells!==2)process.exit(1);console.log('AMM_V4_CURRENT_POLICY_AND_NO_MAINNET_ASSERTIONS_PASS')"
       - name: Preserve actual local-validator proof and failure diagnostics
         if: always()
