@@ -85,7 +85,7 @@ jobs:
             let before;
             for(let p=0;p<3;p++){
               const param={limit:100,...(before?{before}:{})};
-              const page=await rpc('getSignaturesForAddress',[payee,param,'finalized']);
+              const page=await rpc('getSignaturesForAddress',[payee,{...param,commitment:'finalized'}]);
               if(!page?.length)break;
               all.push(...page);
               if(page.some(x=>x.slot<=baseFeeSlot))break;
