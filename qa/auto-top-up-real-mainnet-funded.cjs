@@ -1,6 +1,6 @@
 'use strict';
 // One-time mainnet funded acceptance of ACTUAL production Auto Top-Up + unified spot router.
-// The deterministic wallet comes from the successful read-only checkpoint.
+// New one-time deterministic wallet derived from the existing GitHub test signer.
 // No automatic replay: any prior signature on the generated wallet halts all spending.
 const fs=require('node:fs');
 const path=require('node:path');
@@ -8,13 +8,13 @@ const {createHmac}=require('node:crypto');
 const {createRequire}=require('node:module');
 const root=path.join(process.cwd(),'bot');
 const req=createRequire(path.join(root,'src/package.json'));
-const work=path.join('/tmp','solbot-autotopup-funded-'+(process.env.GITHUB_RUN_ID||'manual'));
+const work=path.join(path.resolve(process.env.GITHUB_WORKSPACE||process.cwd()),'solbot-autotopup-funded-'+(process.env.GITHUB_RUN_ID||'manual'));
 const evidence='/tmp/solbot-auto-top-up-mainnet-evidence';
 fs.mkdirSync(work,{recursive:true,mode:0o700});
 fs.mkdirSync(evidence,{recursive:true,mode:0o700});
 process.env.TS_NODE_PROJECT=path.join(root,'src/tsconfig.json');
 process.env.SESSION_DIR=path.join(work,'sessions');
-process.env.BOT_SESSION_ID='autotopup-mainnet-qa-20261216';
+process.env.BOT_SESSION_ID='autotopup-mainnet-qa-20261216-v2';
 process.env.CUSTODY_JOURNAL_DIR=path.join(work,'custody');
 process.env.TRADE_JOURNAL_DIR=path.join(work,'trades');
 process.env.SPOT_TRADE_FEE_JOURNAL_DIR=path.join(work,'spot-fees');
@@ -28,16 +28,16 @@ const WalletWithNumber=require(path.join(root,'src/wallet.ts')).default;
 const {distributeSol}=require(path.join(root,'src/utility.ts'));
 const {submitCustodyTransfer}=require(path.join(root,'src/custodySettlement.ts'));
 const {listCustodyJournal}=require(path.join(root,'src/custodyJournal.ts'));
-const {getLapBuyBudgetSol}=require(path.join(root,'src/lapFeeBalance.ts'));
+const {getLapBuyBudgetSol,maxLapBuyLamports}=require(path.join(root,'src/lapFeeBalance.ts'));
 const {maybeTopUpForBuy,setAutoTopUpEventCallback}=require(path.join(root,'src/autoTopUp.ts'));
 const {getAutoTopUpView,setAutoTopUpSettings}=require(path.join(root,'lib/auto-top-up-state.ts'));
 const {runAuthorizedOneShotSpotTrade}=require(path.join(root,'src/authorizedSpotCli.ts'));
 const {swapConfig}=require(path.join(root,'src/swapConfig.ts'));
 const MASTER='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
-const CHILD='B48PWxWxiSQigFKeCUuLhHPKixd1JaQJYCkRpvDR1MZB';
+let CHILD; // Populated only after the deterministic signer derivation is verified.
 const PAYEE='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
 const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
-const LABEL='SolbotV4 AutoTopUp funded QA 2026-12-16 wallet #1';
+const LABEL='SolbotV4 AutoTopUp funded QA 2026-12-16 wallet #2';
 const SESSION=process.env.BOT_SESSION_ID;
 const INITIAL_GROSS=21300000; // 0.0213 SOL; child receives 0.0209805 after 1.5%.
 const BUY_LAMPORTS=1000000; // 0.001 SOL, once before refill
@@ -166,10 +166,14 @@ async function main(){
   const admin=Keypair.fromSecretKey(new Uint8Array(raw));
   const seed=createHmac('sha256',raw).update(LABEL).digest();
   const child=Keypair.fromSeed(seed);
-  seed.fill(0);raw.fill(0);
+  const repeatedSeed=createHmac('sha256',raw).update(LABEL).digest();
+  check(child.publicKey.equals(Keypair.fromSeed(repeatedSeed).publicKey),
+    'FUNDED_QA_CHILD_DERIVATION_NOT_DETERMINISTIC');
+  seed.fill(0);repeatedSeed.fill(0);raw.fill(0);
   delete process.env.SOLBOT_TEST_KEYPAIR_B64;
-  check(admin.publicKey.toBase58()===MASTER&&child.publicKey.toBase58()===CHILD,
-    'PREVIOUS_READ_ONLY_CHECKPOINT_WALLET_MISMATCH');
+  CHILD=child.publicKey.toBase58();
+  check(admin.publicKey.toBase58()===MASTER&&CHILD!==MASTER&&CHILD!==PAYEE,
+    'FUNDED_QA_SIGNER_OR_CHILD_IDENTITY_MISMATCH');
   const conn=new Connection(url,{commitment:'confirmed'});
   const [adminBefore,childBefore,history,usdcBefore,payeeBefore]=await Promise.all([
     conn.getBalance(admin.publicKey,'finalized'),conn.getBalance(child.publicKey,'finalized'),
@@ -187,6 +191,38 @@ async function main(){
   const settings=setAutoTopUpSettings(SESSION,{enabled:true,maxSessionSol:0.05});
   const notifications=[];
   setAutoTopUpEventCallback(ev=>notifications.push(ev));
+  // Before ANY funded transfer, exercise the actual live fee-ledger budget.
+  // Its production directory validation must reject /tmp (never bypass it).
+  const journalDir=process.env.LAP_TRADE_FEE_JOURNAL_DIR;
+  check(path.isAbsolute(journalDir)&&!journalDir.includes('..')&&
+    !journalDir.startsWith('/tmp/')&&!journalDir.startsWith('/var/tmp/'),
+    'PREFLIGHT_LAP_JOURNAL_NOT_IN_WORKSPACE');
+  const unfundedBudget=await getLapBuyBudgetSol(conn,child.publicKey,SESSION);
+  check(unfundedBudget===0&&fs.statSync(journalDir).isDirectory(),
+    'PREFLIGHT_LAP_JOURNAL_OR_EMPTY_WALLET_BUDGET_FAILED');
+  check(typeof runAuthorizedOneShotSpotTrade==='function'&&
+    typeof maybeTopUpForBuy==='function'&&typeof distributeSol==='function'&&
+    typeof submitCustodyTransfer==='function','PREFLIGHT_PRODUCTION_FUNCTION_MISSING');
+  const expectedNet=INITIAL_GROSS-Math.floor(INITIAL_GROSS*150/10000);
+  const targetSol=getAutoTopUpView(SESSION).targetWalletSol;
+  const refillFloor=Math.max(0.00002,Math.max(0,targetSol-0.016)*0.3);
+  const initialBudgetUpper=Number(maxLapBuyLamports(BigInt(expectedNet)))/1e9;
+  // A real buy cannot leave MORE than this budget: network costs only reduce it.
+  const afterBuyBudgetUpper=Number(maxLapBuyLamports(
+    BigInt(expectedNet-BUY_LAMPORTS-5000)))/1e9;
+  check(initialBudgetUpper>=refillFloor&&initialBudgetUpper>0.001&&
+    afterBuyBudgetUpper<refillFloor,
+    'PREFLIGHT_BUY_WILL_NOT_CROSS_AUTO_TOP_UP_THRESHOLD');
+  record('AUTO_TOP_UP_PREFLIGHT_VERIFIED',{
+    admin:MASTER,child:CHILD,payee:PAYEE,
+    freshWallet:true,priorSignatures:history.length,startingSolLamports:childBefore,
+    startingUsdcUnits:usdcBefore.toString(),unfundedBudgetSol:unfundedBudget,
+    initialNetFundingLamports:expectedNet,initialBudgetUpperSol:initialBudgetUpper,
+    afterBuyBudgetUpperSol:afterBuyBudgetUpper,refillFloorSol:refillFloor,
+    productionJournalInitialized:true,productionAutoTopUpLoaded:true,
+    unifiedSpotRouterLoaded:true,readOnly:true
+  });
+  if(process.env.AUTO_TOP_UP_PREFLIGHT_ONLY==='true')return;
   const signerPath=path.join(work,'child-signer.json');
   fs.writeFileSync(signerPath,JSON.stringify(Array.from(child.secretKey)),{mode:0o600});
   const publicStart={admin:MASTER,child:CHILD,payee:PAYEE,
