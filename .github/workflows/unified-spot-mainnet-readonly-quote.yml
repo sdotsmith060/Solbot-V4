@@ -2,7 +2,7 @@ name: Unified spot router live mainnet quote - read only
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/unified-spot-mainnet-readonly-quote.yml']
+    paths: ['.github/workflows/unified-spot-mainnet-readonly-quote.yml', 'qa/unified-spot-mainnet-readonly-quote.cjs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,4 +39,6 @@ jobs:
         run: |
           set -euo pipefail
           test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
-          node qa-home/qa/unified-spot-mainnet-readonly-quote.cjs
+          node qa-home/qa/unified-spot-mainnet-readonly-quote.cjs 2>&1 | tee /tmp/unified-spot-readonly.log
+          grep -q '^UNIFIED_SPOT_LIVE_READONLY_ROUTE_AVAILABLE=.*"direction":"buy","delivery":"standard"' /tmp/unified-spot-readonly.log
+          grep -q '^UNIFIED_SPOT_LIVE_READONLY_ROUTE_AVAILABLE=.*"direction":"sell","delivery":"standard"' /tmp/unified-spot-readonly.log
