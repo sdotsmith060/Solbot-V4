@@ -95,7 +95,9 @@ async function main(){
  const baseAta=getAssociatedTokenAddressSync(mint,owner.publicKey);
  const wsolAta=getAssociatedTokenAddressSync(NATIVE_MINT,owner.publicKey);
  const baseBefore=(await getAccount(conn,baseAta,'finalized')).amount;
- const wsolBefore=(await getAccount(conn,wsolAta,'finalized')).amount;
+ const wsolBeforeInfo=await conn.getAccountInfo(wsolAta,'finalized');
+ const wsolBefore=wsolBeforeInfo?(await getAccount(conn,wsolAta,'finalized')).amount:0n;
+ console.log('PUMPSWAP_STAGE_WSOL_ATA_BEFORE='+Boolean(wsolBeforeInfo));
  const nativeBefore=await conn.getBalance(owner.publicKey,'finalized');
  const raw=await PUMP_AMM_SDK.withdrawInstructions(
   state,new BN(lpBefore.toString()),1);
@@ -103,7 +105,8 @@ async function main(){
  assert(Array.isArray(ixs)&&ixs.length>0,'LOCAL_LP_SDK_INSTRUCTIONS_MISSING');
  const withdrawSig=await signSubmit(owner,ixs);
  console.log('PUMPSWAP_STAGE_WITHDRAW_LANDED='+withdrawSig);
- const lpAfter=(await getAccount(conn,lpAta,'finalized',TOKEN_2022_PROGRAM_ID)).amount;
+ const lpAfterInfo=await conn.getAccountInfo(lpAta,'finalized');
+ const lpAfter=lpAfterInfo?(await getAccount(conn,lpAta,'finalized',TOKEN_2022_PROGRAM_ID)).amount:0n;
  console.log('PUMPSWAP_STAGE_LP_AFTER='+lpAfter.toString());
  const baseAfter=(await getAccount(conn,baseAta,'finalized')).amount;
  const wsolInfo=await conn.getAccountInfo(wsolAta,'finalized');
