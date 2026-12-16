@@ -16,6 +16,7 @@ const {executeApprovedUnifiedJitoBuyBundle,executeApprovedUnifiedJitoSellBundle,
 const {quoteSpotTradeFee}=require(path.join(process.cwd(),'bot/src/spotTradeFeePolicy.ts'));
 const {approvedDirectSlippageFraction}=require(path.join(process.cwd(),'bot/src/authorizedDirectFallback.ts'));
 const {submitCustodyTransfer}=require(path.join(process.cwd(),'bot/src/custodySettlement.ts'));
+const {createCloseAccountInstruction}=req('@solana/spl-token');
 const MASTER='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
 const PAYEE='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
 const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -158,6 +159,26 @@ async function direct(conn,wallet,market,poolId,program,kind){
   check(await tokens(conn,wallet.publicKey)===0n,'DIRECT_SELL_LEFT_TOKENS');
   return signed;
 }
+async function closeUsdcRentAccounts(conn,child){
+  const rows=await conn.getParsedTokenAccountsByOwner(child.publicKey,
+    {mint:new PublicKey(USDC)},'finalized');
+  if(!rows.value.length)return {closedAccounts:0};
+  const transaction=new Transaction();
+  for(const row of rows.value){
+    check(row.account.data.parsed.info.tokenAmount.amount==='0',
+      'NONZERO_TOKEN_ACCOUNT_REFUSE_CLOSE');
+    transaction.add(createCloseAccountInstruction(
+      row.pubkey,child.publicKey,child.publicKey));
+  }
+  const sig=await submitCustodyTransfer(conn,transaction,child,[],{
+    sessionId:SESSION,purpose:'close_empty_usdc_accounts_'+child.publicKey.toBase58().slice(0,12),
+    timeoutMs:60000});
+  await tx(conn,sig);
+  const remaining=await conn.getParsedTokenAccountsByOwner(child.publicKey,
+    {mint:new PublicKey(USDC)},'finalized');
+  check(remaining.value.length===0,'USDC_RENT_ACCOUNT_CLOSE_NOT_FINALIZED');
+  return {closedAccounts:rows.value.length,signature:sig};
+}
 async function sweepChild(conn,child,master){
   const held=await tokens(conn,child.publicKey);
   check(held===0n,'CHILD_STILL_HAS_USDC_REFUSE_SOL_RECOVERY_'+child.publicKey.toBase58());
@@ -238,7 +259,11 @@ async function main(){
     reports.push(...await direct(conn,children[0],null,CPMM_POOL,CPMM_PROGRAM,'CPMM'));
     reports.push(...await direct(conn,children[1],null,AMM_POOL,AMM_PROGRAM,'AMM_V4'));
     const returns=[];
-    for(const child of children)returns.push(await sweepChild(conn,child,master));
+    for(const child of children){
+      const rentRecovery=await closeUsdcRentAccounts(conn,child);
+      const solRecovery=await sweepChild(conn,child,master);
+      returns.push({...solRecovery,rentRecovery});
+    }
     const payeeAfter=await conn.getBalance(new PublicKey(PAYEE),'finalized');
     const expected=reports.reduce((sum,t)=>sum+BigInt(t.platformFee.lamports),0n);
     check(BigInt(payeeAfter-payeeBefore)===expected,
