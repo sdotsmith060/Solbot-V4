@@ -1,4 +1,4 @@
-name: Current Solbot complete engine regression - no real SOL
+name: Current Solbot complete engine regression - no real SOL - shared payee recovery policy
 on:
   push:
     branches: [main]
