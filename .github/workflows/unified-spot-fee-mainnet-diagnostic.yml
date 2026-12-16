@@ -33,7 +33,7 @@ jobs:
           test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
           cd bot/src
           node <<'JS'
-          const {Connection,PublicKey,Transaction,SystemProgram}=require('@solana/web3.js');
+          const {Connection,PublicKey,TransactionMessage,VersionedTransaction,SystemProgram}=require('@solana/web3.js');
           const endpoint=process.env.RPC_URL;
           const c=new Connection(endpoint,{commitment:'confirmed',disableRetryOnRateLimit:true});
           const owner=new PublicKey('DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs');
@@ -61,8 +61,10 @@ jobs:
                 ownerProgram:feeAcct?.owner.toBase58()??null,space:feeAcct?.data.length??null},
               recentBlockHeight:blockHeight,lastValidBlockHeight:bh.lastValidBlockHeight
             });
-            const tx= new Transaction({feePayer:owner,recentBlockhash:bh.blockhash})
-              .add(SystemProgram.transfer({fromPubkey:owner,toPubkey:payee,lamports:5000}));
+            const message=new TransactionMessage({payerKey:owner,recentBlockhash:bh.blockhash,
+              instructions:[SystemProgram.transfer({fromPubkey:owner,toPubkey:payee,lamports:5000})]
+            }).compileToV0Message();
+            const tx=new VersionedTransaction(message);
             try {
               const sim=await c.simulateTransaction(tx,{
                 sigVerify:false,replaceRecentBlockhash:true,commitment:'confirmed'
