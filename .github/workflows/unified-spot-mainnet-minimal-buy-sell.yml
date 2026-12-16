@@ -1,0 +1,60 @@
+name: Real unified spot router tiny SOL-USDC round trip (manual only)
+on:
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: 'One 0.001 SOL USDC buy followed by sale via current production unified router, each with 0.5% trading fee'
+        required: true
+        type: choice
+        options:
+          - ONE_MINIMUM_SIZE_BUY_SELL
+permissions:
+  contents: read
+concurrency:
+  group: unified-one-wallet-one-minimum-spot-roundtrip
+  cancel-in-progress: false
+jobs:
+  current-engine-spot-mainnet:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      NODE_ENV: 'test'
+      RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      UNIFIED_SPOT_MAINNET_AUTHORIZED: ${{ inputs.authorization }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install current real application and trading engine
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/unified-spot-mainnet-minimal-buy-sell.cjs
+      - name: Execute exactly one small live buy then sell through current unified router
+        run: |
+          set -euo pipefail
+          node qa-home/qa/unified-spot-mainnet-minimal-buy-sell.cjs
+      - name: Preserve receipt-only evidence (never signer secret)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unified-spot-real-roundtrip-${{ github.run_id }}
+          path: /tmp/unified-spot-real-one-shot/unified_spot_*.json
+          retention-days: 30
+          if-no-files-found: ignore
