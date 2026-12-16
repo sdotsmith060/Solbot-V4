@@ -1,0 +1,69 @@
+name: Current Solbot real dashboard browser and API acceptance - no SOL
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/current-dashboard-browser-acceptance-no-spend.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-next-dashboard-and-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      PINATA_JWT: ''
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact current app and SDK versions
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium for actual browser tests
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Reject real wallet submission or any paid operation
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+      - name: Run real Next browser routes, launch, control and handoff tests
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dashboard-e2e-proof
+          ./node_modules/.bin/playwright test \
+            tests/e2e/dashboard-full-routes.spec.ts \
+            tests/e2e/dashboard-launch-dryrun-safe.spec.ts \
+            tests/e2e/dashboard-control-connection.spec.ts \
+            tests/e2e/functional-handoffs.spec.ts \
+            --project=chromium --workers=1 --reporter=line 2>&1 | tee /tmp/dashboard-e2e-proof/acceptance.log
+      - name: Preserve dashboard and API browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: current-solbot-dashboard-e2e-${{ github.run_id }}
+          path: |
+            /tmp/dashboard-e2e-proof/acceptance.log
+            bot/test-results/results.json
+            bot/test-results/**/trace.zip
+          retention-days: 14
+          if-no-files-found: warn
