@@ -1,4 +1,4 @@
-name: Unified spot Helius RPC funded recovery readiness (no send)
+name: Unified spot Helius RPC funded recovery readiness (verify new secret, no send)
 on:
   push:
     branches: [main]
