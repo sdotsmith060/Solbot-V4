@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       authorization:
-        description: 'One 0.001 SOL USDC buy followed by sale via current production unified router, each with 0.5% trading fee'
+        description: 'Recover existing finalized 0.001 SOL buy fee then sell the acquired USDC, no second buy'
         required: true
         type: choice
         options:
@@ -47,13 +47,14 @@ jobs:
           npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
           node --check qa-home/qa/unified-spot-mainnet-minimal-buy-sell.cjs
           node --check qa-home/qa/unified-spot-mainnet-fee-resume.cjs
-      - name: Execute exactly one small live buy then sell through current unified router
+      - name: Settle previous verified buy fee, then sell existing USDC; never buy again
         run: |
           set -euo pipefail
           if [ "$UNIFIED_SPOT_MAINNET_AUTHORIZED" = RECOVER_FINALIZED_BUY_FEE_AND_SELL ]; then
             node qa-home/qa/unified-spot-mainnet-fee-resume.cjs
           else
-            node qa-home/qa/unified-spot-mainnet-minimal-buy-sell.cjs
+            echo 'Only recovery of the previous finalized buy is authorized' >&2
+            exit 1
           fi
       - name: Preserve receipt-only evidence (never signer secret)
         if: always()
