@@ -21,7 +21,7 @@ jobs:
       RECOVERY_DIR: /tmp/current-solbot-recovery
       TRADE_JOURNAL_DIR: /tmp/current-solbot-journal
       CUSTODY_JOURNAL_DIR: /tmp/current-solbot-custody
-      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000001'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
     steps:
       - uses: actions/checkout@v4
         with:
