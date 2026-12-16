@@ -1,0 +1,92 @@
+name: PumpSwap exact one-process mint pool buy sell withdraw - local BPF no SOL
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pumpswap-oneprocess-local.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  full-pipeline-local:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      PUMPSWAP_LOCAL_VALIDATION: 'true'
+      LOCAL_RPC_URL: 'http://127.0.0.1:8899'
+      SOURCE_RPC_URL: 'https://api.mainnet-beta.solana.com'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned production versions
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/pumpswap-mainnet-minimal-oneprocess.cjs
+      - name: Install Solana local validator
+        run: |
+          set -euo pipefail
+          curl -fsSL https://release.anza.xyz/stable/install -o /tmp/agave-install.sh
+          sh /tmp/agave-install.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Boot PumpSwap mainnet program and fee config on local validator
+        run: |
+          set -euo pipefail
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          mkdir -p /tmp/pumpswap-full-local
+          solana-test-validator --reset --rpc-port 8899 \
+            --ledger /tmp/pumpswap-full-local/ledger \
+            --url "$SOURCE_RPC_URL" \
+            --clone-upgradeable-program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA \
+            --clone-upgradeable-program pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ \
+            --clone ADyA8hdefvWN2dbGGWFotbzWxrAvLW83WG6QCVXvJKqw \
+            --clone C2aFPdENg4A2HQsmrd5rTw5TaYBX5Ku887cWjbFKtZpw \
+            --clone 5PHirr8joyTMp9JMm6nW7hNDVyEYdkzDqazxPD7RaTjx \
+            >/tmp/pumpswap-full-local/validator.log 2>&1 &
+          echo $! > /tmp/pumpswap-full-local/pid
+          for i in $(seq 1 90); do
+            if curl -fsS --max-time 2 -H 'content-type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' \
+              http://127.0.0.1:8899/ | grep -q '"blockhash"'; then
+              echo PUMPSWAP_FULL_LOCAL_READY
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/pumpswap-full-local/pid)" 2>/dev/null; then
+              tail -n 80 /tmp/pumpswap-full-local/validator.log
+              exit 1
+            fi
+            sleep 3
+          done
+          tail -n 80 /tmp/pumpswap-full-local/validator.log
+          exit 1
+      - name: Run exact one-process mainnet code on local BPF with test-only wallets
+        run: |
+          set -euo pipefail
+          node qa-home/qa/pumpswap-mainnet-minimal-oneprocess.cjs 2>&1 | tee /tmp/pumpswap-full-local/result.log
+          grep -q '^PUMPSWAP_REAL_MAINNET_FULL_PIPELINE_PASS=' /tmp/pumpswap-full-local/result.log
+          grep -q '"actualMainnetSubmission":false' /tmp/pumpswap-full-local/result.log
+      - name: Store complete local pipeline receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pumpswap-oneprocess-exact-local-${{ github.run_id }}
+          path: |
+            /tmp/pumpswap-full-local/result.log
+            /tmp/pumpswap-full-local/validator.log
+            /tmp/pumpswap-oneprocess-proof/
+          retention-days: 14
+          if-no-files-found: warn
