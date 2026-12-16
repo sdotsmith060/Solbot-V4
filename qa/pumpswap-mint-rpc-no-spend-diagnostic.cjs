@@ -31,7 +31,7 @@ const urls=[
     lamports:rent,space:MINT_SIZE,programId:TOKEN_PROGRAM_ID
    }),createInitializeMintInstruction(mint.publicKey,6,owner.publicKey,null));
    tx.sign(owner,mint);
-   const sim=await c.simulateTransaction(tx,{sigVerify:true,commitment:'confirmed'});
+   const sim=await c.simulateTransaction(tx);
    console.log('PUMPSWAP_MINT_NO_SPEND_RPC_DIAGNOSTIC='+JSON.stringify({
     provider:label,wallet:owner.publicKey.toBase58(),
     balanceLamports:balance,rentLamports:rent,
@@ -41,7 +41,7 @@ const urls=[
    }));
   }catch(e){
    console.log('PUMPSWAP_MINT_NO_SPEND_RPC_DIAGNOSTIC='+JSON.stringify({
-    provider:label,exception:String(e.message||e).slice(0,600),noSubmission:true
+    provider:label,exception:String(e.message||e).slice(0,600),stack:String(e.stack||e).slice(0,600),noSubmission:true
    }));
   }
  }
