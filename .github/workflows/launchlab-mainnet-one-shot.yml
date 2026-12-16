@@ -74,7 +74,8 @@ jobs:
             const decoded=TransactionMessage.decompile(original.message,{addressLookupTableAccounts:lookupTables});
             if(!decoded.payerKey.equals(owner))throw Error('WRONG_PAYER');
             const feeIx=SystemProgram.transfer({fromPubkey:owner,toPubkey:feeRecipient,lamports:PLATFORM_FEE});
-            const msg=new TransactionMessage({payerKey:owner,recentBlockhash:decoded.recentBlockhash,
+            const fresh=await conn.getLatestBlockhash('confirmed');
+            const msg=new TransactionMessage({payerKey:owner,recentBlockhash:fresh.blockhash,
               instructions:[...decoded.instructions,feeIx]}).compileToV0Message(lookupTables);
             const tx=new VersionedTransaction(msg);
             tx.sign([mint]);
@@ -132,6 +133,8 @@ jobs:
               console.log('UNSIGNED_MAINNET_TX_B64='+Buffer.from(candidate.serialize()).toString('base64'));
               console.log('UNSIGNED_MAINNET_MESSAGE_B64='+message);
               console.log('UNSIGNED_MAINNET_TX_PACKET_BYTES='+candidate.serialize().length);
+              console.log('PREPARED_FRESH_TRANSACTION_FOR_FAST_OFFLINE_BROADCAST=true');
+              return;
               for(let check=0;check<21;check++){
                 await pause(1800);
                 const encoded=await findSigned(signedPath);
