@@ -23,14 +23,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 4b8a5cc3aa04b70ff8f58859b9fa8f6c843bcb06
+          ref: 99c01333418538c443ef50911df154301a4f50ad
           path: bot
           persist-credentials: false
       - name: Pin source, install exact SDK, derive authentic migrated pool accounts
         working-directory: bot
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '4b8a5cc3aa04b70ff8f58859b9fa8f6c843bcb06'
+          test "$(git rev-parse HEAD)" = '99c01333418538c443ef50911df154301a4f50ad'
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           node --check qa/real-launchlab-migrated-cpmm-local-bpf.cjs
