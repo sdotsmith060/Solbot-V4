@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   verify-helius-and-original-trades:
+    environment: Test
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     env:
