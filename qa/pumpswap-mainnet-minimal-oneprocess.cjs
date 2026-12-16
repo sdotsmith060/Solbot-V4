@@ -1,0 +1,156 @@
+'use strict';
+// One-shot funded PumpSwap acceptance. Only the user's Test-environment
+// wallet, existing production pool builder and official PumpSwap SDK.
+// No auto-creation retry or unattended funding/volume loops.
+const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('node:module');
+const r=createRequire(path.join(process.cwd(),'bot/src/package.json'));
+process.env.TS_NODE_PROJECT=path.join(process.cwd(),'bot/src/tsconfig.json');
+r('ts-node/register/transpile-only');
+const {Connection,Keypair,PublicKey,TransactionMessage,VersionedTransaction}=r('@solana/web3.js');
+const {
+ createMint,createAssociatedTokenAccount,mintTo,getAssociatedTokenAddressSync,
+ getAccount,NATIVE_MINT,TOKEN_PROGRAM_ID,createCloseAccountInstruction
+}=r('@solana/spl-token');
+const {OnlinePumpAmmSdk,PUMP_AMM_SDK}=r('@pump-fun/pump-swap-sdk');
+const BN=r('bn.js'),bs58=r('bs58');
+const {buildVerifiedPumpSwapDirectPool}=require(
+ path.join(process.cwd(),'bot/src/launch/verifiedPumpSwapPoolBuilder.ts'));
+const {submitVerifiedDirectPoolOnly}=require(
+ path.join(process.cwd(),'bot/src/launch/verifiedDirectCpmmSettlement.ts'));
+const {verifyFinalizedAtomicLaunchFee}=require(
+ path.join(process.cwd(),'bot/lib/launch-atomic-fee-receipt.ts'));
+const {verifySignedVersionedTransaction}=require(
+ path.join(process.cwd(),'bot/src/launch/verifiedJitoLaunchEnvelope.ts'));
+const {prepareTradeJournal,markTradeJournal}=require(
+ path.join(process.cwd(),'bot/src/tradeJournal.ts'));
+const OWNER='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+const PAYEE='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
+const FEE=45_000_000,LIQUIDITY=1_000_000,BUY=1_000_000;
+const dir='/tmp/pumpswap-oneprocess-proof';
+fs.mkdirSync(dir,{recursive:true,mode:0o700});
+process.env.TRADE_JOURNAL_DIR=path.join(dir,'trade-journal');
+const session='pumpswap-acceptance-'+String(process.env.GITHUB_RUN_ID||'manual');
+const err=(reason)=>{throw Error(reason)};
+const chk=(bool,msg)=>{if(!bool)err(msg)};
+const log=(k,data)=>{console.log(k+'='+JSON.stringify(data));
+ fs.writeFileSync(path.join(dir,k.toLowerCase()+'.json'),JSON.stringify(data,null,2),{mode:0o600});};
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function final(conn,sig){
+ for(let i=0;i<100;i++){const v=(await conn.getSignatureStatus(sig,{searchTransactionHistory:true})).value;
+  if(v?.err)err('ORIGINAL_TRANSACTION_FAILED_'+sig+'_'+JSON.stringify(v.err));
+  if(v?.confirmationStatus==='finalized')return v;
+  await pause(900);
+ }err('ORIGINAL_TRANSACTION_OUTCOME_UNKNOWN_'+sig);
+}
+async function submit(conn,owner,ixs,name){
+ const {blockhash}=await conn.getLatestBlockhash('confirmed');
+ const tx=new VersionedTransaction(new TransactionMessage({
+  payerKey:owner.publicKey,recentBlockhash:blockhash,instructions:ixs
+ }).compileToV0Message());
+ tx.sign([owner]);
+ verifySignedVersionedTransaction(tx);
+ chk(tx.serialize().length<=1232,'SIGNED_PACKET_TOO_LARGE_'+name);
+ const sim=await conn.simulateTransaction(tx,{sigVerify:true,commitment:'confirmed'});
+ chk(!sim.value.err,'SIGNED_SIMULATION_REJECTED_'+name+'_'+JSON.stringify(sim.value.err));
+ const sig=bs58.encode(Buffer.from(tx.signatures[0]));
+ prepareTradeJournal(tx,sig,'swap',session);
+ try{const result=await conn.sendRawTransaction(tx.serialize(),{
+   skipPreflight:true,maxRetries:15,preflightCommitment:'confirmed'});
+  chk(result===sig,'RPC_RETURNED_DIFFERENT_ORIGINAL_SIGNATURE_'+name);
+  markTradeJournal(sig,'submitted',session,name+' original accepted');
+ }catch(e){markTradeJournal(sig,'unknown',session,'Ambiguous delivery; no replacement');throw e;}
+ const receipt=await final(conn,sig);
+ markTradeJournal(sig,'confirmed',session,name+' original finalized',receipt.slot);
+ log('PUMPSWAP_'+name.toUpperCase()+'_PASS',{signature:sig,slot:receipt.slot});
+ return sig;
+}
+async function main(){
+ chk(process.env.PUMPSWAP_MAINNET_AUTHORIZATION==='ONE_PUMPSWAP_POOL_AND_RECOVERY','NOT_AUTHORIZED');
+ chk(process.env.DRY_RUN==='false','NOT_FUNDED_MODE');
+ const bytes=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64||'','base64');
+ chk(bytes.length===64,'TEST_ENV_SECRET_MISSING');
+ const owner=Keypair.fromSecretKey(new Uint8Array(bytes));
+ bytes.fill(0);delete process.env.SOLBOT_TEST_KEYPAIR_B64;
+ chk(owner.publicKey.toBase58()===OWNER,'TEST_ENV_WALLET_MISMATCH');
+ const conn=new Connection(process.env.RPC_URL||'https://api.mainnet-beta.solana.com','confirmed');
+ const start=await conn.getBalance(owner.publicKey,'confirmed');
+ const rentMint=await conn.getMinimumBalanceForRentExemption(82,'confirmed');
+ const rentAta=await conn.getMinimumBalanceForRentExemption(165,'confirmed');
+ const rentPool=await conn.getMinimumBalanceForRentExemption(211,'confirmed');
+ const rentSystem=await conn.getMinimumBalanceForRentExemption(0,'confirmed');
+ const necessary=FEE+LIQUIDITY+BUY+rentMint+rentPool+5*rentAta+rentSystem+100000;
+ log('PUMPSWAP_PREBROADCAST_BUDGET',{wallet:OWNER,balanceLamports:start,
+  necessaryLamports:necessary,launchFeeLamports:FEE,liquidityLamports:LIQUIDITY,
+  buyLamports:BUY,mintRentLamports:rentMint,tokenAccountRentLamports:rentAta,
+  estimatedPoolRentLamports:rentPool,canProceed:start>=necessary});
+ chk(start>=necessary,'PUMPSWAP_UNDERFUNDED_NO_POOL_OR_MINT_CREATED');
+ const mint=await createMint(conn,owner,owner.publicKey,null,6);
+ log('PUMPSWAP_MINT_CREATED',{mint:mint.toBase58()});
+ const baseAta=await createAssociatedTokenAccount(conn,owner,mint,owner.publicKey);
+ await mintTo(conn,owner,mint,baseAta,owner,100_000_000_000n);
+ const created=await buildVerifiedPumpSwapDirectPool({
+  connection:conn,owner,baseMint:mint,baseUnits:20_000_000_000n,
+  solLamports:LIQUIDITY,poolIndex:0,
+  fee:{recipient:new PublicKey(PAYEE),lamports:FEE}
+ });
+ const sim=await conn.simulateTransaction(created.transaction,{
+  sigVerify:true,commitment:'confirmed'});
+ chk(!sim.value.err,'CREATION_CANNOT_SIMULATE_NO_POOL_BROADCAST_'+JSON.stringify(sim.value.err));
+ const outcome=await submitVerifiedDirectPoolOnly(
+  created.transaction,conn,session,60000,'simulate-before-relay');
+ chk(outcome.status==='landed','PUMPSWAP_CREATION_ORIGINAL_OUTCOME_UNPROVEN_NO_RETRY');
+ const pool=created.poolId;
+ const feeProof=await verifyFinalizedAtomicLaunchFee(conn,outcome.signatures[0],OWNER,PAYEE,FEE);
+ chk(feeProof.proven,'PUMPSWAP_ATOMIC_FEE_NOT_PROVEN');
+ log('PUMPSWAP_POOL_CREATE_PASS',{mint:mint.toBase58(),pool:pool.toBase58(),
+  signature:outcome.signatures[0],feeLamports:FEE});
+ const online=new OnlinePumpAmmSdk(conn);
+ const beforeBuy=(await getAccount(conn,baseAta,'finalized')).amount;
+ const stateBuy=await online.swapSolanaState(pool,owner.publicKey);
+ const buys=await PUMP_AMM_SDK.buyQuoteInput(stateBuy,new BN(BUY.toString()),5);
+ const buyIxs=Array.isArray(buys)?buys:buys?.instructions;
+ chk(Array.isArray(buyIxs)&&buyIxs.length>0,'PUMP_BUY_INSTRUCTIONS_MISSING');
+ await submit(conn,owner,buyIxs,'buy');
+ const afterBuy=(await getAccount(conn,baseAta,'finalized')).amount;
+ const acquired=afterBuy-beforeBuy;
+ chk(acquired>0n,'PUMPSWAP_BUY_NOT_RECEIVED');
+ const stateSell=await online.swapSolanaState(pool,owner.publicKey);
+ const sells=await PUMP_AMM_SDK.sellBaseInput(stateSell,new BN(acquired.toString()),5);
+ const sellIxs=Array.isArray(sells)?sells:sells?.instructions;
+ chk(Array.isArray(sellIxs)&&sellIxs.length>0,'PUMP_SELL_INSTRUCTIONS_MISSING');
+ await submit(conn,owner,sellIxs,'sell');
+ const afterSell=(await getAccount(conn,baseAta,'finalized')).amount;
+ chk(afterSell===beforeBuy,'PUMP_SWAP_BOUGHT_TOKENS_NOT_FULLY_SOLD');
+ const liquidityState=await online.liquiditySolanaState(pool,owner.publicKey);
+ const lpMint=liquidityState.pool.lpMint;
+ const lpAta=getAssociatedTokenAddressSync(lpMint,owner.publicKey);
+ const lp=(await getAccount(conn,lpAta,'finalized')).amount;
+ chk(lp>0n,'PUMP_LP_OWNER_TOKENS_MISSING');
+ const quoteAta=getAssociatedTokenAddressSync(NATIVE_MINT,owner.publicKey);
+ const qBefore=(await getAccount(conn,quoteAta,'finalized')).amount;
+ const withdrew=await PUMP_AMM_SDK.withdrawInstructions(
+  liquidityState,new BN(lp.toString()),1);
+ const withdrawIxs=Array.isArray(withdrew)?withdrew:withdrew?.instructions;
+ chk(Array.isArray(withdrawIxs)&&withdrawIxs.length>0,'PUMP_LP_WITHDRAW_MISSING');
+ await submit(conn,owner,withdrawIxs,'liquidity_withdrawal');
+ chk((await getAccount(conn,lpAta,'finalized')).amount===0n,
+  'PUMP_LP_NOT_FULLY_BURNT');
+ const quoteInfo=await conn.getAccountInfo(quoteAta,'finalized');
+ const qAfter=quoteInfo?(await getAccount(conn,quoteAta,'finalized')).amount:0n;
+ chk(qAfter>qBefore,'PUMP_LIQUIDITY_SOL_NOT_RECOVERED');
+ if(quoteInfo){
+  await submit(conn,owner,[
+   createCloseAccountInstruction(quoteAta,owner.publicKey,owner.publicKey,[],TOKEN_PROGRAM_ID)
+  ],'native_sol_unwrap');
+ }
+ const fin=await conn.getBalance(owner.publicKey,'finalized');
+ log('PUMPSWAP_REAL_MAINNET_FULL_PIPELINE_PASS',{
+  pool:pool.toBase58(),mint:mint.toBase58(),originalPoolSignature:outcome.signatures[0],
+  fullBuyAndSell:true,purchasedBaseUnits:acquired.toString(),
+  lpRecovered:lp.toString(),lpRemaining:'0',liquidityQuoteReturnedLamports:(qAfter-qBefore).toString(),
+  walletBalanceStartLamports:start,walletBalanceFinalLamports:fin,
+  netWalletSpendLamports:start-fin,platformFeeLamports:FEE,onePoolOnly:true
+ });
+}
+main().catch(e=>{console.error('PUMPSWAP_ONE_TIME_MAINNET_ERROR='+
+ String(e.stack||e).slice(0,3000));process.exitCode=1;});
