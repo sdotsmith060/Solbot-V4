@@ -46,6 +46,8 @@ jobs:
           test "$JITO_ENABLED" = false
           test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+      # Also verifies the original new-session ID appears on recovery page,
+      # using same cookie-authenticated real GET API; do not mock session listing.
       - name: Run real Next browser routes, launch, control and handoff tests
         working-directory: bot
         run: |
