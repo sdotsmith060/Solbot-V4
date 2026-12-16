@@ -40,7 +40,9 @@ for(const [k,v] of Object.entries({
  RECOVERY_DIR:path.join(base,'recovery'),
  CUSTODY_JOURNAL_DIR:path.join(base,'custody'),
  TRADE_JOURNAL_DIR:path.join(base,'trades'),
- LAP_TRADE_FEE_JOURNAL_DIR:path.join(base,'lap-fees'),
+ // The real fee ledger intentionally rejects /tmp outside a Jest process.
+ // Keep this QA-only journal on an ordinary absolute runner path.
+ LAP_TRADE_FEE_JOURNAL_DIR:path.join(require('node:os').homedir(),'.stage2-real-sol-qa','lap-fees'),
  SPOT_TRADE_FEE_JOURNAL_DIR:path.join(base,'spot-fees'),
  JUPITER_SPOT_PERSISTENT_JOURNAL_DIR:path.join(base,'spot-operations'),
  PLATFORM_FEE_WALLET:'5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s',
