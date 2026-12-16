@@ -2,7 +2,7 @@ name: PumpSwap minimum liquidity + full LP withdrawal - real local BPF
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/pumpswap-lp-only-local.yml']
+    paths: ['.github/workflows/pumpswap-lp-only-local.yml', 'qa/pumpswap-local-minimal-lp-recovery.cjs']
   workflow_dispatch:
 permissions:
   contents: read
