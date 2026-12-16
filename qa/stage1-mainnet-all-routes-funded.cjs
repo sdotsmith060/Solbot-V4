@@ -184,15 +184,19 @@ async function sweepChild(conn,child,master){
   check(held===0n,'CHILD_STILL_HAS_USDC_REFUSE_SOL_RECOVERY_'+child.publicKey.toBase58());
   const balance=await conn.getBalance(child.publicKey,'finalized');
   check(balance>50000,'CHILD_SOL_BALANCE_UNAVAILABLE_FOR_RETURN');
-  const value=balance-15000;
+  // The sole system transfer uses one payer signature (5,000 lamports).
+  // Sweep the remaining full SOL balance after this exact network fee.
+  const value=balance-5000;
   const returnTx=new Transaction().add(SystemProgram.transfer({
     fromPubkey:child.publicKey,toPubkey:master.publicKey,lamports:value}));
   const signature=await submitCustodyTransfer(conn,returnTx,child,[],{
     sessionId:SESSION,purpose:'return_remaining_sol_'+child.publicKey.toBase58().slice(0,12),
     timeoutMs:60000});
   await tx(conn,signature);
+  const remaining=await conn.getBalance(child.publicKey,'finalized');
+  check(remaining===0,'CHILD_WALLET_SOL_NOT_FULLY_RECOVERED');
   return {wallet:child.publicKey.toBase58(),signature,returnedLamports:value,
-    balanceAfterLamports:await conn.getBalance(child.publicKey,'finalized')};
+    balanceAfterLamports:remaining};
 }
 async function main(){
   check(process.env.STAGE1_REAL_MAINNET_AUTHORIZED==='RUN_ALL_REAL_SOL_JITO_RAYDIUM_TWO_WALLETS',
