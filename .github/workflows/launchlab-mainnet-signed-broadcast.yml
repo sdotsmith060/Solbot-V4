@@ -1,0 +1,78 @@
+name: Solbot LaunchLab Mainnet Signed Transaction Sender (No Private Key)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'qa/live-signed/*.b64'
+permissions:
+  contents: read
+jobs:
+  broadcast-fixed-launch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      SOLANA_MAINNET_RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify offline signatures and broadcast exact preflighted transaction only
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,re,json,base64,subprocess,urllib.request,time,sys
+          sha=os.environ['GITHUB_SHA']
+          changed=subprocess.check_output(['git','diff-tree','--no-commit-id','--name-only','-r',sha],text=True).splitlines()
+          selected=[p for p in changed if re.fullmatch(r'qa/live-signed/run-[0-9]+-round-[0-9]+\.b64',p)]
+          if len(selected)!=1: raise SystemExit('EXPECTED_ONE_NEW_SIGNED_TEST_TRANSACTION')
+          signedPath=selected[0]
+          unsignedPath=signedPath.replace('/live-signed/','/live-unsigned/')
+          if not os.path.isfile(unsignedPath):raise SystemExit('APPROVED_UNSIGNED_ORIGINAL_NOT_PRESENT')
+          signed=base64.b64decode(open(signedPath).read().strip(),validate=True)
+          unsigned=base64.b64decode(open(unsignedPath).read().strip().removesuffix('\\n'),validate=True)
+          if len(signed)!=len(unsigned) or len(signed)>1232:raise SystemExit('UNEXPECTED_SIGNED_PACKET_SIZE')
+          if signed[0]!=2 or unsigned[0]!=2:raise SystemExit('REQUIRES_TWO_SIGNATURES')
+          if unsigned[1:65]!=bytes(64):raise SystemExit('EXPECTED_UNSIGNED_OWNER_SIGNATURE')
+          if signed[1:65]==bytes(64):raise SystemExit('MISSING_OFFLINE_OWNER_SIGNATURE')
+          if signed[65:]!=unsigned[65:]:raise SystemExit('MESSAGE_OR_MINT_SIGNATURE_MODIFIED')
+          msg=signed[129:]
+          if not msg or msg[0]!=128 or msg[1]!=2:raise SystemExit('NOT_EXPECTED_V0_MESSAGE')
+          expected='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs'
+          alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+          v=0
+          for c in expected:v=v*58+alphabet.index(c)
+          pk=v.to_bytes(32,'big')
+          if msg[4]!=0 or msg[5:37]!=pk:raise SystemExit('SIGNER_WALLET_MISMATCH')
+          url=os.environ['SOLANA_MAINNET_RPC_URL']
+          def rpc(method,params):
+              payload=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode()
+              request=urllib.request.Request(url,payload,headers={'Content-Type':'application/json','User-Agent':'SolbotMainnetAcceptance/1.0'})
+              with urllib.request.urlopen(request,timeout=18) as response:data=json.load(response)
+              if data.get('error'):raise RuntimeError(method+' '+json.dumps(data['error']))
+              return data['result']
+          before=rpc('getBalance',[expected,{'commitment':'confirmed'}])['value']
+          print('MAINNET_BALANCE_BEFORE_LAMPORTS='+str(before),flush=True)
+          if before<85000000:raise SystemExit('WALLET_BALANCE_BELOW_PREFLIGHT_LIMIT')
+          encoded=base64.b64encode(signed).decode()
+          sim=rpc('simulateTransaction',[encoded,{'encoding':'base64','sigVerify':True,'commitment':'confirmed'}])
+          if sim.get('err'):raise SystemExit('SIGNED_SIMULATION_FAILED_NO_BROADCAST='+json.dumps(sim['err']))
+          print('MAINNET_SIGNED_SIMULATION_PASS=true',flush=True)
+          signature=rpc('sendTransaction',[encoded,{'encoding':'base64','skipPreflight':False,'preflightCommitment':'confirmed','maxRetries':4}])
+          print('MAINNET_SUBMITTED_SIGNATURE='+signature,flush=True)
+          receipt=None
+          for _ in range(80):
+              status=rpc('getSignatureStatuses',[[signature],{'searchTransactionHistory':True}])['value'][0]
+              if status and status.get('err') is not None:raise SystemExit('MAINNET_CHAIN_REJECTED='+json.dumps(status['err']))
+              if status and status.get('confirmationStatus')=='finalized':
+                  receipt=status
+                  break
+              time.sleep(0.8)
+          if not receipt:raise SystemExit('MAINNET_FINALITY_NOT_PROVEN')
+          after=rpc('getBalance',[expected,{'commitment':'finalized'}])['value']
+          print('REAL_MAINNET_LAUNCHLAB_CONFIRMED='+json.dumps({
+              'signature':signature,'slot':receipt['slot'],
+              'balanceBeforeLamports':before,'balanceAfterLamports':after,
+              'walletSpentLamports':before-after,'signedTransactionBytes':len(signed),
+              'keyNeverUploaded':True}),flush=True)
+          PY
