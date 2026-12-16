@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: fix/launchlab-alt-funding-rpc-2026-12-16
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
