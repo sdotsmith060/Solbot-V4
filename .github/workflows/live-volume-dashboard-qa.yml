@@ -29,11 +29,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 4c8273ee6ede5b79b3353cfde0ce55d8d62125dc
+          ref: bd5f95bc0a4e0433452eda142a74f14024864d67
           persist-credentials: false
       - name: Prove exact production-source commit
         run: |
-          test "$(git rev-parse HEAD)" = "4c8273ee6ede5b79b3353cfde0ce55d8d62125dc"
+          test "$(git rev-parse HEAD)" = "bd5f95bc0a4e0433452eda142a74f14024864d67"
           echo "VERIFIED_PRODUCTION_BOT_COMMIT=$(git rev-parse HEAD)"
       - uses: actions/setup-node@v4
         with:
