@@ -1,0 +1,52 @@
+name: Guided Dashboard Navigation - Browser QA (No Spend)
+on:
+  push:
+    branches: ['qa/guided-dashboard-navigation-2026-12-16']
+    paths: ['.github/workflows/guided-dashboard-navigation-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      SESSION_AUTH_SECRET: 'test-only-guided-dashboard-navigation-no-funds-2026-12-16'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: e92cbdb459d870df5a4bde1b79fd32bfcb6cc0a0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies and check exact commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = e92cbdb459d870df5a4bde1b79fd32bfcb6cc0a0
+          test "$DRY_RUN" = true
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Typecheck
+        run: ./node_modules/.bin/tsc --noEmit
+      - name: Install Chromium
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Test navigation, first-visit recovery, and existing contextual help
+        run: |
+          ./node_modules/.bin/playwright test tests/e2e/guided-dashboard-navigation.spec.ts tests/e2e/dashboard-help-and-creation-visuals.spec.ts --project=chromium --workers=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guided-dashboard-browser-evidence
+          path: |
+            artifacts/
+            test-results/
+          if-no-files-found: warn
