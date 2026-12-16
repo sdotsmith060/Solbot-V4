@@ -40,9 +40,61 @@ jobs:
           grep -q STAGE2_PREVIOUS_RUN_FOUND_NO_REFUNDING qa/stage2-owned-recovery-run.cjs
           grep -q STAGE2_RESTART_DUPLICATE_SWEEP_DETECTED qa/stage2-owned-recovery-run.cjs
           echo STAGE2_REAL_SOL_TEST_SCRIPT_SOURCE_PASS_NO_SPEND
+  real-recovery-route-load-no-spend:
+    name: Load actual production expiry and sweep APIs without signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      NODE_ENV: test
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_DIR: /tmp/stage2-preflight-sessions
+      RECOVERY_DIR: /tmp/stage2-preflight-recovery
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install production dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Prove both real HTTP handlers import and reject unauthenticated calls
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          node <<'JS'
+          const path=require('node:path'),{createRequire}=require('node:module');
+          const root=path.join(process.cwd(),'bot');
+          const req=createRequire(path.join(root,'src/package.json'));
+          process.env.TS_NODE_PROJECT=path.join(root,'src/tsconfig.json');
+          req('ts-node/register/transpile-only');
+          const M=require('node:module'),old=M._resolveFilename;
+          M._resolveFilename=function(id,parent,isMain,opts){
+            return old.call(this,id.startsWith('@/')?path.join(root,id.slice(2)):id,parent,isMain,opts);
+          };
+          const {NextRequest}=req('next/server');
+          (async()=>{
+            for(const name of ['session-expiry','auto-sweep']){
+              const route=require(path.join(root,'app/api/internal',name,'route.ts'));
+              const response=await route.POST(new NextRequest('http://localhost:3000/api/internal/'+name,{method:'POST'}));
+              if(response.status!==503&&response.status!==401)throw Error(name+'_DID_NOT_REJECT_UNAUTHORIZED_CALL_'+response.status);
+              console.log('STAGE2_PRODUCTION_ROUTE_LOADED_NO_FUNDS_'+name.toUpperCase());
+            }
+            console.log('STAGE2_LIVE_RECOVERY_HANDLER_IMPORTS_PASS_ZERO_BROADCAST');
+          })().catch(e=>{console.error(String(e.stack||e).slice(0,1600));process.exitCode=1});
+          JS
   funded-automatic-recovery:
     name: Real funding plus real mainnet production 12h sweep
-    needs: qa-source-check
+    needs: [qa-source-check, real-recovery-route-load-no-spend]
     if: github.event_name == 'workflow_dispatch'
     environment: Test
     runs-on: ubuntu-24.04
@@ -110,17 +162,18 @@ jobs:
   acceptance-gate:
     name: Stage 2 end-to-end funded acceptance
     if: github.event_name == 'workflow_dispatch' && always()
-    needs: [qa-source-check, funded-automatic-recovery]
+    needs: [qa-source-check, real-recovery-route-load-no-spend, funded-automatic-recovery]
     runs-on: ubuntu-24.04
     steps:
       - name: Require actual funded recovery to pass
         env:
           SETUP: ${{ needs.qa-source-check.result }}
+          ROUTES: ${{ needs.real-recovery-route-load-no-spend.result }}
           SWEEP: ${{ needs.funded-automatic-recovery.result }}
         run: |
           set -euo pipefail
           echo "# Stage 2 real funded recovery" >> "$GITHUB_STEP_SUMMARY"
           echo "QA source: $SETUP; funded recovery: $SWEEP" >> "$GITHUB_STEP_SUMMARY"
           echo 'Uses real SOL on mainnet with a 13-hour-aged isolated QA lease; does not wait 13 real hours or prove Render persistent storage.' >> "$GITHUB_STEP_SUMMARY"
-          test "$SETUP" = success && test "$SWEEP" = success
+          test "$SETUP" = success && test "$ROUTES" = success && test "$SWEEP" = success
           echo STAGE2_FUNDED_ALL_GENERATED_RECOVERY_AND_RESTART_PASS
