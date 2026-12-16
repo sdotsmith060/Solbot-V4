@@ -1,0 +1,13 @@
+{
+  "name": "Solbot Pump Jito Technical Test",
+  "symbol": "SBJT",
+  "description": "Minimal real-mainnet engineering verification of Pump.fun CreateV2 and ordered Jito first purchase. No promises or promotion.",
+  "image": "https://raw.githubusercontent.com/raydium-io/raydium-sdk-V2-demo/master/src/launchpad/testPic.png",
+  "external_url": "https://github.com/sdotsmith060/Solbot-V4",
+  "attributes": [
+    {
+      "trait_type": "Purpose",
+      "value": "Technical integration test"
+    }
+  ]
+}
