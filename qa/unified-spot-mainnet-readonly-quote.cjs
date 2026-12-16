@@ -11,15 +11,20 @@ const usdc='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 if(process.env.DRY_RUN!=='true')throw Error('SPOT_ROUTE_PREFLIGHT_NO_BROADCAST');
 if(process.env.SOLBOT_TEST_KEYPAIR_B64)throw Error('SPOT_ROUTE_NO_SIGNER_ALLOWED');
 const conn=new Connection(process.env.RPC_URL||'https://api.mainnet-beta.solana.com','confirmed');
-const [balance,token]=await Promise.all([
+const [balance,token,usdcAccounts]=await Promise.all([
  conn.getBalance(new PublicKey(wallet),'confirmed'),
- conn.getParsedAccountInfo(new PublicKey(usdc),'confirmed')
+ conn.getParsedAccountInfo(new PublicKey(usdc),'confirmed'),
+ conn.getParsedTokenAccountsByOwner(new PublicKey(wallet),{mint:new PublicKey(usdc)},'confirmed')
 ]);
+const usdcUnits=usdcAccounts.value.reduce((total,item)=>{
+ const raw=item.account.data.parsed.info.tokenAmount.amount;
+ return total+BigInt(raw);
+},0n);
 if(!token.value||!('parsed' in token.value.data)||token.value.data.parsed.info.decimals!==6)
  throw Error('USDC_MAINNET_MINT_NOT_VERIFIED');
 console.log('UNIFIED_SPOT_MAINNET_READONLY_WALLET='+JSON.stringify({
  wallet,balanceLamports:balance,tokenMint:usdc,tokenDecimals:6,
- nativeInputLamports:1_000_000,noBroadcast:true
+ nativeInputLamports:1_000_000,usdcBalanceUnits:usdcUnits.toString(),noBroadcast:true
 }));
 const intents=[
  {direction:'buy',input:'1000000',decimals:9,delivery:'standard'},
@@ -28,6 +33,14 @@ const intents=[
  {direction:'sell',input:'50000',decimals:6,delivery:'jito'}
 ];
 for(const i of intents){
+ if(i.direction==='sell'&&usdcUnits<BigInt(i.input)){
+  console.log('UNIFIED_SPOT_UNFUNDED_SELL_PREFLIGHT_SKIP='+JSON.stringify({
+   direction:i.direction,delivery:i.delivery,usdcBalanceUnits:usdcUnits.toString(),
+   requestedSellUnits:i.input,reason:'SELL_REQUIRES_REAL_OWNER_TOKEN_INVENTORY',
+   noBroadcast:true
+  }));
+  continue;
+ }
  try{
   const p=await prepareUnifiedSpotPlan({
     owner:wallet,direction:i.direction,tokenMint:usdc,
