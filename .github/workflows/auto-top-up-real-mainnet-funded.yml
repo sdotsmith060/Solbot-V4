@@ -1,0 +1,121 @@
+name: Auto Top-Up — real mainnet fund, buy, refill, sell and return
+on:
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: 'Run one live SOL/USDC QA cycle: fund generated wallet, buy, auto-refill, sell, verify fees and return SOL'
+        required: true
+        type: choice
+        options:
+          - ONE_REAL_FUNDED_AUTO_TOP_UP_ROUND_TRIP
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unified-one-wallet-one-minimum-spot-roundtrip
+  cancel-in-progress: false
+
+jobs:
+  source-check:
+    name: Verify existing mainnet QA entrypoint (no transactions)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate funded test script
+        run: |
+          set -euo pipefail
+          node --check qa/auto-top-up-real-mainnet-funded.cjs
+          grep -q EXPLICIT_FUNDED_AUTO_TOP_UP_AUTHORIZATION_REQUIRED qa/auto-top-up-real-mainnet-funded.cjs
+          grep -q FUNDED_QA_CHILD_WAS_ALREADY_USED_ABORT_NO_REPLAY qa/auto-top-up-real-mainnet-funded.cjs
+          grep -q AUTO_TOP_UP_REAL_MAINNET_FUND_BUY_REFILL_SELL_FEES_RETURN_PASS qa/auto-top-up-real-mainnet-funded.cjs
+          echo AUTO_TOP_UP_FUNDED_TEST_SCRIPT_VALIDATED_NO_TRANSACTIONS
+
+  funded-acceptance:
+    name: Funded Auto Top-Up end-to-end on Solana mainnet
+    needs: source-check
+    if: github.event_name == 'workflow_dispatch'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      DIST_JITTER_PERCENT: '0'
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      AUTO_TOP_UP_FUNDED_MAINNET_AUTHORIZED: ${{ inputs.authorization }}
+      PLATFORM_FEE_WALLET: '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
+      PLATFORM_FEE_BPS: '150'
+    steps:
+      - name: Checkout the existing S. Smith QA test
+        uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - name: Checkout previously validated production Auto Top-Up source
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fba71eeb829ea4bce4dadf6f1c2dec25b5cf1d62
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check manual approval and exact production commit
+        run: |
+          set -euo pipefail
+          test "$AUTO_TOP_UP_FUNDED_MAINNET_AUTHORIZED" = ONE_REAL_FUNDED_AUTO_TOP_UP_ROUND_TRIP
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = false
+          test "$(git -C bot rev-parse HEAD)" = fba71eeb829ea4bce4dadf6f1c2dec25b5cf1d62
+          node -e "const x=process.env.RPC_URL;if(!x||new URL(x).protocol!=='https:'||new URL(x).hostname!=='mainnet.helius-rpc.com')throw Error('EXPECTED_HELIUS_MAINNET_RPC_URL_2');console.log('AUTO_TOP_UP_MAINNET_MANUAL_APPROVAL_AND_RPC_VERIFIED')"
+      - name: Install pinned production dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/auto-top-up-real-mainnet-funded.cjs
+      - name: Run one real funded cycle with finalized transaction receipts
+        run: |
+          set -euo pipefail
+          node qa-home/qa/auto-top-up-real-mainnet-funded.cjs 2>&1 | tee /tmp/auto-top-up-real-mainnet.log
+          grep -q '^AUTO_TOP_UP_REAL_MAINNET_FUND_BUY_REFILL_SELL_FEES_RETURN_PASS=' /tmp/auto-top-up-real-mainnet.log
+      - name: Upload receipt-only mainnet evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-top-up-mainnet-receipts-${{ github.run_id }}
+          path: /tmp/solbot-auto-top-up-mainnet-evidence/*.json
+          retention-days: 30
+          if-no-files-found: warn
+  result:
+    name: Complete funded acceptance
+    if: github.event_name == 'workflow_dispatch' && always()
+    needs: [source-check, funded-acceptance]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require funded on-chain receipt checks to pass
+        env:
+          SOURCE_STATUS: ${{ needs.source-check.result }}
+          FUNDED_STATUS: ${{ needs.funded-acceptance.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo '# Real mainnet Auto Top-Up acceptance'
+            echo "Source validation: $SOURCE_STATUS"
+            echo "Live funded cycle: $FUNDED_STATUS"
+            echo 'The funded QA cycle must prove wallet funding, SOL/USDC buy and sell, a production Auto Top-Up refill, all platform fee receipts and remaining SOL returned to the QA admin wallet.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$SOURCE_STATUS" = success
+          test "$FUNDED_STATUS" = success
+          echo AUTO_TOP_UP_FULL_FUNDED_MAINNET_ACCEPTANCE_PASS
