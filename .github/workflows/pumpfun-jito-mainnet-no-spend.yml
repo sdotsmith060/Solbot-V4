@@ -1,0 +1,54 @@
+name: Pump.fun CreateV2 + Jito first buy - mainnet no-spend preflight
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pumpfun-jito-mainnet-no-spend.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pumpfun-one-wallet-preflight
+  cancel-in-progress: false
+jobs:
+  mainnet-bonding-curve-readonly-qa:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      DRY_RUN: 'true'
+      CI: 'true'
+      NODE_ENV: 'test'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned production source
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Validate production Pump creator, Jito bundler, and fee budget
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache \
+            tests/unit/pump-launch-budget.test.ts \
+            tests/unit/pump-direct-transaction.test.ts \
+            tests/unit/jito-bundle.test.ts
+      - name: Build and verify actual mainnet Pump CreateV2 and Jito first-buy packet without broadcasting
+        run: |
+          set -euo pipefail
+          node --check qa-home/qa/pumpfun-mainnet-jito-preflight.cjs
+          node qa-home/qa/pumpfun-mainnet-jito-preflight.cjs
