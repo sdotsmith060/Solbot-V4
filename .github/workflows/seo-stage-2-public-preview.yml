@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 9951eaecc569aaa4d0ff8076c7a78d5d8884e7e5
+          ref: 43ea73adc0b37b2ef177034a80f7faf16892261f
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 9951eaecc569aaa4d0ff8076c7a78d5d8884e7e5
+          test "$(git rev-parse HEAD)" = 43ea73adc0b37b2ef177034a80f7faf16892261f
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -44,6 +44,16 @@ jobs:
       - name: Public pages and visual checks
         run: |
           mkdir -p artifacts
+          export TEST_BASE_URL=http://127.0.0.1:3101
+          export SESSION_DIR=/tmp/solana-public-preview-sessions
+          ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3101 > artifacts/production-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 45); do
+            if curl -fsS "$TEST_BASE_URL/" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS "$TEST_BASE_URL/" >/dev/null
           cat > tests/e2e/stage-2-public-preview.spec.ts <<'TEST'
           import {test,expect} from "@playwright/test";
           const routes = ["/","/tools","/solana-token-creator","/token-2022-creator","/solana-token-burn","/solana-freeze-authority","/solana-token-metadata","/token-2022-transfer-fees","/terms"];
@@ -55,7 +65,7 @@ jobs:
               const response=await page.goto(new URL(route,baseURL!).href,{waitUntil:"domcontentloaded"});
               expect(response?.status()).toBe(200);
               await expect(page.locator("h1")).toHaveCount(1);
-              await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href",new URL(route,"https://solanalaunchtools.com").href);
+              const canonical=await page.locator('link[rel="canonical"]').getAttribute("href"); expect(new URL(canonical!).href).toBe(new URL(route,"https://solanalaunchtools.com").href);
               await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content",/noindex/);
               const title=await page.title();expect(title.length).toBeGreaterThan(0);expect(titles.has(title)).toBe(false);titles.add(title);
               await page.screenshot({path:"artifacts/public-"+(route==="/"?"home":route.slice(1))+"-desktop.png",fullPage:true});
@@ -74,12 +84,26 @@ jobs:
               expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
               await page.screenshot({path:"artifacts/public-"+(route==="/"?"home":route.slice(1))+"-mobile.png",fullPage:true});
             }
+            await page.goto("/");
+            const cards=page.locator("#tools a.sl-panel");
+            await expect(cards).toHaveCount(6);
+            const firstCard=await cards.first().boundingBox();
+            expect(firstCard?.y??9999).toBeLessThan(844);
+            await page.screenshot({path:"artifacts/public-home-mobile-viewport.png"});
+            await page.setViewportSize({width:320,height:720});
+            await page.goto("/");
+            expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+            await page.screenshot({path:"artifacts/public-home-small-phone.png"});
+            await page.setViewportSize({width:1440,height:1000});
+            await page.goto("/");
+            await page.screenshot({path:"artifacts/public-home-desktop-viewport.png"});
             await page.goto("/solana-token-creator");
             await expect(page.getByRole("link",{name:"Open token creator"})).toHaveAttribute("href","/dashboard/create-token");
           });
           TEST
           ./node_modules/.bin/playwright test tests/e2e/stage-2-public-preview.spec.ts --project=chromium --workers=1
       - name: Existing no-spend dashboard checks
+        if: always()
         run: |
           ./node_modules/.bin/playwright test tests/e2e/guided-dashboard-navigation.spec.ts tests/e2e/dashboard-help-and-creation-visuals.spec.ts tests/e2e/volume-funding-visuals.spec.ts --project=chromium --workers=1
       - uses: actions/upload-artifact@v4
