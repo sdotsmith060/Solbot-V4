@@ -1,0 +1,1 @@
+Single authorized funded acceptance run: create one Raydium LaunchLab token, buy 0.001 SOL, attempt sell; platform fee 0.045 SOL. Only the existing funded wallet. User has added SOLBOT_TEST_KEYPAIR_B64 and requested continuation on 2026-12-16. Do not retrigger this file after execution; reconcile chain before any rerun.
