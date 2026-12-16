@@ -1,0 +1,81 @@
+name: Stage 1 REAL SOL funded route discovery (read only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage1-real-mainnet-pool-readiness.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-real-pool-and-budget:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - name: Verify actual mainnet Raydium CPMM and AMM-v4 USDC pools, Jito and wallet balance
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const url=process.env.RPC_URL||'';
+          if(!url||new URL(url).hostname!=='mainnet.helius-rpc.com')throw Error('HELIUS_MAINNET_REQUIRED');
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+          const WSOL='So11111111111111111111111111111111111111112';
+          const CPMM='CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C';
+          const AMM='675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8';
+          async function rpc(method,params){
+            const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+            const j=await r.json();
+            if(!r.ok||j.error)throw Error(method+' RPC '+r.status+' '+(j.error?.code||''));
+            return j.result;
+          }
+          (async()=>{
+            const markets=[];
+            for(const [a,b] of [[USDC,WSOL],[WSOL,USDC]]){
+              const q=new URL('https://api-v3.raydium.io/pools/info/mint');
+              for(const [k,v] of Object.entries({mint1:a,mint2:b,poolType:'all',poolSortField:'liquidity',sortType:'desc',pageSize:'100',page:'1'}))q.searchParams.set(k,v);
+              const r=await fetch(q,{signal:AbortSignal.timeout(12000)});
+              if(!r.ok)throw Error('RAYDIUM_MARKET_HTTP_'+r.status);
+              const j=await r.json();
+              const pools=j.data?.data?.data||[];
+              for(const p of pools){
+                if(![CPMM,AMM].includes(p.programId))continue;
+                if(![a,b].includes(p.mintA?.address)||![a,b].includes(p.mintB?.address))continue;
+                if(p.mintA.address===p.mintB.address)continue;
+                if(!markets.some(x=>x.id===p.id))markets.push({
+                  id:p.id,programId:p.programId,
+                  kind:p.programId===CPMM?'CPMM':'AMM_V4',
+                  tvlUsd:p.tvl??null,feeRate:p.feeRate??null,
+                  tokenA:p.mintA.address,tokenB:p.mintB.address,
+                  status:p.type??null
+                });
+              }
+            }
+            const verify=[];
+            for(const p of markets.slice(0,40)){
+              const account=await rpc('getAccountInfo',[p.id,{encoding:'base64',commitment:'finalized'}]);
+              if(account?.value?.owner===p.programId)verify.push(p);
+            }
+            const balance=await rpc('getBalance',[owner,{commitment:'finalized'}]);
+            const tips=await fetch('https://ny.mainnet.block-engine.jito.wtf/api/v1/getTipAccounts',
+             {method:'POST',headers:{'content-type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTipAccounts',params:[]}),
+              signal:AbortSignal.timeout(12000)});
+            const tipData=await tips.json();
+            const outcome={
+              wallet:owner,walletSolLamports:balance.value,readOnly:true,
+              verifiedCpmm:verify.filter(x=>x.kind==='CPMM').slice(0,3),
+              verifiedAmmV4:verify.filter(x=>x.kind==='AMM_V4').slice(0,3),
+              jitoTipAccountsReachable:tips.ok&&Array.isArray(tipData.result)&&tipData.result.length>0
+            };
+            console.log('STAGE1_REAL_FUNDED_MARKET_PREFLIGHT='+JSON.stringify(outcome));
+            if(balance.value<100000000)throw Error('NOT_ENOUGH_SOL_FOR_FUNDED_MULTI_ROUTE_TWO_WALLET');
+            if(!outcome.verifiedCpmm.length||!outcome.verifiedAmmV4.length)
+              throw Error('NO_VERIFIED_USDC_SOL_POOL_FOR_BOTH_DIRECT_VENUES');
+            if(!outcome.jitoTipAccountsReachable)throw Error('JITO_TIP_ACCOUNTS_NOT_AVAILABLE');
+            console.log('STAGE1_REAL_FUNDED_ROUTE_PREFLIGHT_PASS_NO_BROADCAST');
+          })().catch(e=>{console.error('STAGE1_REAL_FUNDED_ROUTE_PREFLIGHT_FAILED='+String(e.stack||e).slice(0,900));process.exitCode=1});
+          JS
