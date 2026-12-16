@@ -9,7 +9,7 @@ r('ts-node/register/transpile-only');
 const {Connection,Keypair,PublicKey,TransactionMessage,VersionedTransaction}=r('@solana/web3.js');
 const {
  createMint,createAssociatedTokenAccount,mintTo,getAssociatedTokenAddressSync,
- getAccount,NATIVE_MINT,TOKEN_PROGRAM_ID,createCloseAccountInstruction
+ getAccount,NATIVE_MINT,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,createCloseAccountInstruction
 }=r('@solana/spl-token');
 const {OnlinePumpAmmSdk,PUMP_AMM_SDK}=r('@pump-fun/pump-swap-sdk');
 const BN=r('bn.js'),bs58=r('bs58');
@@ -123,8 +123,8 @@ async function main(){
  chk(afterSell===beforeBuy,'PUMP_SWAP_BOUGHT_TOKENS_NOT_FULLY_SOLD');
  const liquidityState=await online.liquiditySolanaState(pool,owner.publicKey);
  const lpMint=liquidityState.pool.lpMint;
- const lpAta=getAssociatedTokenAddressSync(lpMint,owner.publicKey);
- const lp=(await getAccount(conn,lpAta,'finalized')).amount;
+ const lpAta=getAssociatedTokenAddressSync(lpMint,owner.publicKey,false,TOKEN_2022_PROGRAM_ID);
+ const lp=(await getAccount(conn,lpAta,'finalized',TOKEN_2022_PROGRAM_ID)).amount;
  chk(lp>0n,'PUMP_LP_OWNER_TOKENS_MISSING');
  const quoteAta=getAssociatedTokenAddressSync(NATIVE_MINT,owner.publicKey);
  const qBefore=(await getAccount(conn,quoteAta,'finalized')).amount;
@@ -133,7 +133,7 @@ async function main(){
  const withdrawIxs=Array.isArray(withdrew)?withdrew:withdrew?.instructions;
  chk(Array.isArray(withdrawIxs)&&withdrawIxs.length>0,'PUMP_LP_WITHDRAW_MISSING');
  await submit(conn,owner,withdrawIxs,'liquidity_withdrawal');
- chk((await getAccount(conn,lpAta,'finalized')).amount===0n,
+ chk((await getAccount(conn,lpAta,'finalized',TOKEN_2022_PROGRAM_ID)).amount===0n,
   'PUMP_LP_NOT_FULLY_BURNT');
  const quoteInfo=await conn.getAccountInfo(quoteAta,'finalized');
  const qAfter=quoteInfo?(await getAccount(conn,quoteAta,'finalized')).amount:0n;
