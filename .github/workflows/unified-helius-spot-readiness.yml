@@ -1,0 +1,59 @@
+name: Unified spot Helius RPC funded recovery readiness (no send)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/unified-helius-spot-readiness.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-helius-and-original-trades:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+      DRY_RUN: 'true'
+      SOLBOT_TEST_KEYPAIR_B64: ''
+    steps:
+      - name: Verify Helius is configured and read the previous mainnet trades (NO SEND)
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          node <<'JS'
+          const raw=process.env.RPC_URL_2||'';
+          if(!raw)throw Error('HELIUS_RPC_URL_2_NOT_CONFIGURED_IN_GITHUB');
+          const uri=new URL(raw);
+          if(uri.protocol!=='https:'||uri.hostname!=='mainnet.helius-rpc.com')
+            throw Error('HELIUS_RPC_URL_2_MUST_USE_MAINNET_HELIUS');
+          const rpc=async(method,params)=>{
+            const controller=new AbortController();
+            const timeout=setTimeout(()=>controller.abort(),10000);
+            try{
+              const resp=await fetch(raw,{method:'POST',headers:{'content-type':'application/json'},
+                body:JSON.stringify({jsonrpc:'2.0',id:method,method,params}),signal:controller.signal});
+              const payload=await resp.json();
+              if(!resp.ok||payload.error)throw Error(method+'_HTTP_'+resp.status+'_CODE_'+(payload.error?.code||'unknown'));
+              return payload.result;
+            }finally{clearTimeout(timeout)}
+          };
+          (async()=>{
+            const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+            const usdc='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+            const buy='2h889awr3pdKUBSKDcZXP1FbC9T1JL5647vurzrvchHDE4DRDSWSnuUQbm2sqaSPsDTLwctqFAY9CEt1qQw7ZsEg';
+            const buyFee='3AroLRBamVxxUdQjMhz1Nys774h9K8bBJXc2vrT3WR7BEnoVrEmQgq9eHrZmR1Vf7Vm7EfmGESGxkgTTPygLDABB';
+            const [height,balance,tokens,sigs]=await Promise.all([
+              rpc('getBlockHeight',[{commitment:'finalized'}]),
+              rpc('getBalance',[owner,{commitment:'finalized'}]),
+              rpc('getTokenAccountsByOwner',[owner,{mint:usdc},{encoding:'jsonParsed',commitment:'finalized'}]),
+              rpc('getSignatureStatuses',[[buy,buyFee],{searchTransactionHistory:true}]),
+            ]);
+            const units=tokens.value.reduce((v,t)=>v+BigInt(t.account.data.parsed.info.tokenAmount.amount),0n);
+            if(sigs.value.some(x=>x?.confirmationStatus!=='finalized'||x?.err!==null))
+              throw Error('ORIGINAL_MAINNET_SWAP_OR_PAID_FEE_NOT_FINALIZED');
+            console.log('HELIUS_SPOT_RECOVERY_RPC_PASS='+JSON.stringify({
+              host:uri.hostname,blockHeight:height,walletLamports:balance.value,
+              usdcUnits:units.toString(),originalBuyFinalized:true,
+              originalBuyFeeFinalized:true,signerLoaded:false,zeroBroadcast:true
+            }));
+          })().catch(e=>{console.error('HELIUS_SPOT_READINESS_FAILURE='+String(e.message||e));process.exitCode=1});
+          JS
