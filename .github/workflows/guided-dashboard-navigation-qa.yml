@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 7cc2e2da69ae0f90292b57d6e084b4e0ac5f6b0e
+          ref: 803fdf8825b103abf4a22dba1f4d5882114b0de2
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and check exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 7cc2e2da69ae0f90292b57d6e084b4e0ac5f6b0e
+          test "$(git rev-parse HEAD)" = 803fdf8825b103abf4a22dba1f4d5882114b0de2
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -41,7 +41,7 @@ jobs:
         run: ./node_modules/.bin/playwright install --with-deps chromium
       - name: Test navigation, first-visit recovery, and existing contextual help
         run: |
-          ./node_modules/.bin/playwright test tests/e2e/guided-dashboard-navigation.spec.ts tests/e2e/dashboard-help-and-creation-visuals.spec.ts tests/e2e/volume-dashboard-activity.spec.ts --project=chromium --workers=1
+          ./node_modules/.bin/playwright test tests/e2e/guided-dashboard-navigation.spec.ts tests/e2e/dashboard-help-and-creation-visuals.spec.ts tests/e2e/volume-dashboard-activity.spec.ts tests/e2e/volume-funding-visuals.spec.ts --project=chromium --workers=1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
