@@ -1,0 +1,47 @@
+name: Auto Top-Up REAL MAINNET readiness checkpoint (read-only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/auto-top-up-mainnet-readiness.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sdotsmith-auto-top-up-real-mainnet
+  cancel-in-progress: false
+jobs:
+  checkpoint:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CI: 'true'
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+    steps:
+      - name: Checkout S. Smith QA script
+        uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - name: Checkout pinned production bot Auto Top-Up source
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fba71eeb829ea4bce4dadf6f1c2dec25b5cf1d62
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked Solana dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/auto-top-up-mainnet-readiness.cjs
+      - name: Inspect finalized SOL and last signature WITHOUT spending
+        run: |
+          set -euo pipefail
+          node qa-home/qa/auto-top-up-mainnet-readiness.cjs
