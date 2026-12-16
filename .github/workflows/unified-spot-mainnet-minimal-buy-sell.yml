@@ -23,7 +23,7 @@ jobs:
       JITO_ENABLED: 'false'
       CI: 'true'
       NODE_ENV: 'test'
-      RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
       SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
       UNIFIED_SPOT_MAINNET_AUTHORIZED: ${{ inputs.authorization }}
     steps:
