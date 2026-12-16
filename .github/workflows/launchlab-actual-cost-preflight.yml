@@ -1,0 +1,112 @@
+name: LaunchLab Actual-Cost Preflight (Funded Amount, No Mainnet Spend)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/launchlab-actual-cost-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  measure-cost:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      LOCAL_RPC_URL: 'http://127.0.0.1:8899'
+      SOURCE_RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+      NETWORK: 'local-cloned-bpf'
+      CI: 'true'
+      NODE_ENV: 'test'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: a2f133098f2f43b89455d4c450fe54471e1914bf
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install same pinned production code
+        working-directory: bot
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Start real cloned mainnet LaunchLab program
+        run: |
+          set -euo pipefail
+          curl -fsSL https://release.anza.xyz/stable/install -o /tmp/install-agave.sh
+          sh /tmp/install-agave.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          mkdir -p /tmp/launchlab-cost
+          "$HOME/.local/share/solana/install/active_release/bin/solana-test-validator" --reset --rpc-port 8899 --ledger /tmp/launchlab-cost/ledger --url "$SOURCE_RPC_URL" --clone-upgradeable-program LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj --clone-upgradeable-program metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s --clone 6s1xP3hpbAfFoNtUNF8mfHsjr2Bd97JxFJRWLbL6aHuX --clone 4Bu96XjU84XjPDSpveTVf6LYGCkfW5FK7SNkREWcEfV4 >/tmp/launchlab-cost/validator.log 2>&1 &
+          echo $! >/tmp/launchlab-cost/validator.pid
+          for i in $(seq 1 90); do
+            if curl -fsS --max-time 2 -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' http://127.0.0.1:8899/ | grep -q '"blockhash"'; then exit 0; fi
+            if ! kill -0 "$(cat /tmp/launchlab-cost/validator.pid)" 2>/dev/null; then tail -n 100 /tmp/launchlab-cost/validator.log; exit 1; fi
+            sleep 3
+          done
+          exit 1
+      - name: Measure real BPF cost using exactly 0.108656284 validator SOL
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          node <<'JS' 2>&1 | tee /tmp/launchlab-cost/results.log
+          const path=require('node:path'),{createRequire}=require('node:module');
+          const root=process.cwd(),req=createRequire(path.join(root,'src/package.json'));
+          const {Connection,Keypair}=req('@solana/web3.js'),bs58=req('bs58');
+          const {getAssociatedTokenAddressSync,getAccount,TOKEN_PROGRAM_ID}=req('@solana/spl-token');
+          if(process.env.NETWORK!=='local-cloned-bpf'||process.env.LOCAL_RPC_URL!=='http://127.0.0.1:8899')throw Error('NOT_LOCAL');
+          process.env.TS_NODE_PROJECT=path.join(root,'src/tsconfig.json');
+          req('ts-node/register/transpile-only');
+          const {buildLaunchLabInitializeV2WithAtomicFee}=require(path.join(root,'src/launch/verifiedBondingCurveBuilders.ts'));
+          const conn=new Connection(process.env.LOCAL_RPC_URL,'confirmed');
+          const pause=ms=>new Promise(r=>setTimeout(r,ms));
+          async function finalized(s){for(let i=0;i<140;i++){const r=await conn.getSignatureStatus(s,{searchTransactionHistory:true});if(r.value?.err)throw Error(JSON.stringify(r.value.err));if(r.value?.confirmationStatus==='finalized')return;await pause(500)}throw Error('NOT_FINALIZED')}
+          async function main(){
+            const owner=Keypair.generate(),payee=Keypair.generate(),mint=Keypair.generate();
+            const budget=108656284,fee=45000000,buy=1000000;
+            await finalized(await conn.requestAirdrop(owner.publicKey,budget));
+            const before=await conn.getBalance(owner.publicKey,'confirmed');
+            if(before!==budget)throw Error('BUDGET_INCORRECT');
+            const built=await buildLaunchLabInitializeV2WithAtomicFee({
+              owner,mint,connection:conn,
+              metadata:{name:'Solbot Cost Validation',symbol:'SBCOST',uri:'https://example.org/launchlab-cost-test.json'},
+              fee:{recipient:payee.publicKey,lamports:fee},creatorBuyLamports:buy,decimals:6
+            });
+            const size=built.transaction.serialize().length;
+            if(size>1232)throw Error('PACKET_TOO_LARGE');
+            const sim=await conn.simulateTransaction(built.transaction,{sigVerify:true,commitment:'confirmed'});
+            console.log('CREATION_SIMULATION_ERROR='+JSON.stringify(sim.value.err));
+            if(sim.value.err)throw Error('SIMULATION_FAILED');
+            const signature=bs58.encode(Buffer.from(built.transaction.signatures[0]));
+            const ack=await conn.sendRawTransaction(built.transaction.serialize(),{skipPreflight:false,maxRetries:10});
+            if(ack!==signature)throw Error('SIGNATURE_MISMATCH');
+            await finalized(signature);
+            const after=await conn.getBalance(owner.publicKey,'finalized');
+            const payeeBalance=await conn.getBalance(payee.publicKey,'finalized');
+            const pool=await conn.getAccountInfo(built.poolId,'finalized');
+            const mintAccount=await conn.getAccountInfo(mint.publicKey,'finalized');
+            const tokens=(await getAccount(conn,getAssociatedTokenAddressSync(mint.publicKey,owner.publicKey),'finalized')).amount;
+            if(!pool||!mintAccount?.owner.equals(TOKEN_PROGRAM_ID)||tokens<=0n||payeeBalance!==fee)throw Error('ON_CHAIN_STATE_MISMATCH');
+            console.log('LAUNCHLAB_ACTUAL_COST_PREFLIGHT_PASS='+JSON.stringify({
+              mainnetSpending:0,source:'actual cloned mainnet program BPF on validator',
+              budgetLamports:budget,platformFeeLamports:fee,firstBuyLamports:buy,
+              otherCostLamports:before-after-fee-buy,totalCostLamports:before-after,
+              remainingLamports:after,signedBytes:size,firstBuyTokens:tokens.toString(),
+              createAndBuySucceeded:true,feeCollectionSucceeded:true,
+              stillNeedMainnetSigning:true,localSignature:signature
+            }));
+          }
+          main().catch(e=>{console.error('LAUNCHLAB_ACTUAL_COST_PREFLIGHT_FAIL='+String(e?.stack||e));process.exitCode=1});
+          JS
+          grep -q '^LAUNCHLAB_ACTUAL_COST_PREFLIGHT_PASS=' /tmp/launchlab-cost/results.log
+      - name: Save validator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launchlab-actual-cost-proof-${{ github.run_id }}
+          path: |
+            /tmp/launchlab-cost/results.log
+            /tmp/launchlab-cost/validator.log
+          retention-days: 14
