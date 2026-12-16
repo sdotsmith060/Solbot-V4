@@ -38,4 +38,4 @@ jobs:
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           ./node_modules/.bin/tsc --noEmit
           (cd src && ./node_modules/.bin/tsc --noEmit)
-          echo 'LIVE_BOT_SOURCE_TYPECHECK_PASS_NO_BROADCAST_RPC_429_HANDLING'
+          echo 'LIVE_BOT_SOURCE_TYPECHECK_PASS_SAME_SIGNATURE_RPC_REBROADCAST_NO_BROADCAST'
