@@ -1,0 +1,72 @@
+name: Two-lap funded spot test read-only readiness
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/unified-spot-two-lap-preflight-no-spend.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-chain-no-send-check:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      SOLBOT_TEST_KEYPAIR_B64: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax-check funded test without invoking it
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = 'true'
+          test -z "$SOLBOT_TEST_KEYPAIR_B64"
+          node --check qa/unified-spot-mainnet-two-lap.cjs
+      - name: Validate exact Helius wallet state before any new trades
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const url=process.env.RPC_URL||'';
+          if(!url||new URL(url).hostname!=='mainnet.helius-rpc.com')
+            throw Error('HELIUS_RPC_URL_2_REQUIRED');
+          const wallet='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const payee='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
+          const usdc='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+          const last='3JyNk2i3NNM7LKE7tM5SQJSDFRi4CCzxWqtGRMAJ9HfjvNEVzBSoJqw7SKvE5oy3ujw4ycnRNjDYvBLT6gUyxkSL';
+          const rpc=async(method,params)=>{
+            const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),14000);
+            try{
+              const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},
+                body:JSON.stringify({jsonrpc:'2.0',id:method,method,params}),signal:ac.signal});
+              const j=await r.json();
+              if(!r.ok||j.error)throw Error(method+'_HTTP_'+r.status+'_CODE_'+(j.error?.code||'unknown'));
+              return j.result;
+            }finally{clearTimeout(timer)}
+          };
+          (async()=>{
+            const [ownerBal,payeeBal,tokens,history]=await Promise.all([
+              rpc('getBalance',[wallet,{commitment:'finalized'}]),
+              rpc('getBalance',[payee,{commitment:'finalized'}]),
+              rpc('getTokenAccountsByOwner',[wallet,{mint:usdc},{encoding:'jsonParsed',commitment:'finalized'}]),
+              rpc('getSignaturesForAddress',[wallet,{limit:1,commitment:'finalized'}])
+            ]);
+            const units=tokens.value.reduce((n,x)=>n+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
+            const state={walletSolLamports:ownerBal.value,
+              payeeSolLamports:payeeBal.value,
+              walletUsdcBaseUnits:units.toString(),
+              latestWalletSignature:history[0]?.signature||null,
+              expectedLatestSignature:last,zeroBroadcast:true};
+            console.log('TWO_LAP_CHAIN_PREFLIGHT='+JSON.stringify(state));
+            if(history[0]?.signature!==last)throw Error('WALLET_HAS_NEWER_TRANSACTIONS_NO_REPLAY');
+            if(ownerBal.value<50000000)throw Error('INSUFFICIENT_SOL_FOR_TWO_MINIMUM_LAPS');
+            if(units!==0n)throw Error('UNSETTLED_USDC_PREVENTS_NEW_BUYS');
+            console.log('TWO_LAP_REAL_HELIUS_READ_ONLY_PREFLIGHT_PASS');
+          })().catch(e=>{console.error('TWO_LAP_PREFLIGHT_ERROR='+String(e.message||e));process.exitCode=1});
+          JS
