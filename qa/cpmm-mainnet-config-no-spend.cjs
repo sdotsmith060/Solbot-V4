@@ -3,6 +3,8 @@
 // No wallet secret, transaction signing, transaction broadcast, or SOL spent.
 const path=require('node:path'),{createRequire}=require('node:module');
 const req=createRequire(path.join(process.cwd(),'bot/src/package.json'));
+process.env.TS_NODE_PROJECT=path.join(process.cwd(),'bot/src/tsconfig.json');
+req('ts-node/register/transpile-only');
 const {Connection,Keypair}=req('@solana/web3.js');
 const {Raydium,CREATE_CPMM_POOL_PROGRAM,CREATE_CPMM_POOL_FEE_ACC}=req('@raydium-io/raydium-sdk-v2');
 const {launchPlatformFeeLamports}=require(path.join(process.cwd(),'bot/src/launch/launchPricing.ts'));
