@@ -1,4 +1,4 @@
-name: Current Solbot complete engine regression - no real SOL - recovery error visibility verification
+name: Current Solbot complete engine regression - no real SOL - recovery logger syntax fix
 on:
   push:
     branches: [main]
