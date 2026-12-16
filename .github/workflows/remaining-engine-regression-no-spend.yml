@@ -1,0 +1,70 @@
+name: Current Solbot complete engine regression - no real SOL
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/remaining-engine-regression-no-spend.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  current-code-compile-and-all-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      PINATA_JWT: ''
+      NEXT_TELEMETRY_DISABLED: '1'
+      SESSION_DIR: /tmp/current-solbot-sessions
+      RECOVERY_DIR: /tmp/current-solbot-recovery
+      TRADE_JOURNAL_DIR: /tmp/current-solbot-journal
+      CUSTODY_JOURNAL_DIR: /tmp/current-solbot-custody
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000001'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Record exact release candidate
+        run: |
+          echo "ENGINE_SOURCE_COMMIT=$(git -C bot rev-parse HEAD)"
+          test "$(git -C bot branch --show-current)" = fix/launchlab-migration-jito-handoff-2026-12-16
+      - name: Install exact dependency locks
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Reject private wallet imports and any funded operation
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+      - name: Compile dashboard and real trading engine
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+      - name: Run every original bot Jest unit suite on current code
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache --silent 2>&1 | tee /tmp/current-engine-regression.log
+      - name: Save actual current-source regression proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: current-solbot-engine-regression-${{ github.run_id }}
+          path: /tmp/current-engine-regression.log
+          retention-days: 14
+          if-no-files-found: warn
