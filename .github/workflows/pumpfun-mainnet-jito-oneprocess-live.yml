@@ -1,8 +1,5 @@
 name: Pump.fun CreateV2 + Jito First Buy + Sell - One Mainnet Test
 on:
-  push:
-    branches: [main]
-    paths: ['qa/pumpfun-jito-real-run-once-2026-12-16.request']
   workflow_dispatch:
     inputs:
       authorization:
@@ -24,7 +21,7 @@ jobs:
     env:
       RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
       SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
-      PUMPFUN_MAINNET_AUTHORIZATION: ${{ inputs.authorization || 'ONE_FUNDED_PUMP_JITO_LAUNCH' }}
+      PUMPFUN_MAINNET_AUTHORIZATION: ${{ inputs.authorization }}
       PUMPFUN_RECEIPTS: /tmp/pumpfun-jito-mainnet-proof
       DRY_RUN: 'false'
       CI: 'true'
