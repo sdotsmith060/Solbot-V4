@@ -7,7 +7,6 @@ on:
         required: true
         type: choice
         options:
-          - ONE_MINIMUM_SIZE_BUY_SELL
           - RECOVER_FINALIZED_BUY_FEE_AND_SELL
 permissions:
   contents: read
