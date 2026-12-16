@@ -144,17 +144,23 @@ async function main(){
  const lp=(await getAccount(conn,lpAta,'finalized',TOKEN_2022_PROGRAM_ID)).amount;
  chk(lp>0n,'PUMP_LP_OWNER_TOKENS_MISSING');
  const quoteAta=getAssociatedTokenAddressSync(NATIVE_MINT,owner.publicKey);
- const qBefore=(await getAccount(conn,quoteAta,'finalized')).amount;
+ const nativeBeforeWithdraw=await conn.getBalance(owner.publicKey,'finalized');
+ const quoteInfoBefore=await conn.getAccountInfo(quoteAta,'finalized');
+ const qBefore=quoteInfoBefore?(await getAccount(conn,quoteAta,'finalized')).amount:0n;
  const withdrew=await PUMP_AMM_SDK.withdrawInstructions(
   liquidityState,new BN(lp.toString()),1);
  const withdrawIxs=Array.isArray(withdrew)?withdrew:withdrew?.instructions;
  chk(Array.isArray(withdrawIxs)&&withdrawIxs.length>0,'PUMP_LP_WITHDRAW_MISSING');
  await submit(conn,owner,withdrawIxs,'liquidity_withdrawal');
- chk((await getAccount(conn,lpAta,'finalized',TOKEN_2022_PROGRAM_ID)).amount===0n,
+ const lpInfoAfter=await conn.getAccountInfo(lpAta,'finalized');
+ const lpAfter=lpInfoAfter?(await getAccount(conn,lpAta,'finalized',TOKEN_2022_PROGRAM_ID)).amount:0n;
+ chk(lpAfter===0n,
   'PUMP_LP_NOT_FULLY_BURNT');
  const quoteInfo=await conn.getAccountInfo(quoteAta,'finalized');
  const qAfter=quoteInfo?(await getAccount(conn,quoteAta,'finalized')).amount:0n;
- chk(qAfter>qBefore,'PUMP_LIQUIDITY_SOL_NOT_RECOVERED');
+ chk(qAfter>qBefore||
+   (await conn.getBalance(owner.publicKey,'finalized'))>nativeBeforeWithdraw,
+  'PUMP_LIQUIDITY_SOL_NOT_RECOVERED');
  if(quoteInfo){
   await submit(conn,owner,[
    createCloseAccountInstruction(quoteAta,owner.publicKey,owner.publicKey,[],TOKEN_PROGRAM_ID)
@@ -165,6 +171,7 @@ async function main(){
   pool:pool.toBase58(),mint:mint.toBase58(),originalPoolSignature:outcome.signatures[0],
   fullBuyAndSell:true,purchasedBaseUnits:acquired.toString(),
   lpRecovered:lp.toString(),lpRemaining:'0',liquidityQuoteReturnedLamports:(qAfter-qBefore).toString(),
+  nativeSOLReturnedDirectly:qAfter<=qBefore,
   walletBalanceStartLamports:start,walletBalanceFinalLamports:fin,
   netWalletSpendLamports:start-fin,platformFeeLamports:FEE,onePoolOnly:true,
   actualMainnetSubmission:!local
