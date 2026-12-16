@@ -1,0 +1,65 @@
+name: SEO Stage 1 - Public Performance Baseline (Read Only)
+on:
+  push:
+    branches: ['qa/solana-launch-tools-seo-2026-12-16']
+    paths: ['.github/workflows/seo-stage-1-public-baseline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare measurement tools
+        run: |
+          mkdir -p artifacts
+          npm install --prefix "$RUNNER_TEMP/seo-benchmark" --no-save --no-package-lock lighthouse@12
+          google-chrome --version | tee artifacts/browser-version.txt
+          "$RUNNER_TEMP/seo-benchmark/node_modules/.bin/lighthouse" --version | tee artifacts/lighthouse-version.txt
+      - name: Record existing public URL responses
+        run: |
+          set -u
+          for item in "homepage|https://raydiumpump.com/" "terms|https://raydiumpump.com/terms" "robots|https://raydiumpump.com/robots.txt" "sitemap|https://raydiumpump.com/sitemap.xml"; do
+            name="${item%%|*}"
+            url="${item#*|}"
+            curl -sS -L --max-time 30 -o "artifacts/${name}.body" -w 'status=%{http_code}\nurl=%{url_effective}\ncontent_type=%{content_type}\ntime_total=%{time_total}\nsize_download=%{size_download}\n' "$url" > "artifacts/${name}.http.txt" || echo "request_failed" >> "artifacts/${name}.http.txt"
+          done
+      - name: Measure public pages with identical mobile lab settings
+        run: |
+          set -u
+          LH="$RUNNER_TEMP/seo-benchmark/node_modules/.bin/lighthouse"
+          for item in "raydiumpump-home|https://raydiumpump.com/" "smithii-token-creator|https://tools.smithii.io/token-creator/solana" "jtools-token-creator|https://j.tools/en/tools/token-creator" "idx-pool-creator|https://tools.idxsolana.io/liquidity-pool-creator" "jumpbit-liquidity|https://jumpbit.io/en/solana/liquidity/create"; do
+            name="${item%%|*}"
+            url="${item#*|}"
+            timeout 120 "$LH" "$url" --quiet --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --only-categories=performance,accessibility,best-practices,seo --output=json --output-path="artifacts/${name}.json" --max-wait-for-load=45000 >"artifacts/${name}.log" 2>&1 || echo "benchmark_failed" >> "artifacts/${name}.log"
+          done
+          timeout 120 "$LH" "https://raydiumpump.com/" --quiet --preset=desktop --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --only-categories=performance,accessibility,best-practices,seo --output=json --output-path="artifacts/raydiumpump-desktop.json" --max-wait-for-load=45000 >artifacts/raydiumpump-desktop.log 2>&1 || echo "benchmark_failed" >> artifacts/raydiumpump-desktop.log
+      - name: Summarize results and missing data
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs')
+          const names = ['raydiumpump-home','smithii-token-creator','jtools-token-creator','idx-pool-creator','jumpbit-liquidity','raydiumpump-desktop']
+          const results = names.map(name => {
+            try {
+              const r = JSON.parse(fs.readFileSync('artifacts/'+name+'.json','utf8'))
+              if(r.runtimeError) return {name,status:'unavailable',error:r.runtimeError.message}
+              const score = k => typeof r.categories?.[k]?.score === 'number' ? Math.round(r.categories[k].score*100) : null
+              const metric = k => r.audits?.[k]?.numericValue ?? null
+              return {name,status:'measured',url:r.finalDisplayedUrl,fetchTime:r.fetchTime,performance:score('performance'),accessibility:score('accessibility'),seo:score('seo'),bestPractices:score('best-practices'),lcpMs:metric('largest-contentful-paint'),cls:metric('cumulative-layout-shift'),tbtMs:metric('total-blocking-time'),fcpMs:metric('first-contentful-paint'),transferBytes:metric('total-byte-weight')}
+            } catch(e) {return {name,status:'unavailable',error:e.message}}
+          })
+          const report={method:'Single synthetic Lighthouse lab run per URL; not field Core Web Vitals, Google ranking, or a like-for-like homepage comparison. No wallet connections, account operations or transactions.',results}
+          fs.writeFileSync('artifacts/summary.json',JSON.stringify(report,null,2))
+          console.log(JSON.stringify(report,null,2))
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Public performance baseline\n\nSingle lab measurements, not field CWV.\n\n| Page | Status | Perf | SEO | LCP ms | CLS | TBT ms |\n|---|---|---:|---:|---:|---:|---:|\n'+results.map(r=> '| '+[r.name,r.status,r.performance??'—',r.seo??'—',r.lcpMs==null?'—':Math.round(r.lcpMs),r.cls??'—',r.tbtMs==null?'—':Math.round(r.tbtMs)].join(' | ')+' |').join('\n')+'\n')
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seo-stage-1-public-performance-baseline
+          path: artifacts/
+          if-no-files-found: warn
