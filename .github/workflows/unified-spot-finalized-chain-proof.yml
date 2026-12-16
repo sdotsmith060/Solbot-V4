@@ -1,0 +1,80 @@
+name: Independent mainnet finality proof for completed spot round trip (no send)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/unified-spot-finalized-chain-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-signatures-and-balances:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      DRY_RUN: 'true'
+    steps:
+      - name: Verify actual finalized swap receipts and 0.5% fee payments via Helius
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = 'true'
+          node <<'JS'
+          const url=process.env.RPC_URL||'';
+          if(!url||new URL(url).hostname!=='mainnet.helius-rpc.com')
+            throw Error('HELIUS_RPC_URL_2_NOT_CONFIGURED');
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const payee='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
+          const usdc='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+          const txns={
+            buy:'2h889awr3pdKUBSKDcZXP1FbC9T1JL5647vurzrvchHDE4DRDSWSnuUQbm2sqaSPsDTLwctqFAY9CEt1qQw7ZsEg',
+            buyFee:'3AroLRBamVxxUdQjMhz1Nys774h9K8bBJXc2vrT3WR7BEnoVrEmQgq9eHrZmR1Vf7Vm7EfmGESGxkgTTPygLDABB',
+            sell:'3fyE67mZyFTrvCuW1fNJ6NcvDu4zLDtdwwiRNmMB146mXATS57XajTwBPDgJnDkYavJ1VUxQioFfoP7goinWPhk6',
+            sellFee:'3JyNk2i3NNM7LKE7tM5SQJSDFRi4CCzxWqtGRMAJ9HfjvNEVzBSoJqw7SKvE5oy3ujw4ycnRNjDYvBLT6gUyxkSL',
+          };
+          let requestId=0;
+          async function rpc(method,params){
+            const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+            try{
+              const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},
+                body:JSON.stringify({jsonrpc:'2.0',id:++requestId,method,params}),signal:controller.signal});
+              const json=await r.json();
+              if(!r.ok||json.error)throw Error(method+'_FAILED_HTTP_'+r.status+'_CODE_'+(json.error?.code??'none'));
+              return json.result;
+            }finally{clearTimeout(timer)}
+          }
+          function assert(ok,msg){if(!ok)throw Error(msg)}
+          (async()=>{
+            const status=await rpc('getSignatureStatuses',[Object.values(txns),{searchTransactionHistory:true}]);
+            for(const [index,[type,signature]] of Object.entries(txns).entries()){
+              const s=status.value[index];
+              assert(s&&s.confirmationStatus==='finalized'&&s.err===null,
+                'UNFINALIZED_'+type);
+            }
+            const confirmations={};
+            for(const [type,signature] of Object.entries(txns)){
+              const t=await rpc('getTransaction',[signature,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]);
+              assert(t&&t.meta?.err===null&&t.transaction?.signatures?.[0]===signature,'UNVERIFIED_'+type);
+              if(type.endsWith('Fee')){
+                const amount=type==='buyFee'?5000:4995;
+                const ix=t.transaction.message.instructions;
+                assert(ix.length===1&&ix[0].program==='system'&&ix[0].parsed?.type==='transfer','FEE_NOT_SINGLE_SYSTEM_TRANSFER_'+type);
+                const p=ix[0].parsed.info;
+                assert(p.source===owner&&p.destination===payee&&Number(p.lamports)===amount,
+                  'FEE_WRONG_RECIPIENT_OR_AMOUNT_'+type);
+              }
+              confirmations[type]={signature,slot:t.slot,feeLamports:type==='buyFee'?5000:type==='sellFee'?4995:undefined};
+            }
+            const [bal,accounts]=await Promise.all([
+              rpc('getBalance',[owner,{commitment:'finalized'}]),
+              rpc('getTokenAccountsByOwner',[owner,{mint:usdc},{encoding:'jsonParsed',commitment:'finalized'}])
+            ]);
+            const remaining=accounts.value.reduce((a,x)=>a+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
+            assert(remaining===0n,'USDC_REMAINS_IN_WALLET');
+            console.log('UNIFIED_SPOT_INDEPENDENT_MAINNET_PROOF_PASS='+JSON.stringify({
+              wallet:owner,finalSolLamports:bal.value,finalUsdcUnits:remaining.toString(),
+              buyConfirmed:true,sellConfirmed:true,buyFeeConfirmed:true,sellFeeConfirmed:true,
+              transactions:confirmations,zeroBroadcast:true
+            }));
+          })().catch(e=>{console.error('UNIFIED_SPOT_INDEPENDENT_PROOF_FAILED='+String(e.message||e));process.exitCode=1});
+          JS
