@@ -75,6 +75,20 @@ async function main(){
  assert(lpMint?.toBase58,'LOCAL_LP_MINT_MISSING');
  const lpAta=getAssociatedTokenAddressSync(lpMint,owner.publicKey);
  console.log('PUMPSWAP_STAGE_LP_ATA='+lpAta.toBase58());
+ const lpMintAccount=await conn.getAccountInfo(lpMint,'finalized');
+ const lpTokenAccount=await conn.getAccountInfo(lpAta,'finalized');
+ const ownerTokenAccounts=await conn.getParsedTokenAccountsByOwner(owner.publicKey,{
+  programId:TOKEN_PROGRAM_ID},'finalized');
+ console.log('PUMPSWAP_STAGE_LP_DISCOVERY='+JSON.stringify({
+  lpMint:lpMint.toBase58(),lpMintOwner:lpMintAccount?.owner?.toBase58(),
+  expectedAtaExists:!!lpTokenAccount,
+  creator:state.pool?.creator?.toBase58?.(),
+  ownerTokenAccounts:ownerTokenAccounts.value.map(x=>({
+   address:x.pubkey.toBase58(),
+   mint:x.account.data.parsed.info.mint,
+   amount:x.account.data.parsed.info.tokenAmount.amount
+  }))
+ }));
  const lpBefore=(await getAccount(conn,lpAta,'finalized')).amount;
  console.log('PUMPSWAP_STAGE_LP_BALANCE='+lpBefore.toString());
  assert(lpBefore>0n,'LOCAL_CREATOR_LP_UNAVAILABLE');
