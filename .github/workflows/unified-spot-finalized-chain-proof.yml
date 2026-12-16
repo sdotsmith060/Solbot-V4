@@ -51,7 +51,7 @@ jobs:
               assert(s&&s.confirmationStatus==='finalized'&&s.err===null,
                 'UNFINALIZED_'+type);
             }
-            const confirmations={};
+            const confirmations={},payeeCredits={};
             for(const [type,signature] of Object.entries(txns)){
               const t=await rpc('getTransaction',[signature,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]);
               assert(t&&t.meta?.err===null&&t.transaction?.signatures?.[0]===signature,'UNVERIFIED_'+type);
@@ -62,11 +62,24 @@ jobs:
                 const p=ix[0].parsed.info;
                 assert(p.source===owner&&p.destination===payee&&Number(p.lamports)===amount,
                   'FEE_WRONG_RECIPIENT_OR_AMOUNT_'+type);
+                // Independently verify the actual recipient account ledger
+                // movement, not just a decoded instruction's declared target.
+                const accountKeys=t.transaction.message.accountKeys;
+                const index=accountKeys.findIndex(x=>x.pubkey===payee);
+                assert(index>=0,'PAYEE_NOT_IN_TRANSACTION_ACCOUNTS_'+type);
+                const before=t.meta.preBalances[index],after=t.meta.postBalances[index];
+                assert(Number.isSafeInteger(before)&&Number.isSafeInteger(after),
+                  'PAYEE_BALANCE_METADATA_MISSING_'+type);
+                const credited=after-before;
+                assert(credited===amount,'PAYEE_WAS_NOT_CREDITED_EXPECTED_LAMPORTS_'+type);
+                payeeCredits[type]={signature,receiver:payee,
+                  beforeLamports:before,afterLamports:after,creditedLamports:credited};
               }
               confirmations[type]={signature,slot:t.slot,feeLamports:type==='buyFee'?5000:type==='sellFee'?4995:undefined};
             }
-            const [bal,accounts]=await Promise.all([
+            const [bal,payeeBalance,accounts]=await Promise.all([
               rpc('getBalance',[owner,{commitment:'finalized'}]),
+              rpc('getBalance',[payee,{commitment:'finalized'}]),
               rpc('getTokenAccountsByOwner',[owner,{mint:usdc},{encoding:'jsonParsed',commitment:'finalized'}])
             ]);
             const remaining=accounts.value.reduce((a,x)=>a+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
@@ -74,7 +87,9 @@ jobs:
             console.log('UNIFIED_SPOT_INDEPENDENT_MAINNET_PROOF_PASS='+JSON.stringify({
               wallet:owner,finalSolLamports:bal.value,finalUsdcUnits:remaining.toString(),
               buyConfirmed:true,sellConfirmed:true,buyFeeConfirmed:true,sellFeeConfirmed:true,
-              transactions:confirmations,zeroBroadcast:true
+              transactions:confirmations,payee,actualPayeeCredits:payeeCredits,
+              totalCreditedLamports:Object.values(payeeCredits).reduce((sum,x)=>sum+x.creditedLamports,0),
+              payeeCurrentBalanceLamports:payeeBalance.value,zeroBroadcast:true
             }));
           })().catch(e=>{console.error('UNIFIED_SPOT_INDEPENDENT_PROOF_FAILED='+String(e.message||e));process.exitCode=1});
           JS
