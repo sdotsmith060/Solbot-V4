@@ -2,7 +2,7 @@ name: PumpSwap mainnet mint RPC simulation diagnostic - no spend
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/pumpswap-mint-no-spend-diagnostic.yml']
+    paths: ['.github/workflows/pumpswap-mint-no-spend-diagnostic.yml', 'qa/pumpswap-mint-rpc-no-spend-diagnostic.cjs']
   workflow_dispatch:
 permissions:
   contents: read
