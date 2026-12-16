@@ -1,0 +1,59 @@
+name: PumpSwap one-shot full mainnet acceptance (manual only)
+on:
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: 'One classic SPL mint, one PumpSwap pool, 0.001 SOL liquidity, 0.001 SOL buy/sell, 0.045 SOL fee, LP and WSOL recovery'
+        required: true
+        type: choice
+        options:
+          - ONE_PUMPSWAP_POOL_AND_RECOVERY
+permissions:
+  contents: read
+concurrency:
+  group: pumpswap-one-wallet-one-time-mainnet
+  cancel-in-progress: false
+jobs:
+  pumpswap-mainnet-once:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DRY_RUN: 'false'
+      CI: 'true'
+      NODE_ENV: 'test'
+      RPC_URL: ${{ secrets.RPC_URL || 'https://api.mainnet-beta.solana.com' }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      PUMPSWAP_MAINNET_AUTHORIZATION: ${{ inputs.authorization }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact current production source
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/pumpswap-mainnet-minimal-oneprocess.cjs
+      - name: Signed mint, create, buy, sell, LP withdraw, and SOL unwrap - one original transaction each
+        run: |
+          set -euo pipefail
+          node qa-home/qa/pumpswap-mainnet-minimal-oneprocess.cjs
+      - name: Save key-free acceptance receipts and original-signature journal
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pumpswap-minimal-oneprocess-mainnet-${{ github.run_id }}
+          path: /tmp/pumpswap-oneprocess-proof/
+          if-no-files-found: ignore
+          retention-days: 30
