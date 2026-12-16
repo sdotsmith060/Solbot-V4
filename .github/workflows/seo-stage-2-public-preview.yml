@@ -1,0 +1,92 @@
+name: SEO Stage 2 - Public Preview and Regression (No Spend)
+on:
+  push:
+    branches: ['qa/solana-launch-tools-seo-2026-12-16']
+    paths: ['.github/workflows/seo-stage-2-public-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      SESSION_AUTH_SECRET: 'test-only-stage-2-public-preview-no-funds'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 9951eaecc569aaa4d0ff8076c7a78d5d8884e7e5
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies and verify exact commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 9951eaecc569aaa4d0ff8076c7a78d5d8884e7e5
+          test "$DRY_RUN" = true
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Typecheck
+        run: ./node_modules/.bin/tsc --noEmit
+      - name: Production build
+        run: ./node_modules/.bin/next build
+      - name: Install Chromium
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Public pages and visual checks
+        run: |
+          mkdir -p artifacts
+          cat > tests/e2e/stage-2-public-preview.spec.ts <<'TEST'
+          import {test,expect} from "@playwright/test";
+          const routes = ["/","/tools","/solana-token-creator","/token-2022-creator","/solana-token-burn","/solana-freeze-authority","/solana-token-metadata","/token-2022-transfer-fees","/terms"];
+          test("public pages render without client JavaScript and have unique preview canonicals", async ({browser,baseURL}) => {
+            const context=await browser.newContext({javaScriptEnabled:false,viewport:{width:1440,height:1000}});
+            const page=await context.newPage();
+            const titles=new Set<string>();
+            for(const route of routes){
+              const response=await page.goto(new URL(route,baseURL!).href,{waitUntil:"domcontentloaded"});
+              expect(response?.status()).toBe(200);
+              await expect(page.locator("h1")).toHaveCount(1);
+              await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href",new URL(route,"https://solanalaunchtools.com").href);
+              await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content",/noindex/);
+              const title=await page.title();expect(title.length).toBeGreaterThan(0);expect(titles.has(title)).toBe(false);titles.add(title);
+              await page.screenshot({path:"artifacts/public-"+(route==="/"?"home":route.slice(1))+"-desktop.png",fullPage:true});
+            }
+            await context.close();
+          });
+          test("mobile public navigation and layout",async({page})=>{
+            await page.setViewportSize({width:390,height:844});
+            await page.goto("/");
+            await expect(page.getByRole("heading",{level:1})).toBeVisible();
+            await page.getByLabel("Open navigation").click();
+            await expect(page.getByRole("navigation",{name:"Mobile navigation"})).toBeVisible();
+            await page.getByLabel("Open navigation").click();
+            for(const route of routes.filter(r=>r!=="/terms")){
+              await page.goto(route);
+              expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+              await page.screenshot({path:"artifacts/public-"+(route==="/"?"home":route.slice(1))+"-mobile.png",fullPage:true});
+            }
+            await page.goto("/solana-token-creator");
+            await expect(page.getByRole("link",{name:"Open token creator"})).toHaveAttribute("href","/dashboard/create-token");
+          });
+          TEST
+          ./node_modules/.bin/playwright test tests/e2e/stage-2-public-preview.spec.ts --project=chromium --workers=1
+      - name: Existing no-spend dashboard checks
+        run: |
+          ./node_modules/.bin/playwright test tests/e2e/guided-dashboard-navigation.spec.ts tests/e2e/dashboard-help-and-creation-visuals.spec.ts tests/e2e/volume-funding-visuals.spec.ts --project=chromium --workers=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seo-stage-2-public-preview-evidence
+          path: |
+            artifacts/
+            test-results/
+          if-no-files-found: warn
