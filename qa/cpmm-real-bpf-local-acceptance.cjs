@@ -1,4 +1,7 @@
 'use strict';
+if(!/^http:\/\/(?:127\\.0\\.0\\.1|localhost):\\d+$/.test(process.env.LOCAL_RPC_URL||''))
+ throw Error('CPMM_QA_LOCAL_ENDPOINT_ONLY');
+process.env.RPC_URL=process.env.LOCAL_RPC_URL;
 // Actual mainnet Raydium CPMM BPF clone, locally executed.
 // Production pool-only builder, atomic platform fee and direct CPMM swaps.
 // All SOL comes from local validator airdrop to freshly generated keypairs.
