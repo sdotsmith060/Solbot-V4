@@ -1,0 +1,1 @@
+One authorized mainnet LaunchLab creation and first purchase followed by sell attempt on existing funded wallet. Use GitHub Test environment secret. The previous run did not broadcast or spend. This marker is single-use; do not re-trigger without checking transaction signatures and account balances.
