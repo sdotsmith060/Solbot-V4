@@ -1,0 +1,52 @@
+name: Solbot LaunchLab production ALT + RPC regression (no funds)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/launchlab-production-alt-rpc-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: solbot-launchlab-production-alt-qa
+  cancel-in-progress: false
+jobs:
+  production-launchlab-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      DRY_RUN: 'true'
+      CI: 'true'
+      RPC_URL: 'http://127.0.0.1:1'
+      NODE_ENV: 'test'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-alt-funding-rpc-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact source and app packages
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Compile backend and application
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+          echo 'LAUNCHLAB_PRODUCTION_TS_PASS'
+      - name: Run signed ALT and one-shot RPC regressions
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache \
+            tests/unit/launchlab-alt-mainnet-regression.test.ts \
+            tests/unit/launchlab-preflight-relay-regression.test.ts
+          echo 'LAUNCHLAB_PRODUCTION_ALT_RPC_PASS'
