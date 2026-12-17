@@ -95,7 +95,7 @@ jobs:
             await expect(page.locator('.slx-coin[src*="solana-coin.webp"]')).toBeHidden();
             await expect(page.getByRole("navigation",{name:"Quick access to token tools"}).getByRole("link",{name:/Create Token/})).toHaveAttribute("href","/dashboard/create-token");
             await expect(page.getByRole("navigation",{name:"Quick access to token tools"}).getByRole("link",{name:/Launch Token/})).toHaveAttribute("href","/dashboard/launch");
-            const boxes390=await cards.allBoundingBoxes();
+            const boxes390=await cards.evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return {y:r.top+scrollY,height:r.height}}));
             expect(boxes390.every(b=>b.y+b.height<=844)).toBe(true);
             await expect(page.locator(".slx-actions a[href='/dashboard']")).toHaveCount(1);
             await expect(page.locator(".slx-actions a[href='#demo']")).toHaveCount(1);
@@ -103,7 +103,7 @@ jobs:
             await page.setViewportSize({width:320,height:720});
             await page.goto("/");
             expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
-            const boxes320=await cards.allBoundingBoxes();
+            const boxes320=await cards.evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return {y:r.top+scrollY,height:r.height}}));
             expect(boxes320.every(b=>b.y+b.height<=720)).toBe(true);
             await page.screenshot({path:"artifacts/public-home-small-phone.png",animations:"disabled"});
             await page.setViewportSize({width:1440,height:1000});
