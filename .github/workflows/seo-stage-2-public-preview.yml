@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: de503235d09d1534a3d1d05ec31c798db09a99a5
+          ref: 0aa975c06a040decd03f96202ee167d11f3021e1
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = de503235d09d1534a3d1d05ec31c798db09a99a5
+          test "$(git rev-parse HEAD)" = 0aa975c06a040decd03f96202ee167d11f3021e1
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
