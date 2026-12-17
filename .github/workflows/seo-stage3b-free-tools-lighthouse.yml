@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 38fdaba273d788a0c9e3d94d8f987f6db096cecb
+          ref: d5f6dd45e87a754fcbbf8a8deeb51de2a502b509
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Confirm read-only pinned website and compile
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 38fdaba273d788a0c9e3d94d8f987f6db096cecb
+          test "$(git rev-parse HEAD)" = d5f6dd45e87a754fcbbf8a8deeb51de2a502b509
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test -f lib/marketing/publication.ts
@@ -53,6 +53,11 @@ jobs:
           done
           curl -fsS http://127.0.0.1:3105/ >/dev/null
           export CHROME_PATH="$(node -e "console.log(require('playwright').chromium.executablePath())")"
+          for slug in homepage tools; do
+            route="$slug"
+            if [ "$slug" = "homepage" ]; then route=""; fi
+            npm exec --yes --package=lighthouse@13.8.0 -- lighthouse "http://127.0.0.1:3105/$route" --only-categories=performance,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="free-lighthouse/$slug-mobile.json" --quiet
+          done
           for slug in solana-token-checker pump-fun-graduation-checker solana-token-metadata-checker solana-token-cost-calculator; do
             npm exec --yes --package=lighthouse@13.8.0 -- lighthouse "http://127.0.0.1:3105/$slug" --only-categories=performance,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="free-lighthouse/$slug-mobile.json" --quiet
           done
@@ -62,7 +67,7 @@ jobs:
           done
           node <<'JS'
           const fs=require('node:fs');
-          const slugs=['solana-token-checker','pump-fun-graduation-checker','solana-token-metadata-checker','solana-token-cost-calculator'];
+          const slugs=['homepage','tools','solana-token-checker','pump-fun-graduation-checker','solana-token-metadata-checker','solana-token-cost-calculator'];
           const summary=slugs.map(slug=>{
             const files=['free-lighthouse/'+slug+'-mobile.json'];
             if(slug==='solana-token-cost-calculator')files.push(...[2,3].map(i=>'free-lighthouse/'+slug+'-mobile-'+i+'.json'));
@@ -80,7 +85,7 @@ jobs:
               CLS:samples.map(r=>r.audits['cumulative-layout-shift']?.numericValue||0),
             };
           });
-          fs.writeFileSync('free-lighthouse/summary.json',JSON.stringify({revision:'38fdaba273d788a0c9e3d94d8f987f6db096cecb',summary},null,2));
+          fs.writeFileSync('free-lighthouse/summary.json',JSON.stringify({revision:'d5f6dd45e87a754fcbbf8a8deeb51de2a502b509',summary},null,2));
           console.log(JSON.stringify(summary,null,2));
           if(summary.some(x=>x.performance<90))process.exitCode=1;
           JS
