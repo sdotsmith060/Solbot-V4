@@ -1,0 +1,240 @@
+name: PublicNode live mainnet detection benchmark (no spend)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publicnode-readonly-benchmark
+  cancel-in-progress: false
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install streaming clients
+        run: pip install 'grpcio>=1.70,<2' 'aiohttp>=3.11,<4'
+      - name: Compare real mainnet transactions
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          mkdir -p results
+          python - <<'PY'
+          import asyncio, aiohttp, grpc, time, os, json, hashlib, statistics, math, csv
+          from collections import defaultdict, Counter
+          from pathlib import Path
+
+          TOKEN=os.environ.get("PUBLICNODE_TOKEN","")
+          if not TOKEN or not TOKEN.isalnum():
+              raise SystemExit("Missing PUBLICNODE_TOKEN or invalid token format")
+          RPC="https://solana-rpc.publicnode.com/"+TOKEN
+          WS="wss://solana-rpc.publicnode.com/"+TOKEN
+          HOST="solana-yellowstone-grpc.publicnode.com:443"
+          PROGRAMS={
+              "pump":("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P", ("create","create_v2","buy","buy_exact_sol_in","buy_v2","buy_exact_quote_in_v2","sell","sell_v2","migrate")),
+              "pumpswap":("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA", ("create_pool","buy","buy_exact_quote_in","sell")),
+              "cpmm":("CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C",("initialize","initialize_with_permission","swap_base_input","swap_base_output"))
+          }
+          alphabet="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+          def b58(raw):
+              n=int.from_bytes(raw,"big"); s=""
+              while n:
+                  n,r=divmod(n,58); s=alphabet[r]+s
+              return "1"*(len(raw)-len(raw.lstrip(b"\0")))+s
+          def var(n):
+              out=bytearray()
+              while n>=128:
+                  out.append((n&127)|128); n>>=7
+              out.append(n); return bytes(out)
+          def rv(b,i):
+              n=0
+              for shift in range(0,70,7):
+                  if i>=len(b): raise ValueError("truncated protobuf")
+                  v=b[i]; i+=1; n|=(v&127)<<shift
+                  if v<128:return n,i
+              raise ValueError("invalid varint")
+          def field(n,v):
+              if isinstance(v,int):return var(n<<3)+var(v)
+              if isinstance(v,str):v=v.encode()
+              return var(n<<3|2)+var(len(v))+v
+          def parse(b):
+              d=defaultdict(list); i=0
+              while i<len(b):
+                  tag,i=rv(b,i); n,w=tag>>3,tag&7
+                  if not n:raise ValueError("invalid field")
+                  if w==0:v,i=rv(b,i)
+                  elif w==2:
+                      l,i=rv(b,i)
+                      if i+l>len(b):raise ValueError("truncated bytes")
+                      v=b[i:i+l]; i+=l
+                  elif w in (1,5):
+                      l=8 if w==1 else 4
+                      if i+l>len(b):raise ValueError("truncated fixed")
+                      v=b[i:i+l]; i+=l
+                  else:raise ValueError("unknown wire type")
+                  d[n].append(v)
+              return d
+          def one(d,n,default=b""):return d.get(n,[default])[0]
+          def disc(n):return hashlib.sha256(("global:"+n).encode()).digest()[:8]
+          def sub(p):return field(3,field(1,"venue")+field(2,field(1,0)+field(2,0)+field(3,p)))+field(6,0)
+          def decode(raw,p,names):
+              up=parse(raw)
+              if 6 in up:return "ping"
+              if 4 not in up:return None
+              u=parse(one(up,4)); info=parse(one(u,1)); sig=one(info,1)
+              if len(sig)!=64 or one(info,2,0) or 4 not in info:return None
+              meta=parse(one(info,4))
+              if 1 in meta:return None
+              msg=parse(one(parse(one(info,3)),2))
+              keys=msg.get(2,[])+meta.get(12,[])+meta.get(13,[])
+              signers=[b58(k) for k in keys[:one(parse(one(msg,1)),1,0)]]
+              ix=[(x,"outer") for x in msg.get(4,[])]
+              for g in meta.get(5,[]):ix.extend((x,"inner") for x in parse(g).get(2,[]))
+              found=[]
+              for x,scope in ix:
+                  a=parse(x); idx=one(a,1,0)
+                  if idx<len(keys) and b58(keys[idx])==p:
+                      found.append({"name":names.get(one(a,3)[:8],"unknown"),"scope":scope})
+              if not found:return None
+              return b58(sig),one(u,2,0),signers,found
+          def summary(xs):
+              if not xs:return None
+              a=sorted(xs)
+              q=lambda p:a[max(0,math.ceil(p*len(a))-1)]
+              return {"n":len(a),"min":a[0],"p50":statistics.median(a),"p95":q(.95),"p99":q(.99),"max":a[-1]}
+          assert parse(field(1,127)+field(2,b"test"))[2]==[b"test"]
+          assert b58(bytes(32))=="1"*32
+          assert summary([1,2,3])["p95"]==3
+          launches={"create","create_v2","create_pool","initialize","initialize_with_permission"}
+          swaps={"buy","buy_exact_sol_in","buy_v2","buy_exact_quote_in","buy_exact_quote_in_v2","sell","sell_v2","swap_base_input","swap_base_output"}
+          async def observe(session,venue):
+              program,nn=PROGRAMS[venue]; names={disc(n):n for n in nn}
+              rows={}; errors=Counter(); duplicates=Counter()
+              ready={s:asyncio.Event() for s in ("grpc","ws")}; stop=asyncio.Event()
+              start=end=0
+              wallet_counts=Counter(); watched=set()
+              def add(source,sig,slot,t,utc,**extra):
+                  row=rows.setdefault((sig,slot),{"signature":sig,"slot":slot})
+                  if source in row:duplicates[source]+=1;return
+                  row[source]={"ns":t,"utc_ns":utc,**extra}
+              async def gs():
+                  async with grpc.aio.secure_channel(HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as ch:
+                      call=ch.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(metadata=(("x-token",TOKEN),))
+                      await call.write(sub(program))
+                      try:
+                          async for raw in call:
+                              t=time.monotonic_ns(); utc=time.time_ns()
+                              try:d=decode(raw,program,names)
+                              except Exception:errors["decode_error"]+=1;continue
+                              if d=="ping":
+                                  await call.write(field(9,field(1,1)));continue
+                              if d is None:continue
+                              sig,slot,signers,ix=d
+                              decoded=time.monotonic_ns()
+                              if any(i["name"] in swaps for i in ix):
+                                  if start and t<start+15_000_000_000:
+                                      wallet_counts.update(signers)
+                                  elif start and not watched:
+                                      watched.update(w for w,_ in wallet_counts.most_common(30))
+                              launch=any(i["name"] in launches for i in ix)
+                              swap=any(i["name"] in swaps for i in ix)
+                              watched_swap=swap and bool(watched.intersection(signers))
+                              classified=time.monotonic_ns()
+                              add("grpc",sig,slot,t,utc,decode_ns=decoded-t,classify_ns=classified-decoded,signers=signers,instructions=ix,launch=launch,swap=swap,watched_swap=watched_swap)
+                              ready["grpc"].set()
+                      finally:call.cancel()
+                  raise RuntimeError("stream_ended")
+              async def ws():
+                  async with session.ws_connect(WS,heartbeat=20,max_msg_size=8*1024*1024,timeout=aiohttp.ClientWSTimeout(ws_close=3)) as c:
+                      await c.send_json({"jsonrpc":"2.0","id":1,"method":"logsSubscribe","params":[{"mentions":[program]},{"commitment":"processed"}]})
+                      async for m in c:
+                          t=time.monotonic_ns(); utc=time.time_ns()
+                          if m.type!=aiohttp.WSMsgType.TEXT:continue
+                          d=json.loads(m.data)
+                          if "error" in d:raise RuntimeError("subscription_rejected")
+                          if d.get("method")!="logsNotification":continue
+                          r=d["params"]["result"]; v=r["value"]
+                          if v.get("err") is not None:continue
+                          if not any(x.startswith("Program "+program+" invoke [") for x in v.get("logs",[])):continue
+                          add("ws",v["signature"],r["context"]["slot"],t,utc)
+                          ready["ws"].set()
+                  raise RuntimeError("stream_ended")
+              async def guard(label,fn):
+                  try:await fn()
+                  except asyncio.CancelledError:raise
+                  except Exception as e:
+                      code=getattr(e,"code",None)
+                      code=code() if callable(code) else code
+                      errors[label+":"+type(e).__name__+":"+str(getattr(code,"name",""))]+=1
+                      stop.set()
+              tasks=[asyncio.create_task(guard("grpc",gs)),asyncio.create_task(guard("ws",ws))]
+              async def both():await asyncio.gather(*(v.wait() for v in ready.values()))
+              waits=[asyncio.create_task(both()),asyncio.create_task(stop.wait())]
+              complete=False
+              try:
+                  await asyncio.wait(waits,timeout=40,return_when=asyncio.FIRST_COMPLETED)
+                  if all(v.is_set() for v in ready.values()) and not stop.is_set():
+                      start=time.monotonic_ns();end=start+60_000_000_000
+                      print(venue+": both feeds ready; collecting mainnet events",flush=True)
+                      try:await asyncio.wait_for(stop.wait(),timeout=60)
+                      except asyncio.TimeoutError:complete=True
+                      if not complete:end=min(end,time.monotonic_ns())
+                  else:errors["startup_failed_or_timed_out"]+=1
+              finally:
+                  for t in tasks+waits:t.cancel()
+                  await asyncio.gather(*tasks,*waits,return_exceptions=True)
+              # Both timestamps must lie inside the same measurement window.
+              def inside(r,s):return start>0 and start<=r.get(s,{}).get("ns",-1)<end
+              observed=[r for r in rows.values() if inside(r,"grpc") or inside(r,"ws")]
+              paired=[r for r in observed if inside(r,"grpc") and inside(r,"ws")]
+              g=[r for r in observed if inside(r,"grpc")]
+              delta=lambda r:(r["ws"]["ns"]-r["grpc"]["ns"])/1e6
+              # Independent HTTPS confirmation, sampled only after collection to avoid perturbing timings.
+              # This measures lookup RTT, not first availability of a confirmed transaction.
+              verified=0
+              for r in paired[:8]:
+                  try:
+                      t=time.monotonic_ns()
+                      async with session.post(RPC,json={"jsonrpc":"2.0","id":1,"method":"getTransaction","params":[r["signature"],{"commitment":"confirmed","encoding":"json","maxSupportedTransactionVersion":0}]}) as res:
+                          body=await res.json(content_type=None)
+                      dt=(time.monotonic_ns()-t)/1e6
+                      v=body.get("result")
+                      if v and v["slot"]==r["slot"] and r["signature"] in v["transaction"]["signatures"] and v["meta"]["err"] is None:
+                          verified+=1;r["confirmed_rpc_lookup_ms"]=dt
+                  except Exception:errors["rpc_lookup_error"]+=1
+              def breakdown(flag):
+                  return {"observed":sum(r["grpc"][flag] for r in g),"paired":sum(r["grpc"][flag] for r in paired),"ws_minus_grpc_ms":summary([delta(r) for r in paired if r["grpc"][flag]])}
+              report={"venue":venue,"window_seconds":(end-start)/1e9,"completed_window":complete,"grpc":len(g),"websocket":sum(inside(r,"ws") for r in observed),"matched":len(paired),"grpc_first":sum(delta(r)>0 for r in paired),"ws_first":sum(delta(r)<0 for r in paired),"ws_minus_grpc_ms":summary([delta(r) for r in paired]),"decode_ms":summary([r["grpc"]["decode_ns"]/1e6 for r in g]),"classification_ms":summary([r["grpc"]["classify_ns"]/1e6 for r in g]),"arrival_to_classification_ms":summary([(r["grpc"]["decode_ns"]+r["grpc"]["classify_ns"])/1e6 for r in g]),"launch_signals":breakdown("launch"),"swap_signals":breakdown("swap"),"previously_observed_signer_swap_signals":breakdown("watched_swap"),"warmup_watchlist_size":len(watched),"rpc_verified":verified,"errors":dict(errors),"duplicates":dict(duplicates),"broadcasts":0}
+              report["result"]="PASS_READ_ONLY" if complete and len(paired)>=100 and verified>=1 and not errors.get("decode_error") and not stop.is_set() else "INSUFFICIENT_OR_FAILED"
+              Path("results",venue+".json").write_text(json.dumps(report,indent=2))
+              with Path("results",venue+".jsonl").open("w") as f:
+                  for r in observed:f.write(json.dumps(r)+"\n")
+              print(json.dumps(report,indent=2),flush=True)
+              return report
+          async def main():
+              reports=[]
+              async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
+                  try:
+                      async with s.post(RPC,json={"jsonrpc":"2.0","id":1,"method":"getGenesisHash"}) as r:
+                          x=await r.json(content_type=None)
+                      if x.get("result")!="5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2d":raise ValueError("genesis")
+                  except Exception:
+                      raise SystemExit("PublicNode HTTPS mainnet preflight failed; no token printed")
+                  for venue in PROGRAMS:reports.append(await observe(s,venue))
+              Path("results/summary.json").write_text(json.dumps(reports,indent=2))
+              with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+                  f.write("## Live read-only PublicNode benchmark\nPositive delta means gRPC arrived first. Timings are application arrival, not chain execution or trade inclusion. Watchlist uses signers observed in first 15 seconds; not proof of wallet-specific filtering. No orders built or broadcast.\n\n")
+                  f.write("| Venue | Matched | gRPC first | Median delta ms | Decode+classify P95 ms | Launches | Watched-signer swaps | RPC verified | Result |\n|---|---:|---:|---:|---:|---:|---:|---:|---|\n")
+                  for r in reports:
+                      f.write("| "+ " | ".join(map(str,[r["venue"],r["matched"],r["grpc_first"],round(r["ws_minus_grpc_ms"]["p50"],3) if r["ws_minus_grpc_ms"] else "N/A",round(r["arrival_to_classification_ms"]["p95"],3) if r["arrival_to_classification_ms"] else "N/A",r["launch_signals"]["observed"],r["previously_observed_signer_swap_signals"]["observed"],r["rpc_verified"],r["result"]]))+" |\n")
+              return 0 if all(r["result"]=="PASS_READ_ONLY" for r in reports) else 2
+          raise SystemExit(asyncio.run(main()))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: publicnode-mainnet-evidence
+          path: results/
+          retention-days: 7
