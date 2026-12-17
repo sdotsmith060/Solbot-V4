@@ -1,0 +1,51 @@
+name: PublicNode 100-event passive cache consistency QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publicnode-account-consistency.yml'
+permissions:
+  contents: read
+concurrency:
+  group: publicnode-account-consistency
+  cancel-in-progress: false
+jobs:
+  measure:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate cache policy and syntax
+        run: |
+          python -m pip install 'grpcio>=1.70,<2'
+          python -m py_compile qa/publicnode-pump-account-stream.py qa/publicnode-pump-account-consistency.py qa/account_cache_policy_qa.py
+          python qa/account_cache_policy_qa.py
+      - name: Audit two independent live stream sessions
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: |
+          set +e
+          QA_GENERATION=1 python -u qa/publicnode-pump-account-consistency.py
+          first=$?
+          sleep 10
+          QA_GENERATION=2 python -u qa/publicnode-pump-account-consistency.py
+          second=$?
+          echo "Session 1 exit: $first; session 2 exit: $second"
+          if [ "$first" -ne 0 ] || [ "$second" -ne 0 ]; then exit 2; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: publicnode-account-consistency-evidence
+          path: results/
+          retention-days: 7
