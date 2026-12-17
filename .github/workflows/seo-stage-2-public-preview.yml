@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: c505d8b6c9f82f2186930fc4516009925675c0bb
+          ref: 0bd2342e42701118989a661fbd214bcfd0bb4e14
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = c505d8b6c9f82f2186930fc4516009925675c0bb
+          test "$(git rev-parse HEAD)" = 0bd2342e42701118989a661fbd214bcfd0bb4e14
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -85,19 +85,22 @@ jobs:
               await page.screenshot({path:"artifacts/public-"+(route==="/"?"home":route.slice(1))+"-mobile.png",fullPage:true});
             }
             await page.goto("/");
-            await expect(page.locator("main").getByText("Volume Bot",{exact:true})).toBeVisible();
-            const cards=page.locator("#tools a.sl-panel").filter({has:page.locator("svg.lucide-arrow-up-right")});
-            await expect(cards).toHaveCount(6);
-            const firstCard=await cards.first().boundingBox();
-            expect(firstCard?.y??9999).toBeLessThan(844);
-            await page.screenshot({path:"artifacts/public-home-mobile-viewport.png"});
+            await expect(page.locator("main").getByText("Volume Bot",{exact:true}).first()).toBeVisible();
+            const cards=page.locator("#features a.slx-feature");
+            await expect(cards).toHaveCount(5);
+            await expect(page.locator("#demo")).toHaveCount(1);
+            for (const id of ["lifecycle","pumpfun","raydium","volume-bot","freeze","capabilities","home-pricing","start","tools","faq"]) await expect(page.locator("#"+id)).toHaveCount(1);
+            await expect(page.locator(".slx-chart .slx-candle")).toHaveCount(44);
+            await expect(page.getByRole("link",{name:/Launch the App/})).toHaveAttribute("href","/dashboard");
+            await expect(page.getByRole("link",{name:/See It in Action/})).toHaveAttribute("href","#demo");
+            await page.screenshot({path:"artifacts/public-home-mobile-viewport.png",animations:"disabled"});
             await page.setViewportSize({width:320,height:720});
             await page.goto("/");
             expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
-            await page.screenshot({path:"artifacts/public-home-small-phone.png"});
+            await page.screenshot({path:"artifacts/public-home-small-phone.png",animations:"disabled"});
             await page.setViewportSize({width:1440,height:1000});
             await page.goto("/");
-            await page.screenshot({path:"artifacts/public-home-desktop-viewport.png"});
+            await page.screenshot({path:"artifacts/public-home-desktop-viewport.png",animations:"disabled"});
             await page.goto("/solana-token-creator");
             await expect(page.getByRole("link",{name:"Open token creator"})).toHaveAttribute("href","/dashboard/create-token");
           });
