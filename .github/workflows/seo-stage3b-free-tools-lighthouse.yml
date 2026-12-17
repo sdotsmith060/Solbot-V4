@@ -1,0 +1,77 @@
+name: Stage 3B - Free SEO Tools Mobile Lighthouse (No Spend)
+on:
+  push:
+    branches: ['qa/solana-launch-tools-seo-2026-12-16']
+    paths: ['.github/workflows/seo-stage3b-free-tools-lighthouse.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lighthouse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      SESSION_DIR: '/tmp/site-free-tools-lighthouse'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      SESSION_AUTH_SECRET: 'seo-only-no-spend'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 7157e9bcbbe1e4f5992902189244940814c5ce44
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirm read-only pinned website and compile
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 7157e9bcbbe1e4f5992902189244940814c5ce44
+          test "$DRY_RUN" = true
+          test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
+          test -f lib/marketing/publication.ts
+          grep -q 'MARKETING_PUBLICATION_APPROVED: boolean = false' lib/marketing/publication.ts
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          ./node_modules/.bin/next build
+      - name: Install browser
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Measure all four free tools on a simulated mobile device
+        run: |
+          set -euo pipefail
+          mkdir -p free-lighthouse
+          ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3105 >free-lighthouse/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for n in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:3105/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3105/ >/dev/null
+          export CHROME_PATH="$(node -e "console.log(require('playwright').chromium.executablePath())")"
+          for slug in solana-token-checker pump-fun-graduation-checker solana-token-metadata-checker solana-token-cost-calculator; do
+            npm exec --yes --package=lighthouse@13.8.0 -- lighthouse "http://127.0.0.1:3105/$slug" --only-categories=performance,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="free-lighthouse/$slug-mobile.json" --quiet
+          done
+          node <<'JS'
+          const fs=require('node:fs');
+          const slugs=['solana-token-checker','pump-fun-graduation-checker','solana-token-metadata-checker','solana-token-cost-calculator'];
+          const summary=slugs.map(slug=>{
+            const r=JSON.parse(fs.readFileSync('free-lighthouse/'+slug+'-mobile.json','utf8'));
+            const score=k=>Math.round((r.categories[k]?.score||0)*100);
+            return {slug,performance:score('performance'),accessibility:score('accessibility'),bestPractices:score('best-practices'),LCPms:Math.round(r.audits['largest-contentful-paint']?.numericValue||0),CLS:r.audits['cumulative-layout-shift']?.numericValue||0};
+          });
+          fs.writeFileSync('free-lighthouse/summary.json',JSON.stringify({revision:'7157e9bcbbe1e4f5992902189244940814c5ce44',summary},null,2));
+          console.log(JSON.stringify(summary,null,2));
+          if(summary.some(x=>x.performance<90))process.exitCode=1;
+          JS
+      - name: Upload mobile Lighthouse results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage3b-free-tools-mobile-lighthouse
+          path: free-lighthouse/
+          if-no-files-found: warn
