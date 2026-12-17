@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: b34f20e5d5da2c135481f3d46a8a0f2f552befaf
+          ref: d5f6dd45e87a754fcbbf8a8deeb51de2a502b509
           fetch-depth: 120
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -32,14 +32,14 @@ jobs:
       - name: Verify pinned source and exact file safety boundary
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = b34f20e5d5da2c135481f3d46a8a0f2f552befaf
+          test "$(git rev-parse HEAD)" = d5f6dd45e87a754fcbbf8a8deeb51de2a502b509
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test -z "$(printenv HELIUS_API_KEY || true)"
           git diff --name-only 6323c73cb77965b1939dec1fe2821148bbdef00d HEAD | tee /tmp/changed-files.txt
           node <<'JS'
           const fs=require('node:fs');
-          const expected=new Set(["app/api/free-tools/token/route.ts","app/layout.tsx","app/page.tsx","app/pump-fun-graduation-checker/page.tsx","app/robots.ts","app/sitemap.ts","app/solana-token-checker/page.tsx","app/solana-token-cost-calculator/page.tsx","app/solana-token-metadata-checker/page.tsx","app/tools/page.tsx","components/marketing/FreeToolPage.tsx","components/marketing/FreeToolsSpotlight.tsx","components/marketing/LaunchCostCalculator.tsx","components/marketing/TokenLookupClient.tsx","components/marketing/ToolCard.tsx","lib/marketing/free-tools/core.ts","lib/marketing/free-tools/limit.ts","lib/marketing/free-tools/lookup.ts","lib/marketing/metadata.ts","lib/marketing/public-categories.ts","lib/marketing/public-tool-content.ts","lib/marketing/publication.ts","tests/e2e/free-seo-tools-live.spec.ts","tests/e2e/free-seo-tools.spec.ts","tests/unit/free-seo-tools.test.ts"]);
+          const expected=new Set(["app/api/free-tools/token/route.ts","app/layout.tsx","app/page.tsx","app/pump-fun-graduation-checker/page.tsx","app/robots.ts","app/sitemap.ts","app/solana-token-checker/page.tsx","app/solana-token-cost-calculator/page.tsx","app/solana-token-metadata-checker/page.tsx","app/tools/page.tsx","components/marketing/FreeToolPage.tsx","components/marketing/FreeToolsSpotlight.tsx","components/marketing/GuidePage.tsx","components/marketing/LaunchCostCalculator.tsx","components/marketing/TokenLookupClient.tsx","components/marketing/ToolCard.tsx","lib/marketing/free-tools/core.ts","lib/marketing/free-tools/limit.ts","lib/marketing/free-tools/lookup.ts","lib/marketing/metadata.ts","lib/marketing/public-categories.ts","lib/marketing/public-tool-content.ts","lib/marketing/publication.ts","tests/e2e/free-seo-tools-live.spec.ts","tests/e2e/free-seo-tools.spec.ts","tests/unit/free-seo-tools.test.ts"]);
           const found=fs.readFileSync('/tmp/changed-files.txt','utf8').trim().split('\n').filter(Boolean);
           if(found.length!==expected.size || found.some(x=>!expected.has(x))){
             console.error('Unexpected code changes. Expected', [...expected], 'actual', found);
@@ -48,7 +48,7 @@ jobs:
           if(fs.existsSync('lib/marketing/publication.ts'))throw Error('Obsolete publication switch still exists');
           const metadata=fs.readFileSync('lib/marketing/metadata.ts','utf8');
           if(metadata.includes('MARKETING_PUBLICATION_APPROVED'))throw Error('Obsolete indexing gate in marketing metadata');
-          console.log('PASS: exactly 25 scoped public/marketing/test changes; no trading, wallet, fee, signer or dashboard edits');
+          console.log('PASS: exactly 26 scoped public/marketing/test changes; no trading, wallet, fee, signer or dashboard edits');
           JS
       - name: Install + unit regression tests + TypeScript + Next production build
         run: |
@@ -147,7 +147,7 @@ jobs:
                 await page.goto(start+p);
                 await page.screenshot({path:'free-tool-proof/'+(p==='/'?'homepage':'tools-directory')+'-desktop.png',fullPage:true,animations:'disabled'});
               }
-              const out={pinnedRevision:'b34f20e5d5da2c135481f3d46a8a0f2f552befaf',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
+              const out={pinnedRevision:'d5f6dd45e87a754fcbbf8a8deeb51de2a502b509',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
               fs.writeFileSync('free-tool-proof/page-audit.json',JSON.stringify(out,null,2));
               console.log(JSON.stringify(out));
               if(issues.length)process.exitCode=1;
