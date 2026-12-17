@@ -1,0 +1,85 @@
+name: PublicNode 100-event integrated simulation reliability - no send
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publicnode-pump-extended-simulation.yml'
+permissions:
+  contents: read
+concurrency:
+  group: publicnode-pump-extended-simulation
+  cancel-in-progress: false
+jobs:
+  measure:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies and validate harness
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install 'grpcio>=1.70,<2'
+          python -m py_compile qa-home/qa/publicnode-pump-extended-collector.py
+          node --check qa-home/qa/publicnode-pump-extended-simulation.cjs
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/source-commit.txt
+      - name: Validate 100 account snapshots and exact signed simulations across two sessions
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: |
+          set +e
+          QA_SESSION=1 node qa-home/qa/publicnode-pump-extended-simulation.cjs
+          first=$?
+          sleep 15
+          QA_SESSION=2 node qa-home/qa/publicnode-pump-extended-simulation.cjs
+          second=$?
+          echo "Session 1 exit: $first; session 2 exit: $second"
+          python - <<'PY'
+          import json, pathlib, sys
+          paths=[pathlib.Path(f'results/pump-integrated-extended-{i}.json') for i in (1,2)]
+          if not all(p.exists() for p in paths): sys.exit("Missing session evidence")
+          summaries=[json.loads(p.read_text()).get('summary') for p in paths]
+          if not all(summaries): sys.exit("Incomplete session evidence")
+          passed=sum(s['reports'][k]['optimized']['verifiedSimulationPass'] for s in summaries for k in ('launch','buy'))
+          observed=sum(s['snapshotAudit']['observed'] for s in summaries)
+          validated=sum(s['snapshotAudit']['validated'] for s in summaries)
+          verified=sum(s['snapshotAudit']['sourceVerified'] for s in summaries)
+          aggregate=dict(observed=observed,validated=validated,sourceVerified=verified,verifiedSimulationPass=passed,broadcasts=sum(s['broadcasts'] for s in summaries))
+          pathlib.Path('results/aggregate.json').write_text(json.dumps(aggregate,indent=2))
+          print("EXTENDED_AGGREGATE="+json.dumps(aggregate))
+          sys.exit(0 if observed==validated==verified==100 and passed>=99 and aggregate['broadcasts']==0 else 3)
+          PY
+          aggregate=$?
+          if [ "$first" -ne 0 ] || [ "$second" -ne 0 ] || [ "$aggregate" -ne 0 ]; then exit 2; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: publicnode-pump-extended-simulation-evidence
+          path: results/
+          retention-days: 7
