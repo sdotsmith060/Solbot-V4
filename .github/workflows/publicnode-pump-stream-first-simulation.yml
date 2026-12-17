@@ -1,20 +1,19 @@
-name: PublicNode streaming-first execution acceptance - no send
+name: PublicNode 10-event signing-only speed pilot - no send
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [qa/stream-speed-pilot]
     paths:
       - '.github/workflows/publicnode-pump-stream-first-simulation.yml'
 permissions:
   contents: read
 concurrency:
-  group: publicnode-pump-stream-first-simulation
+  group: publicnode-pump-stream-speed-pilot
   cancel-in-progress: false
 jobs:
   measure:
     environment: Test
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 4
     env:
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
@@ -37,94 +36,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install dependencies and validate harness
+      - name: Install dependencies and validate signing-only harness
         run: |
           set -euo pipefail
           npm --prefix bot ci --ignore-scripts --no-audit --no-fund
           npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
           python -m pip install 'grpcio>=1.70,<2'
-          python -m py_compile qa-home/qa/publicnode-pump-stream-collector.py
-          node --check qa-home/qa/publicnode-pump-stream-first-simulation.cjs
-          node --check qa-home/qa/publicnode-snapshot-hedge.cjs
-          node qa-home/qa/publicnode-snapshot-hedge.test.cjs
+          python -m py_compile qa-home/qa/publicnode-pump-speed-collector.py
+          node --check qa-home/qa/publicnode-pump-speed-pilot.cjs
+          node qa-home/qa/publicnode-snapshot-independent.test.cjs
           node qa-home/qa/publicnode-pump-stream-state.test.cjs
-          node qa-home/qa/publicnode-pump-stream-simulation-policy.test.cjs
-          python qa-home/qa/publicnode-pump-stream-collector-test.py
           mkdir -p results
           git -C bot rev-parse HEAD > results/source-commit.txt
-      - name: Prove streaming-first latency with freshness watchdog and independent price-drift evidence
+      - name: Measure ten live event signatures only (75-second collection ceiling)
         env:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
-          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
-        run: |
-          set +e
-          QA_SESSION=1 node qa-home/qa/publicnode-pump-stream-first-simulation.cjs
-          first=$?
-          sleep 15
-          QA_SESSION=2 node qa-home/qa/publicnode-pump-stream-first-simulation.cjs
-          second=$?
-          echo "Session 1 exit: $first; session 2 exit: $second"
-          python - <<'PY'
-          import json, pathlib, sys
-          paths=[pathlib.Path(f'results/pump-stream-first-{i}.json') for i in (1,2)]
-          if not all(p.exists() for p in paths): sys.exit("Missing session evidence")
-          import math
-          evidence=[json.loads(p.read_text()) for p in paths]
-          summaries=[e.get('summary') for e in evidence]
-          if not all(summaries): sys.exit("Incomplete session evidence")
-          rows=[r for e in evidence for r in e['rows']]
-          unique=len({(r['event']['signature'],r['event']['curve'],r['event']['slot']) for r in rows})
-          passed=sum(s['reports'][k]['optimized']['verifiedSimulationPass'] for s in summaries for k in ('launch','buy'))
-          observed=sum(s['snapshotAudit']['observed'] for s in summaries)
-          validated=sum(s['snapshotAudit']['validated'] for s in summaries)
-          verified=sum(s['snapshotAudit']['sourceVerified'] for s in summaries)
-          def dist(values):
-              a=sorted(v for v in values if isinstance(v,(int,float)) and math.isfinite(v))
-              if not a:return None
-              return dict(n=len(a),min=a[0],p50=a[math.ceil(len(a)*.5)-1],p95=a[math.ceil(len(a)*.95)-1],p99=a[math.ceil(len(a)*.99)-1],max=a[-1])
-          def verified_pass(r):
-              o=r.get('optimized',{})
-              return r.get('source',{}).get('ok') and o.get('status')=='SIMULATION_PASS' and o.get('snapshotValidated') and (o.get('path')!='stream' or (r.get('source',{}).get('mintProofVerified') and o.get('mintDescriptorAudited') and o.get('idempotentAtaVerified')))
-          reports={}
-          for k in ('launch','buy'):
-              cohort=[r for r in rows if r['event']['kind']==k]
-              successes=[r['optimized'] for r in cohort if verified_pass(r)]
-              streamed=[r for r in successes if r.get('path')=='stream']
-              fallback=[r for r in successes if r.get('path')=='rpc_fallback']
-              reports[k]=dict(
-                  count=len(cohort),verifiedPass=len(successes),
-                  streamEligible=sum(bool(r.get('optimized',{}).get('fastEligible')) for r in cohort),
-                  streamVerifiedPass=len(streamed),fallbackVerifiedPass=len(fallback),
-                  streamLiveSigningMs=dist([r['arrivalToSignedMs'] for r in streamed]),
-                  fallbackLiveSigningMs=dist([r['arrivalToSignedMs'] for r in fallback]),
-                  liveSigningMs=dist([r['arrivalToSignedMs'] for r in successes]),
-                  independentAuditMs=dist([r.get('auditMs') for r in streamed]),
-                  under15ms=sum(r['arrivalToSignedMs']<15 for r in successes),
-                  under50ms=sum(r['arrivalToSignedMs']<50 for r in successes))
-          successes=[r['optimized'] for r in rows if verified_pass(r)]
-          under15=sum(r['arrivalToSignedMs']<15 for r in successes)
-          under50=sum(r['arrivalToSignedMs']<50 for r in successes)
-          correctness=observed==unique==validated==verified==100 and len(successes)==passed and passed>=99 and all(s['balanceBefore']==s['balanceAfter'] and s['broadcasts']==0 for s in summaries)
-          # Missed, rejected and fallback samples are never silently removed.
-          speed=all(reports[k]['count']==50 and reports[k]['under15ms']>=25 for k in reports) and under50>=99
-          aggregate=dict(observed=observed,uniqueEvents=unique,validated=validated,sourceVerified=verified,verifiedSimulationPass=passed,
-              streamVerifiedPass=sum(x['streamVerifiedPass'] for x in reports.values()),rpcFallbackVerifiedPass=sum(x['fallbackVerifiedPass'] for x in reports.values()),
-              under15ms=under15,under50ms=under50,correctnessPassed=correctness,speedTargetMet=speed,broadcasts=sum(s['broadcasts'] for s in summaries),
-              snapshotReadRequests=sum(s['snapshotPolicy']['readRequests'] for s in summaries),reports=reports)
-          pathlib.Path('results/aggregate.json').write_text(json.dumps(aggregate,indent=2))
-          print("STREAM_FIRST_AGGREGATE="+json.dumps(aggregate))
-          with open(__import__('os').environ['GITHUB_STEP_SUMMARY'],'a') as f:
-              f.write("\\n## Streaming-first acceptance\\n\\n")
-              f.write(f"Correctness: {'PASS' if correctness else 'FAIL'} · Speed: {'PASS' if speed else 'FAIL'}\\n\\n")
-              f.write(f"Verified stream: {aggregate['streamVerifiedPass']}/100; all verified: {passed}/100; under 15 ms: {under15}/100; under 50 ms: {under50}/100. Failed/missing samples count as missed deadlines.\\n")
-          sys.exit(0 if correctness and speed else 3)
-          PY
-          aggregate=$?
-          if [ "$first" -ne 0 ] || [ "$second" -ne 0 ] || [ "$aggregate" -ne 0 ]; then exit 2; fi
+        run: timeout --signal=TERM --kill-after=5s 105s node qa-home/qa/publicnode-pump-speed-pilot.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: publicnode-pump-stream-first-simulation-evidence
+          name: publicnode-pump-speed-pilot-evidence
           path: results/
           retention-days: 7

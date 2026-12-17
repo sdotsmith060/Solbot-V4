@@ -1,0 +1,42 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
+const valid={context:{slot:100},value:[{}, {}, null, null]};
+const stale={context:{slot:99},value:[{}, {}, null, null]};
+const missing={context:{slot:100},value:[null, {}, null, null]};
+const validate=x=>{if(x.context.slot!==100)throw Error('STALE');if(!x.value[0]||!x.value[1])throw Error('MISSING')};
+const base={providers:['primary','backup'],validate,hedgeMs:10,retryDelays:[],attemptTimeoutMs:100};
+const hang=(signal,onAbort=()=>{})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>{onAbort();reject(Error('ABORTED'));},{once:true}));
+(async()=>{
+  let attempts=[],result=await acquireSnapshot({...base,attempts,read:async p=>{assert.equal(p,'primary');return valid;}});
+  assert.equal(result.provider,'primary');assert.equal(attempts.length,1);
+  console.log('PASS fast primary does not launch backup');
+  attempts=[];result=await acquireSnapshot({...base,attempts,read:async p=>{if(p==='primary')throw Error('MIN_CONTEXT_SLOT');return valid;}});
+  assert.equal(result.provider,'backup');assert.deepEqual(attempts.map(a=>a.status),['rejected','accepted']);
+  console.log('PASS primary error immediately starts backup');
+  attempts=[];let aborted=false;
+  result=await acquireSnapshot({...base,attempts,read:(p,s)=>p==='backup'?Promise.resolve(valid):hang(s,()=>{aborted=true;})});
+  assert.equal(result.provider,'backup');assert.ok(aborted);assert.deepEqual(attempts.map(a=>a.status),['cancelled_after_winner','accepted']);
+  console.log('PASS hanging primary is cancelled when backup wins');
+  for(const fast of base.providers){
+    attempts=[];let reads=0,slowAborted=false;
+    result=await acquireSnapshot({...base,attempts,retryDelays:[2,4,8],read:(p,s)=>p!==fast?hang(s,()=>{slowAborted=true;}):Promise.resolve(++reads===1?stale:valid)});
+    assert.equal(result.provider,fast);assert.equal(reads,2);assert.ok(slowAborted);
+    assert.equal(attempts.filter(a=>a.provider!==fast).length,1);
+    assert.equal(attempts.find(a=>a.provider!==fast).status,'cancelled_after_winner');
+    console.log('PASS '+fast+' retries while other provider is still pending');
+  }
+  attempts=[];await assert.rejects(acquireSnapshot({...base,attempts,retryDelays:[0,0,0],read:async p=>p==='primary'?stale:missing}),/MISSING|STALE/);
+  assert.equal(attempts.length,8);assert.ok(attempts.every(a=>a.status==='rejected'));
+  for(const p of base.providers)assert.deepEqual(attempts.filter(a=>a.provider===p).map(a=>a.round),[0,1,2,3]);
+  console.log('PASS eight-read cap and no stale or incomplete snapshots');
+  attempts=[];result=await acquireSnapshot({...base,attempts,read:async p=>p==='primary'?missing:valid});assert.strictEqual(result.value,valid);
+  console.log('PASS one coherent snapshot without mixing accounts');
+  attempts=[];let aborts=0;await assert.rejects(acquireSnapshot({...base,attempts,attemptTimeoutMs:15,read:(_p,s)=>hang(s,()=>{aborts++;})}),/SNAPSHOT_READ_TIMEOUT/);
+  assert.equal(aborts,2);assert.equal(attempts.length,2);assert.ok(attempts.every(a=>a.status==='rejected'));
+  console.log('PASS hanging providers time out and reject');
+  attempts=[];let resolveLate;
+  result=await acquireSnapshot({...base,attempts,retryDelays:[5],attemptTimeoutMs:20,read:(p,s)=>p==='backup'?hang(s):new Promise(resolve=>{if(!resolveLate)resolveLate=resolve;else resolve(valid);})});
+  resolveLate(valid);await new Promise(r=>setImmediate(r));assert.equal(result.provider,'primary');assert.equal(attempts.filter(a=>a.status==='accepted').length,1);assert.equal(attempts[0].reason,'SNAPSHOT_READ_TIMEOUT');
+  console.log('PASS late result from timed-out attempt cannot win');
+})().catch(e=>{console.error(e);process.exitCode=1;});
