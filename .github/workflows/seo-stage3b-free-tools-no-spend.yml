@@ -123,7 +123,7 @@ jobs:
               const page=await b.newPage({javaScriptEnabled:false});
               const titleSet=new Set();
               for(const path of paths){
-                const r=await page.goto(start+path);
+                const r=await page.goto(start+path,{waitUntil:'domcontentloaded',timeout:20000});
                 const title=await page.title(),desc=await page.locator('meta[name="description"]').getAttribute('content');
                 const tags=page.locator('meta[name="robots"]'),robots=await tags.count()?await tags.first().getAttribute('content'):null;
                 const canonical=await page.locator('link[rel="canonical"]').getAttribute('href');
@@ -134,7 +134,7 @@ jobs:
               for(const width of [320,390]){
                 await page.setViewportSize({width,height:844});
                 for(const path of paths){
-                  await page.goto(start+path);
+                  await page.goto(start+path,{waitUntil:'domcontentloaded',timeout:20000});
                   if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1))issues.push({path,width,issue:'overflow'});
                   if(path==='/'||path==='/tools'||path.startsWith('/solana-token-')||path.startsWith('/pump-fun-graduation')){
                     const name=(path==='/'?'homepage':path.slice(1))+'-'+width;
@@ -144,7 +144,7 @@ jobs:
               }
               await page.setViewportSize({width:1366,height:900});
               for(const p of ['/','/tools']){
-                await page.goto(start+p);
+                await page.goto(start+p,{waitUntil:'domcontentloaded',timeout:20000});
                 await page.screenshot({path:'free-tool-proof/'+(p==='/'?'homepage':'tools-directory')+'-desktop.png',fullPage:true,animations:'disabled'});
               }
               const out={pinnedRevision:'d5f6dd45e87a754fcbbf8a8deeb51de2a502b509',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
