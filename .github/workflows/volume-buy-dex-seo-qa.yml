@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 1f8a441118007ec927ed116b0a15aea7b669faca
+          ref: 0fbd5b7e5c4df15e6606825e9bc42c9e71dca150
           fetch-depth: 8
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -31,10 +31,10 @@ jobs:
       - name: Enforce exact reviewed SEO revision and no execution changes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 1f8a441118007ec927ed116b0a15aea7b669faca
+          test "$(git rev-parse HEAD)" = 0fbd5b7e5c4df15e6606825e9bc42c9e71dca150
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
-          git diff --name-only HEAD~5 HEAD | tee /tmp/seo-changes.txt
+          git diff --name-only HEAD~6 HEAD | tee /tmp/seo-changes.txt
           node -e "
           const fs=require('fs');
           const allowed=new Set([
