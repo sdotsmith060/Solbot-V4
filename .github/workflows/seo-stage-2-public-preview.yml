@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 8f0d9c6bd4f9e023746c9a777bcf35a89045339d
+          ref: 7350fcbfcdcb66ca6b9467c29a01720239df9a7d
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 8f0d9c6bd4f9e023746c9a777bcf35a89045339d
+          test "$(git rev-parse HEAD)" = 7350fcbfcdcb66ca6b9467c29a01720239df9a7d
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -145,7 +145,7 @@ jobs:
           });
           test("SEO intent titles, browser-rendered steps, structured breadcrumbs, and unpublished sitemap",async({page})=>{
             const cases=[
-              ["/solana-token-creator","Create a Solana Token | SPL Token Creator","Solana Token Creator"],
+              ["/solana-token-creator","Create a Solana Token | SPL Token Creator","Create a Solana Token"],
               ["/token-2022-creator","Token-2022 Creator | Solana Extensions","Solana Token-2022 Creator"],
               ["/pump-fun-token-creator","Create a Pump.fun Token | Solana Launchpad","Pump.fun Token Creator"],
               ["/raydium-pool-creator","Raydium CPMM Pool Creator | Liquidity","Raydium CPMM Pool Creator"],
@@ -177,6 +177,11 @@ jobs:
           });
           test("directory and fee reference are consistent",async({page})=>{
             await page.goto("/tools");
+            const cards=page.locator("main section[id] a.group.sl-panel");
+            await expect(cards).toHaveCount(14);
+            const destinations=await cards.evaluateAll(els=>els.map(el=>el.getAttribute("href")));
+            expect(new Set(destinations).size).toBe(14);
+            for(const path of ["/raydium-launchlab","/pump-fun-token-creator","/pumpswap-pool-creator","/solana-wallet-tools","/wallet-recovery"]) expect(destinations).toContain(path);
             for(const category of ["create","launch","manage","learn"]) await expect(page.locator("#"+category)).toBeVisible();
             const links=await page.locator("main a").evaluateAll(els=>els.map(e=>e.getAttribute("href")).filter(h=>h?.startsWith("/")&&!h.startsWith("/dashboard")&&!h.includes("#")));
             for(const href of new Set(links)) expect((await page.request.get(href!)).status()).toBe(200);
@@ -208,6 +213,12 @@ jobs:
               await expect(page.getByRole("heading",{name:"Plan your launch",includeHidden:true})).toBeHidden();
               expect(await page.locator("footer nav").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(/\s+/).length)).toBe(2);
             }
+            await page.goto("/pump-fun-token-creator");
+            await expect(page.getByRole("heading",{name:"How the Pump.fun bonding curve works"})).toBeVisible();
+            await page.goto("/raydium-pool-creator");
+            await expect(page.getByRole("heading",{name:"How the starting pool price is established"})).toBeVisible();
+            await page.goto("/pumpswap-pool-creator");
+            await expect(page.getByRole("heading",{name:"Create a PumpSwap pool for an existing token"})).toBeVisible();
             await page.goto("/raydium-launchlab");
             await expect(page).toHaveTitle("Create a Token on Raydium LaunchLab | Solana Launch Tools");
             await expect(page.locator('nav[aria-label="Breadcrumb"] [aria-current="page"]')).toHaveText("LaunchLab");
