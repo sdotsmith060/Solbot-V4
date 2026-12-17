@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 3965e5c622d176929b181a4a123262018ce38e3c
+          ref: b34f20e5d5da2c135481f3d46a8a0f2f552befaf
           fetch-depth: 40
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -32,22 +32,23 @@ jobs:
       - name: Verify pinned source and exact file safety boundary
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 3965e5c622d176929b181a4a123262018ce38e3c
+          test "$(git rev-parse HEAD)" = b34f20e5d5da2c135481f3d46a8a0f2f552befaf
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test -z "$(printenv HELIUS_API_KEY || true)"
           git diff --name-only 6323c73cb77965b1939dec1fe2821148bbdef00d HEAD | tee /tmp/changed-files.txt
           node <<'JS'
           const fs=require('node:fs');
-          const expected=new Set(["app/api/free-tools/token/route.ts","app/pump-fun-graduation-checker/page.tsx","app/solana-token-checker/page.tsx","app/solana-token-cost-calculator/page.tsx","app/solana-token-metadata-checker/page.tsx","components/marketing/FreeToolPage.tsx","components/marketing/LaunchCostCalculator.tsx","components/marketing/TokenLookupClient.tsx","components/marketing/ToolCard.tsx","lib/marketing/free-tools/core.ts","lib/marketing/free-tools/limit.ts","lib/marketing/free-tools/lookup.ts","lib/marketing/public-categories.ts","lib/marketing/public-tool-content.ts","tests/e2e/free-seo-tools.spec.ts","tests/e2e/free-seo-tools-live.spec.ts","tests/unit/free-seo-tools.test.ts"]);
+          const expected=new Set(["app/api/free-tools/token/route.ts","app/layout.tsx","app/page.tsx","app/pump-fun-graduation-checker/page.tsx","app/robots.ts","app/sitemap.ts","app/solana-token-checker/page.tsx","app/solana-token-cost-calculator/page.tsx","app/solana-token-metadata-checker/page.tsx","app/tools/page.tsx","components/marketing/FreeToolPage.tsx","components/marketing/FreeToolsSpotlight.tsx","components/marketing/LaunchCostCalculator.tsx","components/marketing/TokenLookupClient.tsx","components/marketing/ToolCard.tsx","lib/marketing/free-tools/core.ts","lib/marketing/free-tools/limit.ts","lib/marketing/free-tools/lookup.ts","lib/marketing/metadata.ts","lib/marketing/public-categories.ts","lib/marketing/public-tool-content.ts","lib/marketing/publication.ts","tests/e2e/free-seo-tools-live.spec.ts","tests/e2e/free-seo-tools.spec.ts","tests/unit/free-seo-tools.test.ts"]);
           const found=fs.readFileSync('/tmp/changed-files.txt','utf8').trim().split('\n').filter(Boolean);
           if(found.length!==expected.size || found.some(x=>!expected.has(x))){
             console.error('Unexpected code changes. Expected', [...expected], 'actual', found);
             process.exit(1);
           }
-          const pub=fs.readFileSync('lib/marketing/publication.ts','utf8');
-          if(!pub.includes('MARKETING_PUBLICATION_APPROVED: boolean = false'))process.exit(1);
-          console.log('PASS: exactly 17 public-only files, no signer, swap execution, fee, wallet, or dashboard changes');
+          if(fs.existsSync('lib/marketing/publication.ts'))throw Error('Obsolete publication switch still exists');
+          const metadata=fs.readFileSync('lib/marketing/metadata.ts','utf8');
+          if(metadata.includes('MARKETING_PUBLICATION_APPROVED'))throw Error('Obsolete indexing gate in marketing metadata');
+          console.log('PASS: exactly 25 scoped public/marketing/test changes; no trading, wallet, fee, signer or dashboard edits');
           JS
       - name: Install + unit regression tests + TypeScript + Next production build
         run: |
@@ -123,10 +124,11 @@ jobs:
               const titleSet=new Set();
               for(const path of paths){
                 const r=await page.goto(start+path);
-                const title=await page.title(),desc=await page.locator('meta[name="description"]').getAttribute('content'),robots=await page.locator('meta[name="robots"]').getAttribute('content');
+                const title=await page.title(),desc=await page.locator('meta[name="description"]').getAttribute('content');
+                const tags=page.locator('meta[name="robots"]'),robots=await tags.count()?await tags.first().getAttribute('content'):null;
                 const canonical=await page.locator('link[rel="canonical"]').getAttribute('href');
                 const headings=await page.locator('main h1').count();
-                if(!r||r.status()!==200||headings!==1||titleSet.has(title)||desc.length<40||desc.length>175||new URL(canonical).href!==new URL(path,base).href||!robots?.includes('noindex'))issues.push({path,status:r?.status(),headings,title,desc,robots,canonical});
+                if(!r||r.status()!==200||headings!==1||titleSet.has(title)||desc.length<40||desc.length>175||new URL(canonical).href!==new URL(path,base).href||robots?.includes('noindex')||robots?.includes('nofollow'))issues.push({path,status:r?.status(),headings,title,desc,robots,canonical});
                 titleSet.add(title);
               }
               for(const width of [320,390]){
@@ -134,13 +136,18 @@ jobs:
                 for(const path of paths){
                   await page.goto(start+path);
                   if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1))issues.push({path,width,issue:'overflow'});
-                  if(path.startsWith('/solana-token-')||path.startsWith('/pump-fun-graduation')){
-                    const name=path.slice(1)+'-'+width;
+                  if(path==='/'||path==='/tools'||path.startsWith('/solana-token-')||path.startsWith('/pump-fun-graduation')){
+                    const name=(path==='/'?'homepage':path.slice(1))+'-'+width;
                     await page.screenshot({path:'free-tool-proof/'+name+'.png',fullPage:true,animations:'disabled'});
                   }
                 }
               }
-              const out={pinnedRevision:'3965e5c622d176929b181a4a123262018ce38e3c',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
+              await page.setViewportSize({width:1366,height:900});
+              for(const p of ['/','/tools']){
+                await page.goto(start+p);
+                await page.screenshot({path:'free-tool-proof/'+(p==='/'?'homepage':'tools-directory')+'-desktop.png',fullPage:true,animations:'disabled'});
+              }
+              const out={pinnedRevision:'b34f20e5d5da2c135481f3d46a8a0f2f552befaf',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
               fs.writeFileSync('free-tool-proof/page-audit.json',JSON.stringify(out,null,2));
               console.log(JSON.stringify(out));
               if(issues.length)process.exitCode=1;
