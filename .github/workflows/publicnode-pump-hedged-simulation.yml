@@ -2,7 +2,7 @@ name: PublicNode 100-event hedged RPC latency experiment - no send
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [qa/independent-rpc-retries]
     paths:
       - '.github/workflows/publicnode-pump-hedged-simulation.yml'
 permissions:
