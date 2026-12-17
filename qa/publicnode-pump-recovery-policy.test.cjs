@@ -1,0 +1,22 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {readBounds,sameBounds,checkQuote,rejectionType,recoveryTrigger,refreshWithBackup}=require('./publicnode-pump-recovery-policy.cjs');
+const data=(tokens,cap,tag='66063d1201daebea')=>{const b=Buffer.alloc(24);Buffer.from(tag,'hex').copy(b);b.writeBigUInt64LE(BigInt(tokens),8);b.writeBigUInt64LE(BigInt(cap),16);return b};
+const bounds=readBounds(data(8381926416n,1009998n));
+const sim=(number,code,account=null)=>({ok:false,slot:100,error:{InstructionError:[3,{Custom:number}]},anchorErrors:[{number,code,account}]});
+const pass={ok:true,slot:100,error:null};
+const price=sim(6002,'TooMuchSolRequired'),creator=sim(2006,'ConstraintSeeds','creator_vault'),other=sim(2006,'ConstraintSeeds','different_account'),unavailable={ok:false,slot:null};
+(async()=>{
+ sameBounds(bounds,readBounds(data(8381926416n,1009998n)));console.log('PASS original bounds preserved');
+ assert.throws(()=>sameBounds(bounds,readBounds(data(8381926415n,1009998n))),/RECOVERY_CHANGED_BOUNDS/);console.log('PASS refuses lowering original token output');
+ assert.throws(()=>sameBounds(bounds,readBounds(data(8381926416n,1009999n))),/RECOVERY_CHANGED_BOUNDS/);console.log('PASS refuses raising original cap');
+ for(const q of [1142287n,1495844n,1041344n,2072764n])assert.throws(()=>checkQuote(bounds,q),/RECOVERY_PRICE_CAP_EXCEEDED/);console.log('PASS all four previous over-cap quote observations would be refused');
+ checkQuote(bounds,1009998n);checkQuote(bounds,999999n);assert.throws(()=>checkQuote(bounds,0n));console.log('PASS accepts only positive quotes within original cap');
+ assert.throws(()=>readBounds(data(1n,1n,'38fc74089edfc95f')),/RECOVERY_UNSUPPORTED_TRADE/);console.log('PASS refuses interpreting exact-input instruction as exact-token buy');
+ assert.equal(recoveryTrigger(price,pass),'price_cap');assert.equal(recoveryTrigger(creator,price),'creator_change');console.log('PASS specific recoverable rejection classification');
+ assert.equal(recoveryTrigger(unavailable,pass),null);assert.equal(recoveryTrigger(other,price),null);assert.equal(recoveryTrigger(pass,pass),null);assert.equal(rejectionType(unavailable),'unavailable');console.log('PASS no economic retry for RPC-only or unrelated errors');
+ const errors=[],record=(p,e)=>errors.push(p+':'+e.message);
+ const good=await refreshWithBackup(async()=>{throw Error('CACHE_BLOCKHASH_INVALID')},async()=>({slot:123}),record);assert.deepEqual(good,{slot:123});assert.deepEqual(errors,['primary:CACHE_BLOCKHASH_INVALID']);console.log('PASS validated cache failover');
+ errors.length=0;assert.equal(await refreshWithBackup(async()=>{throw Error('STALE')},async()=>{throw Error('STALE')},record),null);assert.equal(errors.length,2);console.log('PASS both failed cache providers do not create a cache');
+ let backupCalls=0;const first=await refreshWithBackup(async()=>({slot:321}),async()=>{backupCalls++;return {slot:999}},record);assert.deepEqual(first,{slot:321});assert.equal(backupCalls,0);console.log('PASS healthy primary does not consume backup quota');
+})().catch(e=>{console.error(e);process.exitCode=1});
