@@ -1,0 +1,168 @@
+name: SEO Stage 3 - Final Route Crawl and Desktop Audit (No Spend)
+on:
+  push:
+    branches: ['qa/solana-launch-tools-seo-2026-12-16']
+    paths: ['.github/workflows/seo-stage3-final-validation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-stage3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      SESSION_AUTH_SECRET: 'stage3-seo-no-wallets-no-transactions'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 695f717da99f1c898a3ccde655df340c59be53ed
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Typecheck and production build from reviewed commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 695f717da99f1c898a3ccde655df340c59be53ed
+          test "$DRY_RUN" = true
+          test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          ./node_modules/.bin/tsc --noEmit
+          ./node_modules/.bin/next build
+      - name: Install Chromium
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Crawl 36 public routes, internal links, metadata and 320/390px layouts
+        run: |
+          set -euo pipefail
+          mkdir -p stage3-final-artifacts
+          ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3101 >stage3-final-artifacts/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:3101/ >/dev/null; then break; fi
+            sleep 1
+          done
+          node <<'NODE'
+          const { chromium } = require('playwright');
+          const fs=require('node:fs');
+          (async()=>{
+            const paths=['/','/tools','/solana-token-creator','/token-2022-creator','/solana-token-burn','/solana-freeze-authority','/solana-token-metadata','/token-2022-transfer-fees','/pump-fun-token-creator','/raydium-launchlab','/solana-liquidity-pool','/raydium-pool-creator','/pumpswap-pool-creator','/solana-wallet-tools','/wallet-recovery','/solana-volume-bot','/pricing','/guides','/docs','/supported-platforms','/about','/support','/changelog','/terms','/guides/how-to-create-a-solana-token','/guides/solana-token-creation-cost','/guides/spl-vs-token-2022','/guides/how-to-create-a-solana-meme-coin','/guides/pump-fun-vs-raydium-launchlab','/guides/how-to-create-a-raydium-liquidity-pool','/guides/how-to-create-a-pumpswap-pool','/guides/raydium-cpmm-vs-amm-v4','/guides/how-to-burn-solana-tokens','/guides/solana-mint-vs-freeze-authority','/guides/token-2022-transfer-fees-explained','/guides/solana-trading-volume-explained'];
+            const local='http://127.0.0.1:3101',origin='https://solanalaunchtools.com';
+            const wanted=new Set(paths),issues=[],records=[],titles=new Map(),descs=new Map(),internal=new Set();
+            const check=(ok,msg)=>{if(!ok)issues.push(msg)};
+            const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+            try{
+              const nojs=await browser.newContext({javaScriptEnabled:false,viewport:{width:1440,height:900}});
+              const page=await nojs.newPage();
+              for(const path of paths){
+                const response=await page.goto(local+path,{waitUntil:'domcontentloaded'});
+                check(response && response.status()===200,path+' non-200 response');
+                const title=await page.title();
+                const h1=await page.locator('main h1').allTextContents();
+                const desc=await page.locator('meta[name="description"]').getAttribute('content');
+                const canonical=await page.locator('link[rel="canonical"]').getAttribute('href');
+                const robots=await page.locator('meta[name="robots"]').getAttribute('content');
+                check(h1.length===1,path+' H1 count '+h1.length);
+                check(title.includes('Solana Launch Tools'),path+' title has wrong branding');
+                check(!titles.has(title),path+' duplicate title with '+titles.get(title));
+                titles.set(title,path);
+                check(desc && desc.length>=40 && desc.length<=175,path+' meta description length '+(desc||'').length);
+                check(!descs.has(desc),path+' duplicate description with '+descs.get(desc));
+                descs.set(desc,path);
+                check(canonical===origin+path,path+' unexpected canonical '+canonical);
+                check(robots && robots.includes('noindex'),path+' must remain noindex before launch');
+                const json=await page.locator('script[type="application/ld+json"]').allTextContents();
+                for(const raw of json){try{JSON.parse(raw)}catch(e){issues.push(path+' invalid JSON-LD: '+e.message)}}
+                if(path.startsWith('/guides/')){
+                  check(json.some(x=>{try{return JSON.parse(x)['@type']==='Article'}catch{return false}}),path+' missing Article schema');
+                }
+                const links=await page.locator('main a[href]').evaluateAll(els=>els.map(a=>a.getAttribute('href')).filter(Boolean));
+                for(const href of links){
+                  if(href.startsWith('#')||/^(mailto:|tel:|https?:)/.test(href))continue;
+                  const dest=new URL(href,origin+path).pathname.replace(/\/$/,'')||'/';
+                  if(dest.startsWith('/dashboard')||dest.startsWith('/admin-console')||dest.startsWith('/api/'))continue;
+                  internal.add(dest);
+                  check(wanted.has(dest),path+' link to unrecognized public page '+href);
+                }
+                records.push({path,title,h1:h1[0],description:desc,links:links.length,jsonLd:json.length});
+              }
+              const sitemap=await (await page.request.get(local+'/sitemap.xml')).text();
+              check(!sitemap.includes('<loc>'),'Preview sitemap must not publish noindex pages');
+              const robotsText=await (await page.request.get(local+'/robots.txt')).text();
+              check(robotsText.includes('Disallow: /dashboard'),'robots.txt does not exclude dashboard');
+              await nojs.close();
+              const mobile=await browser.newContext({viewport:{width:320,height:800}});
+              const m=await mobile.newPage();
+              const shots=new Set(['/','/tools','/guides','/guides/how-to-create-a-solana-token','/raydium-pool-creator','/docs','/supported-platforms','/support']);
+              for(const width of [320,390]){
+                await m.setViewportSize({width,height:844});
+                for(const path of paths){
+                  const response=await m.goto(local+path,{waitUntil:'domcontentloaded'});
+                  check(response && response.status()===200,path+' mobile '+width+' HTTP error');
+                  const bounds=await m.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:window.innerWidth}));
+                  check(bounds.width<=bounds.viewport+1,path+' overflow at '+width+'px ('+bounds.width+')');
+                  if(width===320&&shots.has(path)){
+                    const label=path==='/'?'home':path.slice(1).replaceAll('/','-');
+                    await m.screenshot({path:'stage3-final-artifacts/'+label+'-320px.png',fullPage:true,animations:'disabled'});
+                  }
+                }
+              }
+              await mobile.close();
+              const report={sourceCommit:'695f717da99f1c898a3ccde655df340c59be53ed',routes:paths.length,uniqueTitles:titles.size,uniqueDescriptions:descs.size,internalTargets:internal.size,mobileWidths:[320,390],issues,records};
+              fs.writeFileSync('stage3-final-artifacts/full-route-audit.json',JSON.stringify(report,null,2));
+              console.log(JSON.stringify({routes:report.routes,uniqueTitles:report.uniqueTitles,uniqueDescriptions:report.uniqueDescriptions,internalTargets:report.internalTargets,issues},null,2));
+              if(issues.length)process.exitCode=1;
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          NODE
+      - name: Representative desktop Lighthouse measurements
+        if: success()
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3101 >stage3-final-artifacts/performance-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:3101/ >/dev/null; then break; fi
+            sleep 1
+          done
+          export CHROME_PATH="$(node -e "console.log(require('playwright').chromium.executablePath())")"
+          for name in home tools guides raydium-pool token-guide supported-platforms; do
+            case "$name" in
+              home) route=/ ;;
+              tools) route=/tools ;;
+              guides) route=/guides ;;
+              raydium-pool) route=/raydium-pool-creator ;;
+              token-guide) route=/guides/how-to-create-a-solana-token ;;
+              supported-platforms) route=/supported-platforms ;;
+            esac
+            npm exec --yes --package=lighthouse@13.8.0 -- lighthouse "http://127.0.0.1:3101$route" --preset=desktop --only-categories=performance,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="stage3-final-artifacts/$name-desktop-lighthouse.json" --quiet
+          done
+          node <<'NODE'
+          const fs=require('node:fs');
+          const names=['home','tools','guides','raydium-pool','token-guide','supported-platforms'];
+          const report=names.map(page=>{
+            const r=JSON.parse(fs.readFileSync('stage3-final-artifacts/'+page+'-desktop-lighthouse.json','utf8'));
+            const score=k=>Math.round((r.categories[k].score||0)*100);
+            return {page,performance:score('performance'),accessibility:score('accessibility'),bestPractices:score('best-practices'),lcpMs:r.audits['largest-contentful-paint']?.numericValue,cls:r.audits['cumulative-layout-shift']?.numericValue};
+          });
+          fs.writeFileSync('stage3-final-artifacts/desktop-lighthouse-summary.json',JSON.stringify(report,null,2));
+          console.log(JSON.stringify(report,null,2));
+          const slow=report.filter(x=>x.performance<90);
+          if(slow.length){console.error('Desktop performance below 90:',slow);process.exitCode=1}
+          NODE
+      - name: Save SEO evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seo-stage3-final-route-and-desktop-evidence
+          path: stage3-final-artifacts/
+          if-no-files-found: warn
