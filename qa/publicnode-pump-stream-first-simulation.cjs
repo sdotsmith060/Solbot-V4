@@ -12,7 +12,9 @@ process.env.TS_NODE_PROJECT=path.join(src,'tsconfig.json');
 req('ts-node/register/transpile-only');
 const {Connection,Keypair,PublicKey}=req('@solana/web3.js');
 const {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,ASSOCIATED_TOKEN_PROGRAM_ID,getAssociatedTokenAddressSync,unpackMint,unpackAccount}=req('@solana/spl-token');
-const {OnlinePumpSdk,bondingCurvePda}=req('@pump-fun/pump-sdk');
+const {OnlinePumpSdk,PUMP_SDK,bondingCurvePda,getBuySolAmountFromTokenAmount}=req('@pump-fun/pump-sdk');
+const BN=req('bn.js');
+const SOL_MINT=new PublicKey('So11111111111111111111111111111111111111112');
 const {buildDirectPumpCurveTransaction:baselineBuilder}=require(path.join(src,'pumpCurveDirect.ts'));
 const EXPECTED='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
 const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
@@ -137,7 +139,8 @@ async function main(){
  check(await shared.getGenesisHash()===GENESIS,'WRONG_HELIUS_NETWORK');
  check((await rpc(pub,'background','getGenesisHash',[])).result===GENESIS,'WRONG_PUBLICNODE_NETWORK');
  const balanceBefore=await shared.getBalance(owner.publicKey,'confirmed');check(balanceBefore>=12000000,'TEST_BALANCE_TOO_LOW');
- let cache=null,refreshBusy=false;
+ let cache=null,refreshBusy=false,collectorInput=null;
+ function publishWatermark(slot){if(!collectorInput||collectorInput.destroyed||collectorInput.writableEnded||collectorInput.writableLength>10000)return;try{collectorInput.write(JSON.stringify({kind:'rpc_watermark',slot,wall_ms:Date.now()})+'\n')}catch(err){fail('watermark',safe(err));}}
  const online=new OnlinePumpSdk(shared);
  async function refresh(){
    if(refreshBusy)return;refreshBusy=true;
@@ -147,6 +150,7 @@ async function main(){
      const valid=await shared.isBlockhashValid(hash.value.blockhash,{commitment:'confirmed'});
      check(valid.value===true,'CACHE_BLOCKHASH_INVALID');
      cache={global,feeConfig,blockhash:hash.value.blockhash,lastValidBlockHeight:hash.value.lastValidBlockHeight,slot,validatedAt:performance.now(),refreshMs:elapsed(start)};
+     publishWatermark(slot);
    }catch(e){cacheErrors.push(safe(e));}finally{refreshBusy=false;}
  }
  if(mode!=='baseline'){await refresh();check(cache,'CACHE_WARMUP_FAILED');}
@@ -161,18 +165,35 @@ async function main(){
  async function simulate(bytes,commitment,slot,tag){
    const packet=Buffer.from(bytes).toString('base64');
    const cfg={encoding:'base64',commitment,sigVerify:true,replaceRecentBlockhash:false,minContextSlot:slot};
-   const attempts=[],start=performance.now();let result=null;
-   outer: for(let round=0;round<3;round++){
-     for(const [provider,endpoint] of [['helius',url],['publicnode',pub]]){
-       try{
-         const x=await rpc(endpoint,tag,'simulateTransaction',[packet,cfg]);const v=x.result;
-         attempts.push({round,provider,http:x.status,code:x.errorCode,slot:v?.context?.slot??null,error:v?.value?.err??null});
-         if(v?.context?.slot>=slot&&v.value){result=v;if(v.value.err!=='BlockhashNotFound')break outer;}
-       }catch(e){attempts.push({round,provider,error:safe(e)});}
-     }
-     if(round<2)await sleep(120*(round+1));
-   }
-   return {ok:Boolean(result?.value&&result.value.err===null),ms:elapsed(start),slot:result?.context?.slot??null,error:result?.value?.err??null,units:result?.value?.unitsConsumed??null,attempts};
+   const attempts=[],start=performance.now();let result=null,provider=null;
+   // Same exact signed packet, no broadcast. First responsive IN-CONTEXT
+   // result wins whether its execution succeeded or was rejected.
+   // Never choose a provider based on whether the trade passed.
+   try{
+     const winner=await acquireSnapshot({
+       providers:['helius','publicnode'],attempts,hedgeMs:12,retryDelays:[25,75,150],
+       read:async(p,signal)=>{
+         const endpoint=p==='helius'?url:pub,method='simulateTransaction';
+         check([url,pub].includes(endpoint)&&allowed.has(method),'RAW_RPC_GUARD');
+         count(tag+'_'+p,method);
+         try{
+           const res=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params:[packet,cfg]}),signal:AbortSignal.any([signal,AbortSignal.timeout(1250)])});
+           if(!res.ok)throw Error('HTTP_'+res.status);
+           const d=await res.json();
+           if(d.error)throw Error(d.error.code===-32016?'MIN_CONTEXT_SLOT':'RPC_RESPONSE_ERROR');
+           check(d.id===1&&d.result,'SIMULATION_RESPONSE_INVALID');
+           return d.result;
+         }catch(err){const reason=safe(err);if(!signal.aborted)fail(tag+'_'+p,reason);throw Error(reason);}
+       },
+       validate:v=>{
+         check(Number.isSafeInteger(v.context?.slot)&&v.context.slot>=slot&&v.value&&Object.hasOwn(v.value,'err'),'SIMULATION_CONTEXT_INVALID');
+         check(v.value.err!=='BlockhashNotFound','SIMULATION_BLOCKHASH_NOT_FOUND');
+       }
+     });
+     result=winner.value;provider=winner.provider;
+   }catch(err){fail(tag,safe(err))}
+   const anchorErrors=(result?.value?.logs||[]).filter(line=>typeof line==='string'&&line.includes('AnchorError')).map(line=>({account:line.match(/caused by account: ([A-Za-z0-9_]+)/)?.[1]??null,code:line.match(/Error Code: ([A-Za-z0-9_]+)/)?.[1]??null,number:Number(line.match(/Error Number: (\d+)/)?.[1]||0)})).filter(x=>x.code&&x.number).slice(0,5);
+   return {ok:Boolean(result?.value&&result.value.err===null),ms:elapsed(start),provider,slot:result?.context?.slot??null,error:result?.value?.err??null,units:result?.value?.unitsConsumed??null,anchorErrors,attempts};
  }
  async function sourceConfirmed(e){
    const t=performance.now();
@@ -218,6 +239,8 @@ async function main(){
      const w=cache;check(w&&performance.now()-w.validatedAt<=6500,'CACHE_STALE');
      r.cacheAgeMs=+(performance.now()-w.validatedAt).toFixed(3);
      r.cacheSlotLag=w.slot-e.slot;
+     r.feedCreatedAgeMs=Number.isFinite(e.stream_created_ms)?Date.now()-e.stream_created_ms:null;
+     r.feedWatermarkLag=e.watermark_lag_slots??null;
      check(r.cacheSlotLag<=12&&r.cacheSlotLag>=-30,'BACKGROUND_SLOT_INCONSISTENT');
      const mint=new PublicKey(e.mint),curve=bondingCurvePda(mint);
      const a=e.stream_curve;
@@ -303,6 +326,21 @@ async function main(){
        auditPromise=audit().then(b=>{
          check(b.mintInfo.owner.equals(snap.mintDescriptor.program)&&b.decimals===snap.mintDescriptor.decimals,'STREAM_MINT_AUDIT_MISMATCH');
          r.snapshotValidated=true;r.mintDescriptorAudited=true;
+         // Diagnose price drift at the independently fetched state without
+         // modifying the original signed packet, its price cap or acceptance.
+         try{
+           const before=PUMP_SDK.decodeBondingCurve(snap.curveInfo),after=PUMP_SDK.decodeBondingCurve(b.curveInfo);
+           const fields=['virtualTokenReserves','virtualSolReserves','virtualQuoteReserves','realTokenReserves','tokenTotalSupply'];
+           r.curveAudit={creatorChanged:before.creator?.toBase58()!==after.creator?.toBase58(),completeChanged:before.complete!==after.complete,changedFields:fields.filter(k=>String(before[k])!==String(after[k]))};
+           const ix=tx.message.compiledInstructions.find(i=>tx.message.staticAccountKeys[i.programIdIndex].equals(pumpProgram));
+           const data=Buffer.from(ix.data),tag=data.subarray(0,8).toString('hex');
+           if(['66063d1201daebea','b817ee6167c5d33d','07051dc4f5176550'].includes(tag)&&data.length>=24){
+             const tokens=data.readBigUInt64LE(8),cap=data.readBigUInt64LE(16);
+             const quote=getBuySolAmountFromTokenAmount({global:w.global,feeConfig:w.feeConfig,mintSupply:after.tokenTotalSupply,bondingCurve:after,quoteMint:SOL_MINT,amount:new BN(tokens.toString())});
+             const atAudit=BigInt(quote.toString());
+             r.signedQuoteAudit={instructionTag:tag,requestedTokens:tokens.toString(),maxSpendLamports:cap.toString(),auditQuoteLamports:atAudit.toString(),auditQuoteExceedsCap:atAudit>cap};
+           }else r.signedQuoteAudit={instructionTag:tag,quoteComparison:'UNSUPPORTED_TAG'};
+         }catch(err){r.quoteAuditError=safe(err);}
          return true;
        }).catch(err=>{r.auditError=safe(err);return false;});
      }
@@ -327,7 +365,8 @@ async function main(){
    }catch(err){r.error=safe(err);}
    return r;
  }
- const child=spawn('python',['-u','qa-home/qa/publicnode-pump-stream-collector.py'],{cwd:root,env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,QA_SAMPLE_LIMIT:String(limit),QA_SAMPLE_DURATION:'600',QA_SAMPLE_SPACING:mode==='paired'?'0':'5'},stdio:['ignore','pipe','pipe']});
+ const child=spawn('python',['-u','qa-home/qa/publicnode-pump-stream-collector.py'],{cwd:root,env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,QA_SAMPLE_LIMIT:String(limit),QA_SAMPLE_DURATION:'600',QA_SAMPLE_SPACING:mode==='paired'?'0':'5'},stdio:['pipe','pipe','pipe']});
+ collectorInput=child.stdin;collectorInput.on('error',err=>fail('watermark',safe(err)));if(cache)publishWatermark(cache.slot);
  const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});
  child.stderr.on('data',()=>{});
  let collector=null;
@@ -381,7 +420,7 @@ async function main(){
    modeStats.streamCoverage={observed:rr.length,matched:rr.filter(r=>r.curveMatched).length,availableAtSignal:rr.filter(r=>r.curveMatched&&r.event.curve_delta_ms<=0).length,within15ms:rr.filter(r=>r.curveMatched&&r.event.curve_delta_ms<=15).length,curveMinusTransactionMs:dist(rr.filter(r=>r.curveMatched).map(r=>r.event.curve_delta_ms))};
    reports[kind]=modeStats;
  }
- const failures=rows.filter(r=>!(r.source?.ok&&r.optimized?.status==='SIMULATION_PASS')).map(r=>({kind:r.event.kind,sourceVerified:!!r.source?.ok,snapshotValidated:!!r.optimized?.snapshotValidated,stage:r.skip?'QUEUE':r.error?'EVENT':!r.optimized?.snapshotValidated?'SNAPSHOT_OR_CACHE':r.optimized?.error?'BUILD_OR_SIGN':!r.optimized?.processedSimulation?.ok?'PROCESSED_SIMULATION':!r.optimized?.confirmedSimulation?.ok?'CONFIRMED_SIMULATION':!r.source?.ok?'SOURCE_VERIFICATION':'OTHER',reason:r.skip||r.error||r.optimized?.error||r.optimized?.auditError||r.optimized?.rejectionCategory||r.optimized?.fastFallbackReason||null,processedError:r.optimized?.processedSimulation?.error??null,confirmedError:r.optimized?.confirmedSimulation?.error??null}));
+ const failures=rows.filter(r=>!(r.source?.ok&&r.optimized?.status==='SIMULATION_PASS')).map(r=>({kind:r.event.kind,sourceVerified:!!r.source?.ok,snapshotValidated:!!r.optimized?.snapshotValidated,stage:r.skip?'QUEUE':r.error?'EVENT':!r.optimized?.snapshotValidated?'SNAPSHOT_OR_CACHE':r.optimized?.error?'BUILD_OR_SIGN':!r.optimized?.processedSimulation?.ok?'PROCESSED_SIMULATION':!r.optimized?.confirmedSimulation?.ok?'CONFIRMED_SIMULATION':!r.source?.ok?'SOURCE_VERIFICATION':'OTHER',reason:r.skip||r.error||r.optimized?.error||r.optimized?.auditError||r.optimized?.rejectionCategory||r.optimized?.fastFallbackReason||null,processedError:r.optimized?.processedSimulation?.error??null,confirmedError:r.optimized?.confirmedSimulation?.error??null,processedAnchor:r.optimized?.processedSimulation?.anchorErrors??[],confirmedAnchor:r.optimized?.confirmedSimulation?.anchorErrors??[],quoteAudit:r.optimized?.signedQuoteAudit??null,curveAudit:r.optimized?.curveAudit??null,feedCreatedAgeMs:r.optimized?.feedCreatedAgeMs??null,cacheSlotLag:r.optimized?.cacheSlotLag??null}));
  const snapshotReads=rows.flatMap(r=>r.optimized?.snapshotAttempts||[]);
  const summary={session,mode,reports,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0,failures,rpcFailures,cacheErrors,snapshotPolicy:{hedgeMs:12,retryDelaysMs:[25,75,150],maxReadsPerEvent:8,readRequests:snapshotReads.length,accepted:snapshotReads.filter(x=>x.status==='accepted').length,cancelled:snapshotReads.filter(x=>x.status==='cancelled_after_winner').length,providerWins:rows.reduce((a,r)=>{const p=r.optimized?.snapshotProvider;if(p)a[p]=(a[p]||0)+1;return a;},{})},snapshotAudit:{observed:rows.length,validated:rows.filter(r=>r.optimized?.snapshotValidated).length,streamValidated:rows.filter(r=>r.optimized?.streamValidated).length,streamBytesMatch:rows.filter(r=>r.optimized?.streamCurveBytesMatch===true).length,sourceVerified:rows.filter(r=>r.source?.ok).length},notes:'Stream-first candidate uses transaction-associated curve bytes and independent source mint descriptor, explicit idempotent ATA create; a full coherent RPC audit and confirmed source descriptor check are mandatory after signing. Missing evidence uses the previous RPC path. Config and blockhash TTL cached. Paced samples. No broadcast or inclusion test.'};
  save(summary);console.log('LATENCY_SUMMARY='+JSON.stringify(summary));
