@@ -35,14 +35,14 @@ jobs:
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           git diff --name-only HEAD~17 HEAD | tee /tmp/seo-changes.txt
-          node -e "
+          node <<'NODE'
           const fs=require('fs');
           const allowed=new Set(["app/guides/page.tsx","app/page.tsx","app/tools/page.tsx","components/marketing/Footer.tsx","components/marketing/Header.tsx","components/marketing/MarketingHero.tsx","components/marketing/ToolCard.tsx","lib/marketing/guides-launch.ts","lib/marketing/guides-management.ts","lib/marketing/guides-venue-routing.ts","lib/marketing/public-categories.ts","lib/marketing/public-guides.ts","lib/marketing/public-tool-content.ts","lib/marketing/seo-targets.ts"]);
           const changed=fs.readFileSync('/tmp/seo-changes.txt','utf8').trim().split(String.fromCharCode(10)).filter(Boolean);
           const invalid=changed.filter(x=>!allowed.has(x));
           if(changed.length!==allowed.size||invalid.length){console.error('Unexpected changed files:',invalid,changed);process.exit(1);}
           console.log('PASS: exactly 14 marketing and guide files changed; no bot, wallet, fee, trade, or API changes');
-          "
+          NODE
           grep -q 'MARKETING_PUBLICATION_APPROVED: boolean = false' lib/marketing/publication.ts
           grep -q 'We do not claim direct Meteora or Orca adapters' lib/marketing/public-tool-content.ts
           grep -q 'JupiterZ and OKX are not approved' lib/marketing/public-tool-content.ts
