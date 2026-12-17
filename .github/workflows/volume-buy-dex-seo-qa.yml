@@ -44,7 +44,7 @@ jobs:
             'lib/marketing/public-tool-content.ts',
             'lib/marketing/seo-targets.ts'
           ]);
-          const changed=fs.readFileSync('/tmp/seo-changes.txt','utf8').trim().split(/\\n/).filter(Boolean);
+          const changed=fs.readFileSync('/tmp/seo-changes.txt','utf8').trim().split(String.fromCharCode(10)).filter(Boolean);
           if(changed.length!==5||changed.some(x=>!allowed.has(x))) process.exit(1);
           console.log('PASS: exactly five marketing-only files changed');
           "
