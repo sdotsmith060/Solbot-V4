@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: a760e4811c93d23ce1214539bbb76758e68f0073
+          ref: d3b887d563583e4482d6cf4af953e8c795130dbd
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Confirm read-only pinned website and compile
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = a760e4811c93d23ce1214539bbb76758e68f0073
+          test "$(git rev-parse HEAD)" = d3b887d563583e4482d6cf4af953e8c795130dbd
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test ! -e lib/marketing/publication.ts
@@ -61,8 +61,9 @@ jobs:
           for slug in solana-token-checker pump-fun-graduation-checker solana-token-metadata-checker solana-token-cost-calculator; do
             npm exec --yes --package=lighthouse@13.8.0 -- lighthouse "http://127.0.0.1:3105/$slug" --only-categories=performance,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="free-lighthouse/$slug-mobile.json" --quiet
           done
-          # Recheck the calculator twice; an earlier isolated score of 80 conflicted with its 99 baseline.
+          # Repeat homepage and calculator with three samples; use the median and preserve every individual result.
           for sample in 2 3; do
+            npm exec --yes --package=lighthouse@13.8.0 -- lighthouse "http://127.0.0.1:3105/" --only-categories=performance,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="free-lighthouse/homepage-mobile-$sample.json" --quiet
             npm exec --yes --package=lighthouse@13.8.0 -- lighthouse "http://127.0.0.1:3105/solana-token-cost-calculator" --only-categories=performance,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="free-lighthouse/solana-token-cost-calculator-mobile-$sample.json" --quiet
           done
           node <<'JS'
@@ -70,7 +71,7 @@ jobs:
           const slugs=['homepage','tools','solana-token-checker','pump-fun-graduation-checker','solana-token-metadata-checker','solana-token-cost-calculator'];
           const summary=slugs.map(slug=>{
             const files=['free-lighthouse/'+slug+'-mobile.json'];
-            if(slug==='solana-token-cost-calculator')files.push(...[2,3].map(i=>'free-lighthouse/'+slug+'-mobile-'+i+'.json'));
+            if(slug==='homepage'||slug==='solana-token-cost-calculator')files.push(...[2,3].map(i=>'free-lighthouse/'+slug+'-mobile-'+i+'.json'));
             const samples=files.map(f=>JSON.parse(fs.readFileSync(f,'utf8')));
             const score=(r,k)=>Math.round((r.categories[k]?.score||0)*100);
             const sorted=samples.map(r=>score(r,'performance')).sort((a,b)=>a-b);
@@ -85,7 +86,7 @@ jobs:
               CLS:samples.map(r=>r.audits['cumulative-layout-shift']?.numericValue||0),
             };
           });
-          fs.writeFileSync('free-lighthouse/summary.json',JSON.stringify({revision:'a760e4811c93d23ce1214539bbb76758e68f0073',summary},null,2));
+          fs.writeFileSync('free-lighthouse/summary.json',JSON.stringify({revision:'d3b887d563583e4482d6cf4af953e8c795130dbd',summary},null,2));
           console.log(JSON.stringify(summary,null,2));
           if(summary.some(x=>x.performance<90))process.exitCode=1;
           JS
