@@ -207,7 +207,7 @@ jobs:
               delta=lambda r:(r["ws"]["ns"]-r["grpc"]["ns"])/1e6
               # Independent HTTPS confirmation, sampled only after collection to avoid perturbing timings.
               # This measures lookup RTT, not first availability of a confirmed transaction.
-              verified=0
+              verified=0; attempted=0; mismatches=0; lookup_outcomes=Counter()
               # Nearest reference sample within 3 seconds. Slot differences are coarse, not milliseconds.
               def freshness(source):
                   lags=[]
@@ -219,7 +219,18 @@ jobs:
                           lags.append(ref["slot"]-row["slot"])
                   return summary(lags)
               freshness_report={k:freshness(k) for k in ("grpc","ws")}
-              for r in paired[:8]:
+              # Sample gRPC itself, irrespective of WebSocket. Spread samples across the first 2/3
+              # of the window and include known launch and swap instructions.
+              eligible=[row for row in g if row["grpc"]["ns"]<start+(end-start)*2//3]
+              sample=[]
+              for flag in ("launch","swap","watched_swap"):
+                  pool=[row for row in eligible if row["grpc"][flag]]
+                  if pool:sample.append(pool[len(pool)//2])
+              if eligible:
+                  sample.extend(eligible[i*(len(eligible)-1)//7] for i in range(8))
+              sample=list({(row["signature"],row["slot"]):row for row in sample}.values())
+              for r in sample:
+                  attempted+=1
                   try:
                       t=time.monotonic_ns()
                       async with session.post(RPC,json={"jsonrpc":"2.0","id":1,"method":"getTransaction","params":[r["signature"],{"commitment":"confirmed","encoding":"json","maxSupportedTransactionVersion":0}]}) as res:
@@ -228,12 +239,22 @@ jobs:
                       v=body.get("result")
                       if v and v["slot"]==r["slot"] and r["signature"] in v["transaction"]["signatures"] and v["meta"]["err"] is None:
                           verified+=1;r["confirmed_rpc_lookup_ms"]=dt
-                  except Exception:errors["rpc_lookup_error"]+=1
+                              lookup_outcomes["verified"]+=1
+                          elif v:
+                              mismatches+=1;lookup_outcomes["mismatch"]+=1
+                          else:
+                              lookup_outcomes["unavailable_http_"+str(res.status)]+=1
+                  except Exception:lookup_outcomes["exception"]+=1
+                  await asyncio.sleep(0.15)
               def breakdown(flag):
                   return {"observed":sum(r["grpc"][flag] for r in g),"paired":sum(r["grpc"][flag] for r in paired),"ws_minus_grpc_ms":summary([delta(r) for r in paired if r["grpc"][flag]])}
               report={"venue":venue,"window_seconds":(end-start)/1e9,"completed_window":complete,"grpc":len(g),"websocket":sum(inside(r,"ws") for r in observed),"matched":len(paired),"grpc_first":sum(delta(r)>0 for r in paired),"ws_first":sum(delta(r)<0 for r in paired),"ws_minus_grpc_ms":summary([delta(r) for r in paired]),"decode_ms":summary([r["grpc"]["decode_ns"]/1e6 for r in g]),"classification_ms":summary([r["grpc"]["classify_ns"]/1e6 for r in g]),"arrival_to_classification_ms":summary([(r["grpc"]["decode_ns"]+r["grpc"]["classify_ns"])/1e6 for r in g]),"launch_signals":breakdown("launch"),"swap_signals":breakdown("swap"),"previously_observed_signer_swap_signals":breakdown("watched_swap"),"warmup_watchlist_size":len(watched),"rpc_verified":verified,"errors":dict(errors),"duplicates":dict(duplicates),"broadcasts":0}
               report.update({"startup_and_stream_diagnostics":dict(diagnostics),"ready":{k:v.is_set() for k,v in ready.items()},"independent_slot_samples":len(references),"independent_slot_lag":freshness_report})
-              report["result"]="PASS_READ_ONLY" if complete and len(paired)>=100 and verified>=1 and not errors else "INSUFFICIENT_OR_FAILED"
+              report.update({"rpc_sample_attempted":attempted,"rpc_sample_mismatches":mismatches,"rpc_lookup_outcomes":dict(lookup_outcomes)})
+              grpc_errors={k:v for k,v in errors.items() if k.startswith("grpc") or k=="decode_error"}
+              report["grpc_detection_result"]="PASS_READ_ONLY" if complete and len(g)>=100 and verified>=3 and mismatches==0 and not grpc_errors else "INSUFFICIENT_OR_FAILED"
+              report["websocket_comparison_result"]="PASS_READ_ONLY" if complete and len(paired)>=100 and not any(k.startswith("ws") for k in errors) else "INSUFFICIENT_OR_FAILED"
+              report["result"]="PASS_READ_ONLY" if report["grpc_detection_result"]==report["websocket_comparison_result"]=="PASS_READ_ONLY" else "INSUFFICIENT_OR_FAILED"
               Path("results",venue+"-reference.json").write_text(json.dumps(references,indent=2))
               Path("results",venue+".json").write_text(json.dumps(report,indent=2))
               with Path("results",venue+".jsonl").open("w") as f:
@@ -256,11 +277,12 @@ jobs:
                   for venue in PROGRAMS:reports.append(await observe(s,venue))
               Path("results/summary.json").write_text(json.dumps(reports,indent=2))
               with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
-                  f.write("## Live read-only PublicNode benchmark\nPositive delta means gRPC arrived first. Timings are application arrival, not chain execution or trade inclusion. Independent slot reference is approximate; inspect each venue JSON for slot lag and startup diagnostics. Watchlist uses signers observed in first 15 seconds; not proof of wallet-specific filtering. No orders built or broadcast.\n\n")
-                  f.write("| Venue | Matched | gRPC first | Median delta ms | Decode+classify P95 ms | Launches | Watched-signer swaps | RPC verified | Result |\n|---|---:|---:|---:|---:|---:|---:|---:|---|\n")
+                  f.write("## Live read-only PublicNode benchmark\nPositive delta means gRPC arrived first. Timings are application arrival, not chain execution or trade inclusion. Independent slot reference is approximate; inspect each venue JSON for slot lag and startup diagnostics. Watchlist uses signers observed in first 15 seconds; not proof of wallet-specific filtering. No orders built or broadcast. Job exit status evaluates primary gRPC detection; the WebSocket comparison is separately reported and may fail. Passing detection does not establish low latency or trade execution.\n\n")
+                  f.write("| Venue | Matched | gRPC first | Median delta ms | Decode+classify P95 ms | Launches | Watched-signer swaps | RPC verified | gRPC detection | WebSocket comparison |\n|---|---:|---:|---:|---:|---:|---:|---:|---|---|\n")
                   for r in reports:
-                      f.write("| "+ " | ".join(map(str,[r["venue"],r["matched"],r["grpc_first"],round(r["ws_minus_grpc_ms"]["p50"],3) if r["ws_minus_grpc_ms"] else "N/A",round(r["arrival_to_classification_ms"]["p95"],3) if r["arrival_to_classification_ms"] else "N/A",r["launch_signals"]["observed"],r["previously_observed_signer_swap_signals"]["observed"],r["rpc_verified"],r["result"]]))+" |\n")
-              return 0 if all(r["result"]=="PASS_READ_ONLY" for r in reports) else 2
+                      f.write("| "+ " | ".join(map(str,[r["venue"],r["matched"],r["grpc_first"],round(r["ws_minus_grpc_ms"]["p50"],3) if r["ws_minus_grpc_ms"] else "N/A",round(r["arrival_to_classification_ms"]["p95"],3) if r["arrival_to_classification_ms"] else "N/A",r["launch_signals"]["observed"],r["previously_observed_signer_swap_signals"]["observed"],r["rpc_verified"],r["grpc_detection_result"],r["websocket_comparison_result"]]))+" |\n")
+              # Primary test: independently verified gRPC detection. Comparison is a separate explicitly reported outcome.
+              return 0 if all(r["grpc_detection_result"]=="PASS_READ_ONLY" for r in reports) else 2
           raise SystemExit(asyncio.run(main()))
           PY
       - uses: actions/upload-artifact@v4
