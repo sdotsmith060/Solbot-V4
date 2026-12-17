@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 52512d675d418e6bb0f6cbd80de3860f39fb1298
+          ref: f4147f66dd48ab0c933f43edd14768b23898e017
           fetch-depth: 40
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -32,7 +32,7 @@ jobs:
       - name: Verify pinned source and exact file safety boundary
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 52512d675d418e6bb0f6cbd80de3860f39fb1298
+          test "$(git rev-parse HEAD)" = f4147f66dd48ab0c933f43edd14768b23898e017
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test -z "$(printenv HELIUS_API_KEY || true)"
@@ -108,7 +108,7 @@ jobs:
                   }
                 }
               }
-              const out={pinnedRevision:'52512d675d418e6bb0f6cbd80de3860f39fb1298',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
+              const out={pinnedRevision:'f4147f66dd48ab0c933f43edd14768b23898e017',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
               fs.writeFileSync('free-tool-proof/page-audit.json',JSON.stringify(out,null,2));
               console.log(JSON.stringify(out));
               if(issues.length)process.exitCode=1;
