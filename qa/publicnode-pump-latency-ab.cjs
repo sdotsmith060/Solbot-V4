@@ -15,14 +15,14 @@ const {buildDirectPumpCurveTransaction:baselineBuilder}=require(path.join(src,'p
 const EXPECTED='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
 const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const allowed=new Set(['getGenesisHash','getBalance','getAccountInfo','getMultipleAccounts','getLatestBlockhash','getSlot','getTransaction','simulateTransaction','getBlockHeight','getMinimumBalanceForRentExemption','isBlockhashValid','getTokenAccountBalance','getTokenSupply','getVersion','getEpochInfo','getSignatureStatuses']);
-const rows=[],cacheErrors=[],rpcCounts={};
+const rows=[],cacheErrors=[],rpcCounts={},rpcFailures={},replays=[];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const elapsed=t=>+(performance.now()-t).toFixed(3);
 const check=(v,m)=>{if(!v)throw Error(m)};
-const safe=e=>{const m=String(e?.message||'');return /^[A-Z][A-Z0-9_]+$/.test(m)?m:String(e?.name||'Error')};
+const safe=e=>{const m=String(e?.message||'');return /^[A-Z][A-Z0-9_]+$/.test(m)?m:/429|rate.limit|too many/i.test(m)?'RATE_LIMIT':/minimum context slot/i.test(m)?'MIN_CONTEXT_SLOT':/timeout|abort/i.test(m)?'TIMEOUT':typeof e?.code==='number'?'RPC_'+e.code:String(e?.name||'Error')};
 function save(summary){
  fs.mkdirSync('results',{recursive:true});
- fs.writeFileSync('results/pump-latency.json',JSON.stringify({rows,cacheErrors,rpcCounts,summary,broadcasts:0},null,2));
+ fs.writeFileSync('results/pump-latency.json',JSON.stringify({rows,cacheErrors,rpcCounts,rpcFailures,summary,broadcasts:0},null,2));
 }
 function snapshotBuilder(){
  // Copy the exact production source into an isolated checkout. Change only its
@@ -54,6 +54,18 @@ async function main(){
  check(owner.publicKey.toBase58()===EXPECTED,'WRONG_TEST_OWNER');
  const fastBuilder=snapshotBuilder();
  const count=(tag,method)=>{const k=tag+':'+method;rpcCounts[k]=(rpcCounts[k]||0)+1};
+ const fail=(tag,reason)=>{const k=tag+':'+reason;rpcFailures[k]=(rpcFailures[k]||0)+1};
+ async function transport(endpoint,init,tag){
+   for(let i=0;i<3;i++){
+     try{
+       const res=await fetch(endpoint,{...init,signal:AbortSignal.timeout(5000)});
+       if([429,502,503,504].includes(res.status)&&i<2){fail(tag,'HTTP_'+res.status);await res.text();await sleep(150*(i+1));continue;}
+       if(!res.ok)fail(tag,'HTTP_'+res.status);
+       return res;
+     }catch(e){fail(tag,safe(e));if(i===2)throw e;await sleep(150*(i+1));}
+   }
+   throw Error('TRANSPORT_RETRIES_EXHAUSTED');
+ }
  const connection=(tag,minSlot=0)=>new Connection(url,{commitment:'confirmed',disableRetryOnRateLimit:true,fetch:async(input,init)=>{
    check(String(input)===url,'RPC_ENDPOINT_GUARD');
    const body=JSON.parse(String(init?.body||'{}'));
@@ -62,12 +74,13 @@ async function main(){
      const i={getAccountInfo:1,getMultipleAccounts:1,getLatestBlockhash:0,simulateTransaction:1}[c.method];
      if(minSlot&&i!==undefined){c.params??=[];const cfg=c.params[i];c.params[i]={...(typeof cfg==='string'?{commitment:cfg}:cfg||{}),minContextSlot:minSlot};}
    }
-   return fetch(input,{...init,body:JSON.stringify(body),signal:AbortSignal.timeout(8000)});
+   return transport(input,{...init,body:JSON.stringify(body)},tag);
  }});
  const rpc=async(endpoint,tag,method,params)=>{
    check([url,pub].includes(endpoint)&&allowed.has(method),'RAW_RPC_GUARD');count(tag,method);
-   const res=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:AbortSignal.timeout(5000)});
-   const d=await res.json();
+   const res=await transport(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})},tag);
+   let d;try{d=await res.json()}catch{fail(tag,'NON_JSON_HTTP_'+res.status);return {status:res.status,errorCode:null,result:null};}
+   if(d.error)fail(tag,'RPC_'+String(d.error.code));
    return {status:res.status,errorCode:d.error?.code??null,result:d.result??null};
  };
  const shared=connection('background');
@@ -100,21 +113,26 @@ async function main(){
    const packet=Buffer.from(bytes).toString('base64');
    const cfg={encoding:'base64',commitment,sigVerify:true,replaceRecentBlockhash:false,minContextSlot:slot};
    const attempts=[],start=performance.now();let result=null;
-   for(const [provider,endpoint] of [['helius',url],['publicnode',pub]]){
-     try{
-       const x=await rpc(endpoint,tag,'simulateTransaction',[packet,cfg]);const v=x.result;
-       attempts.push({provider,http:x.status,code:x.errorCode,slot:v?.context?.slot??null,error:v?.value?.err??null});
-       if(v?.context?.slot>=slot&&v.value){result=v;if(v.value.err!=='BlockhashNotFound')break;}
-     }catch(e){attempts.push({provider,error:safe(e)});}
+   outer: for(let round=0;round<3;round++){
+     for(const [provider,endpoint] of [['helius',url],['publicnode',pub]]){
+       try{
+         const x=await rpc(endpoint,tag,'simulateTransaction',[packet,cfg]);const v=x.result;
+         attempts.push({round,provider,http:x.status,code:x.errorCode,slot:v?.context?.slot??null,error:v?.value?.err??null});
+         if(v?.context?.slot>=slot&&v.value){result=v;if(v.value.err!=='BlockhashNotFound')break outer;}
+       }catch(e){attempts.push({round,provider,error:safe(e)});}
+     }
+     if(round<2)await sleep(120*(round+1));
    }
    return {ok:Boolean(result?.value&&result.value.err===null),ms:elapsed(start),slot:result?.context?.slot??null,error:result?.value?.err??null,units:result?.value?.unitsConsumed??null,attempts};
  }
  async function sourceConfirmed(e){
    const t=performance.now();
    for(let i=0;i<12;i++){
-     const s=await shared.getSignatureStatuses([e.signature]);const v=s.value[0];
-     if(v&&v.slot===e.slot&&v.err===null&&['confirmed','finalized'].includes(v.confirmationStatus))return {ok:true,ms:elapsed(t)};
-     if(v?.err)break;
+     try{
+       const s=await shared.getSignatureStatuses([e.signature]);const v=s.value[0];
+       if(v&&v.slot===e.slot&&v.err===null&&['confirmed','finalized'].includes(v.confirmationStatus))return {ok:true,ms:elapsed(t)};
+       if(v?.err)break;
+     }catch(err){fail('source_confirmation',safe(err));}
      await sleep(200);
    }return {ok:false,ms:elapsed(t)};
  }
@@ -156,7 +174,11 @@ async function main(){
      const ataA=getAssociatedTokenAddressSync(mint,owner.publicKey,false,TOKEN_PROGRAM_ID);
      const ataB=getAssociatedTokenAddressSync(mint,owner.publicKey,false,TOKEN_2022_PROGRAM_ID);
      const s=performance.now();
-     const batch=await shared.getMultipleAccountsInfoAndContext([mint,curve,ataA,ataB],{commitment:'processed',minContextSlot:e.slot});
+     let batch;
+     for(let i=0;i<3;i++){
+       try{batch=await shared.getMultipleAccountsInfoAndContext([mint,curve,ataA,ataB],{commitment:'processed',minContextSlot:e.slot});break;}
+       catch(err){fail('state_batch',safe(err));if(i===2)throw err;await sleep(100*(i+1));}
+     }
      r.stateFetchMs=elapsed(s);r.snapshotSlot=batch.context.slot;
      check(batch.context.slot>=e.slot&&batch.context.slot-e.slot<=12,'MARKET_SNAPSHOT_STALE');
      const [mintInfo,curveInfo,legacyAta,token22Ata]=batch.value;
@@ -169,7 +191,7 @@ async function main(){
      const start=performance.now();const tx=await fastBuilder(noRpc,intent(e),snap);r.localBuildMs=elapsed(start);
      const bytes=sign(tx,r);r.localBuildAndSignMs=elapsed(start);
      r.pathToSignedMs=elapsed(t);r.arrivalToSignedMs=Date.now()-e.arrival_wall_ms;
-     r.processedSimulation=await simulate(bytes,'processed',e.slot,'optimized_processed');
+     r.processedSimulation=await simulate(bytes,'processed',Math.max(e.slot,batch.context.slot),'optimized_processed');
      r.arrivalToProcessedSimulationMs=Date.now()-e.arrival_wall_ms;
      const confirmed=await confirmation;r.confirmationWaitMs=confirmed.ms;
      if(confirmed.ok){
@@ -179,12 +201,12 @@ async function main(){
      r.status=r.processedSimulation.ok&&r.confirmedSimulation?.ok?'SIMULATION_PASS':'SIMULATION_REJECTED';
      // Replay only after live timings; no RPC, no remote simulation, no submission.
      // Fixed captured state: internal processing cost, NOT fresh live events.
-     if(r.status==='SIMULATION_PASS'){
+     if(r.status==='SIMULATION_PASS')replays.push(async()=>{
        r.warmReplayMs=[];
        for(let i=0;i<20;i++){
          const x=performance.now();const z=await fastBuilder(noRpc,intent(e),snap);sign(z,{});r.warmReplayMs.push(elapsed(x));
        }
-     }
+     });
    }catch(e){r.error=safe(e);}
    return r;
  }
@@ -205,13 +227,21 @@ async function main(){
        const confirmation=sourceConfirmed(e).catch(()=>({ok:false,ms:null}));
        // Paired same-event runs start together; concurrent RPC use may affect timings.
        [row.baseline,row.optimized]=await Promise.all([original(e,confirmation),optimized(e,confirmation)]);
-       row.source=await verify(e);
+       // Historical source verification is deliberately deferred until collection ends.
      }catch(err){row.error=safe(err);}
      finally{console.log(JSON.stringify(row));save();}
    }
- }finally{clearInterval(timer);if(child.exitCode===null)child.kill();}
- const code=await exit;check(code===0&&collector,'COLLECTOR_FAILED');
- const balanceAfter=await shared.getBalance(owner.publicKey,'confirmed');
+ }finally{clearInterval(timer);}
+ // Drain stdout to EOF before checking exit; do not kill a normally exiting
+ // collector just because the OS has not delivered its exit event yet.
+ const code=await exit;
+ for(const row of rows){try{row.source=await verify(row.event);}catch(err){row.source={ok:false,error:safe(err)};}}
+ for(const replay of replays){try{await replay();}catch(err){fail('replay',safe(err));}}
+ let balanceAfter=null;
+ for(let i=0;i<3&&balanceAfter===null;i++){
+   try{balanceAfter=await shared.getBalance(owner.publicKey,'confirmed');}
+   catch(err){fail('balance_after',safe(err));await sleep(300*(i+1));}
+ }
  const reports={};
  for(const kind of ['launch','buy']){
    const rr=rows.filter(r=>r.event.kind===kind);
@@ -225,15 +255,17 @@ async function main(){
    modeStats.pairedComparison={n:paired.length,baselineMinusOptimizedMs:dist(paired.map(r=>r.baseline.arrivalToSignedMs-r.optimized.arrivalToSignedMs)),speedup:dist(paired.filter(r=>r.optimized.arrivalToSignedMs>0).map(r=>r.baseline.arrivalToSignedMs/r.optimized.arrivalToSignedMs))};
    reports[kind]=modeStats;
  }
- const summary={reports,collector,balanceBefore,balanceAfter,broadcasts:0,notes:'Separate live received-to-signed, processed and confirmed simulation, and fixed-state local replay. Cache uses bounded TTL, not streaming invalidation. No inclusion test.'};
+ const summary={reports,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0,notes:'Separate live received-to-signed, processed and confirmed simulation, and fixed-state local replay. Cache uses bounded TTL, not streaming invalidation. No inclusion test.'};
  save(summary);console.log('LATENCY_SUMMARY='+JSON.stringify(summary));
  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Paired live-event Pump latency benchmark (no send)\n\n'+
   '| Signal | Mode | Verified simulations | P50 live signed ms | P95 live signed ms | P50 local build/sign ms | Under 50 ms | Under 15 ms |\n|---|---|---:|---:|---:|---:|---:|---:|\n'+
   Object.entries(reports).flatMap(([kind,modes])=>Object.entries(modes).filter(([mode])=>mode!=='pairedComparison').map(([mode,x])=>'| '+[kind,mode,x.verifiedSimulationPass+'/'+x.observed,x.arrivalToSigned?.p50??'N/A',x.arrivalToSigned?.p95??'N/A',x.localBuildAndSign?.p50??'N/A',x.under50ms,x.under15ms].join(' | ')+' |')).join('\n')+
   '\n\nWarm replay is not live latency. Processed-state execution is experimental and not broadcast. Targets are reported, not assumed.\n');
+ check(code===0&&collector,'COLLECTOR_FAILED');
+ check(balanceAfter!==null,'FINAL_BALANCE_UNVERIFIED');
  check(balanceBefore===balanceAfter,'BALANCE_CHANGED');
  // Minimum evidence threshold for BOTH arms and both event types; targets
  // remain separate so a green job does not imply 50 ms latency was achieved.
  if(Object.values(reports).some(x=>x.baseline.verifiedSimulationPass<2||x.optimized.verifiedSimulationPass<2||x.pairedComparison.n<2))process.exitCode=2;
 }
-main().catch(e=>{console.error('LATENCY_QA_FAILED='+safe(e));save();process.exitCode=1});
+main().catch(e=>{console.error('LATENCY_QA_FAILED='+safe(e));if(!fs.existsSync('results/pump-latency.json'))save();process.exitCode=1});
