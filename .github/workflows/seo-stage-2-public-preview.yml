@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: c98dc430c15c5818cdf511682dcbba60fd4b7e12
+          ref: a466e86aa1292faab2082b1b933526fc63022805
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = c98dc430c15c5818cdf511682dcbba60fd4b7e12
+          test "$(git rev-parse HEAD)" = a466e86aa1292faab2082b1b933526fc63022805
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -122,6 +122,26 @@ jobs:
             await page.screenshot({path:"artifacts/public-home-desktop-full.png",fullPage:true,animations:"disabled"});
             await page.goto("/solana-token-creator");
             await expect(page.getByRole("link",{name:"Open token creator"})).toHaveAttribute("href","/dashboard/create-token");
+          });
+          test("actual preview images load and pool-only link remains direct",async({page})=>{
+            for(const route of ["/solana-token-creator","/token-2022-creator","/raydium-pool-creator","/pump-fun-token-creator"]){
+              await page.goto(route,{waitUntil:"domcontentloaded"});
+              const image=page.locator('main figure img').first();
+              await expect(image).toBeVisible();
+              await expect.poll(()=>image.evaluate(el=>el instanceof HTMLImageElement && el.complete && el.naturalWidth>0)).toBe(true);
+              expect(await page.locator('main figure figcaption').first().textContent()).toContain("development");
+            }
+            await page.goto("/raydium-pool-creator");
+            await expect(page.getByRole("link",{name:"Open CPMM pool creator"})).toHaveAttribute("href","/dashboard/create-pool?mode=pool");
+            await page.screenshot({path:"artifacts/product-raydium-pool-desktop.png",fullPage:true,animations:"disabled"});
+            await page.goto("/pump-fun-token-creator");
+            await page.screenshot({path:"artifacts/product-pumpfun-token-desktop.png",fullPage:true,animations:"disabled"});
+            await page.setViewportSize({width:390,height:844});
+            for(const route of ["/raydium-pool-creator","/pump-fun-token-creator"]){
+              await page.goto(route);
+              expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+              await page.screenshot({path:"artifacts/product-"+route.slice(1)+"-mobile.png",fullPage:true,animations:"disabled"});
+            }
           });
           test("directory and fee reference are consistent",async({page})=>{
             await page.goto("/tools");
