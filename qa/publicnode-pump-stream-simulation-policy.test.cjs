@@ -1,0 +1,20 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {acquireSnapshot}=require('./publicnode-snapshot-hedge.cjs');
+const fs=require('node:fs'),path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'publicnode-pump-stream-first-simulation.cjs'),'utf8');
+const start=source.indexOf(' async function simulate(bytes'),end=source.indexOf(' async function sourceConfirmed',start);
+assert.ok(start>=0&&end>start);
+const make=new Function('acquireSnapshot','url','pub','allowed','check','count','fail','safe','elapsed','fetch',source.slice(start,end)+';return simulate;');
+const run=fetch=>make(acquireSnapshot,'https://primary.invalid','https://backup.invalid',new Set(['simulateTransaction']),(v,m)=>{if(!v)throw Error(m)},()=>{},()=>{},e=>e.message,t=>performance.now()-t,fetch);
+const reply=(result)=>({ok:true,json:async()=>({id:1,result})});
+(async()=>{
+  let calls=[];
+  const failed=await run(async(endpoint,init)=>{calls.push(endpoint);const body=JSON.parse(init.body);assert.equal(body.method,'simulateTransaction');assert.equal(body.params[1].sigVerify,true);assert.equal(body.params[1].replaceRecentBlockhash,false);assert.equal(body.params[1].minContextSlot,100);return reply({context:{slot:100},value:{err:{InstructionError:[3,{Custom:6002}]},logs:['Program log: AnchorError caused by account: creator_vault. Error Code: TooMuchSolRequired. Error Number: 6002.']}})})(Buffer.from('test'),'processed',100,'test');
+  assert.equal(failed.ok,false);assert.equal(calls.length,1);assert.equal(failed.anchorErrors[0].number,6002);assert.equal(failed.anchorErrors[0].account,'creator_vault');
+  console.log('PASS valid execution rejection retained; no extra provider search for a success');
+  calls=[];
+  const pass=await run(async(endpoint)=>{calls.push(endpoint);if(endpoint.includes('primary'))return reply({context:{slot:99},value:{err:null}});return reply({context:{slot:100},value:{err:null}})})(Buffer.from('test'),'processed',100,'test');
+  assert.equal(pass.ok,true);assert.equal(pass.provider,'publicnode');assert.equal(calls.length,2);
+  console.log('PASS stale simulation result rejected, valid fallback accepted');
+})().catch(e=>{console.error(e);process.exitCode=1});
