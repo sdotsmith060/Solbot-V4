@@ -86,6 +86,9 @@ async def main():
     if not 1<=limit<=24:raise ValueError("sample limit outside 1..24")
     duration=int(os.environ.get("QA_SAMPLE_DURATION","120"))
     if not 30<=duration<=240:raise ValueError("duration outside 30..240")
+    spacing=float(os.environ.get("QA_SAMPLE_SPACING","0"))
+    if not 0<=spacing<=10:raise ValueError("sample spacing outside 0..10")
+    last_emitted=-1e9
     seen=set(); buyers=Counter(); watched=set(); counts=Counter(); chosen_mints=set()
     started=time.monotonic()
     async with grpc.aio.secure_channel(HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as ch:
@@ -109,6 +112,10 @@ async def main():
                         watched.update(w for w,_ in buyers.most_common(30))
                     if e["kind"]=="buy" and e["wallet"] not in watched:continue
                     if counts[e["kind"]]>=limit or e["mint"] in chosen_mints:continue
+                    if time.monotonic()-last_emitted<spacing:
+                        counts["spacing_excluded_"+e["kind"]]+=1
+                        continue
+                    last_emitted=time.monotonic()
                     counts[e["kind"]]+=1;chosen_mints.add(e["mint"])
                     e.update({"arrival_wall_ms":wall/1e6,"decode_ms":(time.monotonic_ns()-t)/1e6})
                     print(json.dumps(e),flush=True)
