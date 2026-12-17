@@ -54,7 +54,7 @@ jobs:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
-        run: timeout --signal=TERM --kill-after=5s 130s node qa-home/qa/publicnode-pump-speed-pilot.cjs
+        run: timeout --signal=TERM --kill-after=5s 130s node qa-home/qa/publicnode-pump-execution-pilot.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
