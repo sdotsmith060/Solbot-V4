@@ -1,0 +1,78 @@
+name: Solana Launch Tools - Token Creator Fee Parity QA (No Spend)
+on:
+  push:
+    branches: ['qa/solana-launch-tools-seo-2026-12-16']
+    paths: ['.github/workflows/token-creator-fee-parity-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mint-fee-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_DIR: /tmp/token-fee-preview-sessions
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      SESSION_AUTH_SECRET: 'no-spend-mint-fee-qa-isolated-preview'
+    steps:
+      - name: Check out immutable fee change from website repository
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 658ab12d5293b576b4dac43c3cea5dd7197d582c
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Dependencies and exact source revision
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 658ab12d5293b576b4dac43c3cea5dd7197d582c
+          test "$DRY_RUN" = 'true'
+          test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Unit tests for both base mint fees and unchanged pool/launch charges
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js tests/unit/launch-pricing.test.ts --runInBand
+          grep -q "mintOnlyPlatformFeeLamports" app/api/launch/route.ts
+          if grep -q "Math.floor(Math.max(0.01,(body.initialLiquiditySol??0)" app/api/launch/route.ts; then
+            echo "Legacy variable mint-only fee calculation remains" >&2
+            exit 1
+          fi
+      - name: TypeScript and production build
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tsc --noEmit
+          ./node_modules/.bin/next build
+      - name: Chromium installation
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: No-spend real UI previews for both token standards and existing dashboard
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          export TEST_BASE_URL=http://127.0.0.1:3101
+          ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3101 >artifacts/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 45); do
+            if curl -fsS "$TEST_BASE_URL/dashboard/create-token" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS "$TEST_BASE_URL/dashboard/create-token" >/dev/null
+          ./node_modules/.bin/playwright test tests/e2e/token-creator-fee-preview.spec.ts tests/e2e/dashboard-help-and-creation-visuals.spec.ts --project=chromium --workers=1
+      - name: Upload browser screenshots and no-spend evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: token-creator-fee-parity-no-spend-evidence
+          path: |
+            artifacts/
+            test-results/
+          if-no-files-found: warn
