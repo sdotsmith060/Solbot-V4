@@ -1,0 +1,61 @@
+name: PublicNode Pump streamed account state benchmark - no send
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publicnode-pump-streamed-state.yml'
+permissions:
+  contents: read
+concurrency:
+  group: publicnode-pump-streamed-state
+  cancel-in-progress: false
+jobs:
+  measure:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies and validate harness
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install 'grpcio>=1.70,<2'
+          python -m py_compile qa-home/qa/publicnode-pump-account-stream.py
+          node --check qa-home/qa/publicnode-pump-streamed-state.cjs
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/source-commit.txt
+      - name: Measure streamed account coverage and signed hybrid simulations
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: node qa-home/qa/publicnode-pump-streamed-state.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: publicnode-pump-streamed-state-evidence
+          path: results/
+          retention-days: 7
