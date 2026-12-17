@@ -15,8 +15,9 @@ const {buildDirectPumpCurveTransaction}=require(path.join(root,'bot/src/pumpCurv
 const EXPECTED='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
 const EXPECTED_GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const rows=[];
-const allow=new Set(['getGenesisHash','getBalance','getAccountInfo','getMultipleAccounts','getLatestBlockhash','getSlot','getTransaction','simulateTransaction','getBlockHeight','getMinimumBalanceForRentExemption','isBlockhashValid','getTokenAccountBalance','getTokenSupply','getVersion','getEpochInfo']);
+const allow=new Set(['getGenesisHash','getBalance','getAccountInfo','getMultipleAccounts','getLatestBlockhash','getSlot','getTransaction','simulateTransaction','getBlockHeight','getMinimumBalanceForRentExemption','isBlockhashValid','getTokenAccountBalance','getTokenSupply','getVersion','getEpochInfo','getSignatureStatuses']);
 const stats={};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function check(c,m){if(!c)throw Error(m)}
 function elapsed(t){return +(performance.now()-t).toFixed(3)}
 function safeError(e){
@@ -37,20 +38,40 @@ async function main(){
  const owner=Keypair.fromSecretKey(Uint8Array.from(bytes));
  bytes.fill(0);
  check(owner.publicKey.toBase58()===EXPECTED,'WRONG_TEST_OWNER');
- const url='https://solana-rpc.publicnode.com/'+token;
+ const publicUrl='https://solana-rpc.publicnode.com/'+token;
+ const url=process.env.RPC_URL_2||'';
+ check(url&&new URL(url).protocol==='https:'&&new URL(url).hostname==='mainnet.helius-rpc.com','EXISTING_HELIUS_TEST_RPC_MISSING');
+ delete process.env.RPC_URL_2;
+ let minimumSlot=0;
  const conn=new Connection(url,{commitment:'confirmed',disableRetryOnRateLimit:true,fetch:async(input,init)=>{
    check(String(input)===url,'RPC_ENDPOINT_NOT_ALLOWED');
    const body=JSON.parse(String(init?.body||'{}'));
    const calls=Array.isArray(body)?body:[body];
-   for(const c of calls)check(allow.has(c.method),'RPC_METHOD_NOT_ALLOWED');
+   for(const c of calls){
+     check(allow.has(c.method),'RPC_METHOD_NOT_ALLOWED');
+     const index={getAccountInfo:1,getMultipleAccounts:1,getLatestBlockhash:0,simulateTransaction:1}[c.method];
+     if(minimumSlot&&index!==undefined){
+       c.params??=[];
+       const cfg=c.params[index];
+       c.params[index]={...(typeof cfg==='string'?{commitment:cfg}:cfg||{}),minContextSlot:minimumSlot};
+     }
+   }
    const t=performance.now();
-   try{return await fetch(input,{...init,signal:AbortSignal.timeout(12000)});}
+   try{return await fetch(input,{...init,body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});}
    finally{for(const c of calls){const a=stats[c.method]??=[];a.push(elapsed(t));}}
  }});
  // The builder cannot call any write method through the allowlisted RPC transport.
  check(await conn.getGenesisHash()===EXPECTED_GENESIS,'WRONG_NETWORK');
+ const rpcRead=async(endpoint,method,params)=>{
+   check([url,publicUrl].includes(endpoint)&&allow.has(method),'READ_ONLY_RPC_GUARD');
+   const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:AbortSignal.timeout(5000)});
+   const body=await response.json();
+   return {status:response.status,errorCode:body.error?.code??null,result:body.result??null};
+ };
+ const pn=await rpcRead(publicUrl,'getGenesisHash',[]);
+ check(pn.result===EXPECTED_GENESIS,'PUBLICNODE_WRONG_NETWORK');
  const before=await conn.getBalance(owner.publicKey,'confirmed');
- console.log(JSON.stringify({kind:'preflight',owner:EXPECTED,balanceLamports:before,broadcasts:0}));
+ console.log(JSON.stringify({kind:'preflight',owner:EXPECTED,balanceLamports:before,stateRpc:'helius-existing',eventRpc:'publicnode-grpc',broadcasts:0}));
  check(before>=12000000,'TEST_OWNER_INSUFFICIENT_EXISTING_BALANCE');
  const child=spawn('python',['-u','qa-home/qa/publicnode-pump-event-sample.py'],{cwd:root,env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token},stdio:['ignore','pipe','pipe']});
  const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve);});
@@ -71,7 +92,23 @@ async function main(){
        const refStart=performance.now();
        const slot=await conn.getSlot('processed');
        row.slotCheckMs=elapsed(refStart);row.slotLag=slot-e.slot;
-       if(row.slotLag>12||row.queueAndHandoffMs>5000){row.status='STALE_SAMPLE';continue;}
+       if(row.slotLag>12||row.slotLag< -12||row.queueAndHandoffMs>5000){row.status='STALE_OR_INCONSISTENT_SAMPLE';continue;}
+       // The unmodified builder uses confirmed commitment. Record this wait as
+       // real latency; do not pretend a processed launch is already confirmed.
+       stage='source_confirmation';
+       const wait=performance.now();
+       let confirmed=false;
+       for(let attempt=0;attempt<14;attempt++){
+         const st=await conn.getSignatureStatuses([e.signature]);
+         const v=st.value[0];
+         if(v&&v.slot===e.slot&&v.err===null&&['confirmed','finalized'].includes(v.confirmationStatus)){confirmed=true;break;}
+         if(v&&v.err!==null)break;
+         await sleep(200);
+       }
+       row.confirmationWaitMs=elapsed(wait);
+       if(!confirmed){row.status='SOURCE_NOT_CONFIRMED_IN_WINDOW';continue;}
+       row.sourceStatusConfirmed=true;
+       minimumSlot=e.slot;
        stage='prepare';
        const t=performance.now();
        const tx=await buildDirectPumpCurveTransaction(conn,{
@@ -89,22 +126,33 @@ async function main(){
        const sim=performance.now();
        const result=await conn.simulateTransaction(tx,{commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false});
        row.simulateMs=elapsed(sim);row.simulationSlot=result.context.slot;
+       check(result.context.slot>=e.slot,'SIMULATION_CONTEXT_BEFORE_SOURCE');
        row.unitsConsumed=result.value.unitsConsumed??null;row.simulationError=result.value.err;
        row.status=result.value.err===null?'SIMULATION_PASS':'SIMULATION_REJECTED';
        row.approxArrivalToSimulationMs=Date.now()-e.arrival_wall_ms;
        // Never send, reserve, execute or persist the signed envelope.
      }catch(err){row.failureStage=stage;row.error=safeError(err);}
-     finally{console.log(JSON.stringify({kind:'sample',...row}));save();}
+     finally{minimumSlot=0;console.log(JSON.stringify({kind:'sample',...row}));save();}
    }
  }finally{if(child.exitCode===null)child.kill();}
  const code=await exit;check(code===0,'COLLECTOR_EXIT_NONZERO');
  check(collectorSummary,'COLLECTOR_SUMMARY_MISSING');
- // Source event confirmation outside the timed build and simulation path.
+ // Verify original signature and slot via raw RPC response from independent
+ // Helius, with PublicNode as an explicitly labeled secondary observation.
  for(const row of rows){
-   try{
-     const tx=await conn.getTransaction(row.signature,{commitment:'confirmed',maxSupportedTransactionVersion:0});
-     row.sourceVerified=Boolean(tx&&tx.slot===row.slot&&tx.meta?.err===null&&tx.transaction.signatures.includes(row.signature));
-   }catch{row.sourceVerified=false;}
+   row.sourceVerified=false;row.sourceVerification=[];
+   for(let attempt=0;attempt<3&&!row.sourceVerified;attempt++){
+     for(const [provider,endpoint] of [['helius',url],['publicnode',publicUrl]]){
+       try{
+         const x=await rpcRead(endpoint,'getTransaction',[row.signature,{commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:0}]);
+         const tx=x.result;
+         const ok=Boolean(tx&&tx.slot===row.slot&&tx.meta?.err===null&&tx.transaction?.signatures?.includes(row.signature));
+         row.sourceVerification.push({provider,http:x.status,rpcErrorCode:x.errorCode,found:!!tx,slot:tx?.slot??null,matched:ok});
+         if(ok){row.sourceVerified=true;row.verifiedBy=provider;break;}
+       }catch(e){row.sourceVerification.push({provider,error:safeError(e)});}
+     }
+     if(!row.sourceVerified)await sleep(400);
+   }
  }
  const after=await conn.getBalance(owner.publicKey,'confirmed');
  const outcomes=['launch','buy'].map(kind=>({kind,observed:rows.filter(r=>r.kind===kind).length,passed:rows.filter(r=>r.kind===kind&&r.status==='SIMULATION_PASS'&&r.sourceVerified).length}));
@@ -113,8 +161,9 @@ async function main(){
    '## Read-only live Pump transaction construction and simulation\n\n'+
    '| Signal | Observed | Verified source + signed simulation pass |\n|---|---:|---:|\n'+
    outcomes.map(x=>'| '+x.kind+' | '+x.observed+' | '+x.passed+' |').join('\n')+
-   '\n\nNo transaction was broadcast. Signing and simulation use the existing Test owner; wall-clock arrival-to-stage intervals include handoff, queue and slot check. See JSON for each stage. No claim about inclusion speed.\n');
+   '\n\nNo transaction was broadcast. Signing and simulation use the existing Test owner; wall-clock arrival-to-stage intervals include handoff, queue, slot check and confirmed-source wait. Existing Helius RPC provides state and simulation; PublicNode provides gRPC events. See JSON for each stage. No claim about inclusion speed.\n');
  save();
+ check(before===after,'TEST_BALANCE_CHANGED_DURING_RUN');
  if(outcomes.some(x=>x.passed<1))process.exitCode=2;
 }
 main().catch(e=>{console.error(JSON.stringify({kind:'fatal',error:safeError(e),broadcasts:0}));save();process.exitCode=1});
