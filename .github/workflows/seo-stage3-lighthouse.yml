@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: db5fe8fd6fc4b70d7e8d2b15a663e73e3840508f
+          ref: b2e5813c0f3be97ef52adeb2cae5fac5c549e3b4
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install and verify no-spend source
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = db5fe8fd6fc4b70d7e8d2b15a663e73e3840508f
+          test "$(git rev-parse HEAD)" = b2e5813c0f3be97ef52adeb2cae5fac5c549e3b4
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -55,9 +55,11 @@ jobs:
           npm exec --yes --package=lighthouse@13.8.0 -- lighthouse http://127.0.0.1:3101/ --only-categories=performance --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path=perf-artifacts/home-mobile.json --quiet
           npm exec --yes --package=lighthouse@13.8.0 -- lighthouse http://127.0.0.1:3101/guides --only-categories=performance --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path=perf-artifacts/guides-mobile.json --quiet
           npm exec --yes --package=lighthouse@13.8.0 -- lighthouse http://127.0.0.1:3101/guides/how-to-create-a-solana-token --only-categories=performance --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path=perf-artifacts/token-guide-mobile.json --quiet
+          npm exec --yes --package=lighthouse@13.8.0 -- lighthouse http://127.0.0.1:3101/docs --only-categories=performance --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path=perf-artifacts/docs-mobile.json --quiet
+          npm exec --yes --package=lighthouse@13.8.0 -- lighthouse http://127.0.0.1:3101/supported-platforms --only-categories=performance --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path=perf-artifacts/platforms-mobile.json --quiet
           node - <<'NODE'
           const fs=require('fs')
-          const files=['home-mobile','guides-mobile','token-guide-mobile']
+          const files=['home-mobile','guides-mobile','token-guide-mobile','docs-mobile','platforms-mobile']
           const reports=files.map(name=>{
             const data=JSON.parse(fs.readFileSync('perf-artifacts/'+name+'.json','utf8'))
             const metric=key=>data.audits[key]?.numericValue??null
