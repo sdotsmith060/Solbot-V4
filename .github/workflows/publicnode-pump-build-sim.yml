@@ -46,6 +46,7 @@ jobs:
       - name: Real event-triggered construction and signed simulation only
         env:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
         run: node qa-home/qa/publicnode-pump-build-sim.cjs
       - uses: actions/upload-artifact@v4
