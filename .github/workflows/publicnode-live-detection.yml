@@ -9,7 +9,7 @@ concurrency:
 jobs:
   observe:
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 15
     steps:
       - uses: actions/setup-python@v5
         with:
@@ -111,9 +111,9 @@ jobs:
           swaps={"buy","buy_exact_sol_in","buy_v2","buy_exact_quote_in","buy_exact_quote_in_v2","sell","sell_v2","swap_base_input","swap_base_output"}
           async def observe(session,venue):
               program,nn=PROGRAMS[venue]; names={disc(n):n for n in nn}
-              rows={}; errors=Counter(); duplicates=Counter()
+              rows={}; errors=Counter(); duplicates=Counter(); diagnostics=Counter(); references=[]
               ready={s:asyncio.Event() for s in ("grpc","ws")}; stop=asyncio.Event()
-              start=end=0
+              start=time.monotonic_ns()+10_000_000_000;end=start+90_000_000_000
               wallet_counts=Counter(); watched=set()
               def add(source,sig,slot,t,utc,**extra):
                   row=rows.setdefault((sig,slot),{"signature":sig,"slot":slot})
@@ -123,20 +123,25 @@ jobs:
                   async with grpc.aio.secure_channel(HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as ch:
                       call=ch.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(metadata=(("x-token",TOKEN),))
                       await call.write(sub(program))
+                      diagnostics["grpc_subscription_written"]+=1
                       try:
                           async for raw in call:
                               t=time.monotonic_ns(); utc=time.time_ns()
+                              diagnostics["grpc_messages"]+=1
                               try:d=decode(raw,program,names)
                               except Exception:errors["decode_error"]+=1;continue
                               if d=="ping":
                                   await call.write(field(9,field(1,1)));continue
-                              if d is None:continue
+                              if d is None:
+                                  diagnostics["grpc_unclassified_messages"]+=1
+                                  continue
                               sig,slot,signers,ix=d
+                              diagnostics["grpc_decoded_transactions"]+=1
                               decoded=time.monotonic_ns()
                               if any(i["name"] in swaps for i in ix):
-                                  if start and t<start+15_000_000_000:
+                                  if start<=t<start+15_000_000_000:
                                       wallet_counts.update(signers)
-                                  elif start and not watched:
+                                  elif t>=start+15_000_000_000 and not watched:
                                       watched.update(w for w,_ in wallet_counts.most_common(30))
                               launch=any(i["name"] in launches for i in ix)
                               swap=any(i["name"] in swaps for i in ix)
@@ -154,10 +159,13 @@ jobs:
                           if m.type!=aiohttp.WSMsgType.TEXT:continue
                           d=json.loads(m.data)
                           if "error" in d:raise RuntimeError("subscription_rejected")
+                          if d.get("id")==1 and "result" in d:diagnostics["ws_subscription_ack"]+=1
                           if d.get("method")!="logsNotification":continue
+                          diagnostics["ws_notifications"]+=1
                           r=d["params"]["result"]; v=r["value"]
                           if v.get("err") is not None:continue
                           if not any(x.startswith("Program "+program+" invoke [") for x in v.get("logs",[])):continue
+                          diagnostics["ws_matching_program_logs"]+=1
                           add("ws",v["signature"],r["context"]["slot"],t,utc)
                           ready["ws"].set()
                   raise RuntimeError("stream_ended")
@@ -168,23 +176,29 @@ jobs:
                       code=getattr(e,"code",None)
                       code=code() if callable(code) else code
                       errors[label+":"+type(e).__name__+":"+str(getattr(code,"name",""))]+=1
-                      stop.set()
-              tasks=[asyncio.create_task(guard("grpc",gs)),asyncio.create_task(guard("ws",ws))]
-              async def both():await asyncio.gather(*(v.wait() for v in ready.values()))
-              waits=[asyncio.create_task(both()),asyncio.create_task(stop.wait())]
+                      diagnostics[label+"_stream_failed"]+=1
+              async def reference():
+                  # Separate public RPC is a coarse independent freshness reference, not a chain clock.
+                  while time.monotonic_ns()<end:
+                      t0=time.monotonic_ns()
+                      try:
+                          async with session.post("https://api.mainnet-beta.solana.com",json={"jsonrpc":"2.0","id":1,"method":"getSlot","params":[{"commitment":"processed"}]},timeout=aiohttp.ClientTimeout(total=4)) as res:
+                              body=await res.json(content_type=None)
+                          t1=time.monotonic_ns()
+                          if isinstance(body.get("result"),int):
+                              references.append({"ns":(t0+t1)//2,"slot":body["result"],"rtt_ms":(t1-t0)/1e6})
+                          else:diagnostics["reference_rpc_unavailable"]+=1
+                      except Exception:diagnostics["reference_rpc_unavailable"]+=1
+                      await asyncio.sleep(2)
+              tasks=[asyncio.create_task(guard("grpc",gs)),asyncio.create_task(guard("ws",ws)),asyncio.create_task(reference())]
               complete=False
               try:
-                  await asyncio.wait(waits,timeout=40,return_when=asyncio.FIRST_COMPLETED)
-                  if all(v.is_set() for v in ready.values()) and not stop.is_set():
-                      start=time.monotonic_ns();end=start+60_000_000_000
-                      print(venue+": both feeds ready; collecting mainnet events",flush=True)
-                      try:await asyncio.wait_for(stop.wait(),timeout=60)
-                      except asyncio.TimeoutError:complete=True
-                      if not complete:end=min(end,time.monotonic_ns())
-                  else:errors["startup_failed_or_timed_out"]+=1
+                  print(venue+": independent streams; 10s warmup and 90s measurement",flush=True)
+                  await asyncio.sleep(max(0,(end-time.monotonic_ns())/1e9))
+                  complete=True
               finally:
-                  for t in tasks+waits:t.cancel()
-                  await asyncio.gather(*tasks,*waits,return_exceptions=True)
+                  for t in tasks:t.cancel()
+                  await asyncio.gather(*tasks,return_exceptions=True)
               # Both timestamps must lie inside the same measurement window.
               def inside(r,s):return start>0 and start<=r.get(s,{}).get("ns",-1)<end
               observed=[r for r in rows.values() if inside(r,"grpc") or inside(r,"ws")]
@@ -194,6 +208,17 @@ jobs:
               # Independent HTTPS confirmation, sampled only after collection to avoid perturbing timings.
               # This measures lookup RTT, not first availability of a confirmed transaction.
               verified=0
+              # Nearest reference sample within 3 seconds. Slot differences are coarse, not milliseconds.
+              def freshness(source):
+                  lags=[]
+                  for row in observed:
+                      if not inside(row,source) or not references:continue
+                      t=row[source]["ns"]; ref=min(references,key=lambda p:abs(p["ns"]-t))
+                      if abs(ref["ns"]-t)<=3_000_000_000:
+                          row[source]["reference_slot"]=ref["slot"]
+                          lags.append(ref["slot"]-row["slot"])
+                  return summary(lags)
+              freshness_report={k:freshness(k) for k in ("grpc","ws")}
               for r in paired[:8]:
                   try:
                       t=time.monotonic_ns()
@@ -207,7 +232,9 @@ jobs:
               def breakdown(flag):
                   return {"observed":sum(r["grpc"][flag] for r in g),"paired":sum(r["grpc"][flag] for r in paired),"ws_minus_grpc_ms":summary([delta(r) for r in paired if r["grpc"][flag]])}
               report={"venue":venue,"window_seconds":(end-start)/1e9,"completed_window":complete,"grpc":len(g),"websocket":sum(inside(r,"ws") for r in observed),"matched":len(paired),"grpc_first":sum(delta(r)>0 for r in paired),"ws_first":sum(delta(r)<0 for r in paired),"ws_minus_grpc_ms":summary([delta(r) for r in paired]),"decode_ms":summary([r["grpc"]["decode_ns"]/1e6 for r in g]),"classification_ms":summary([r["grpc"]["classify_ns"]/1e6 for r in g]),"arrival_to_classification_ms":summary([(r["grpc"]["decode_ns"]+r["grpc"]["classify_ns"])/1e6 for r in g]),"launch_signals":breakdown("launch"),"swap_signals":breakdown("swap"),"previously_observed_signer_swap_signals":breakdown("watched_swap"),"warmup_watchlist_size":len(watched),"rpc_verified":verified,"errors":dict(errors),"duplicates":dict(duplicates),"broadcasts":0}
-              report["result"]="PASS_READ_ONLY" if complete and len(paired)>=100 and verified>=1 and not errors.get("decode_error") and not stop.is_set() else "INSUFFICIENT_OR_FAILED"
+              report.update({"startup_and_stream_diagnostics":dict(diagnostics),"ready":{k:v.is_set() for k,v in ready.items()},"independent_slot_samples":len(references),"independent_slot_lag":freshness_report})
+              report["result"]="PASS_READ_ONLY" if complete and len(paired)>=100 and verified>=1 and not errors else "INSUFFICIENT_OR_FAILED"
+              Path("results",venue+"-reference.json").write_text(json.dumps(references,indent=2))
               Path("results",venue+".json").write_text(json.dumps(report,indent=2))
               with Path("results",venue+".jsonl").open("w") as f:
                   for r in observed:f.write(json.dumps(r)+"\n")
@@ -229,7 +256,7 @@ jobs:
                   for venue in PROGRAMS:reports.append(await observe(s,venue))
               Path("results/summary.json").write_text(json.dumps(reports,indent=2))
               with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
-                  f.write("## Live read-only PublicNode benchmark\nPositive delta means gRPC arrived first. Timings are application arrival, not chain execution or trade inclusion. Watchlist uses signers observed in first 15 seconds; not proof of wallet-specific filtering. No orders built or broadcast.\n\n")
+                  f.write("## Live read-only PublicNode benchmark\nPositive delta means gRPC arrived first. Timings are application arrival, not chain execution or trade inclusion. Independent slot reference is approximate; inspect each venue JSON for slot lag and startup diagnostics. Watchlist uses signers observed in first 15 seconds; not proof of wallet-specific filtering. No orders built or broadcast.\n\n")
                   f.write("| Venue | Matched | gRPC first | Median delta ms | Decode+classify P95 ms | Launches | Watched-signer swaps | RPC verified | Result |\n|---|---:|---:|---:|---:|---:|---:|---:|---|\n")
                   for r in reports:
                       f.write("| "+ " | ".join(map(str,[r["venue"],r["matched"],r["grpc_first"],round(r["ws_minus_grpc_ms"]["p50"],3) if r["ws_minus_grpc_ms"] else "N/A",round(r["arrival_to_classification_ms"]["p95"],3) if r["arrival_to_classification_ms"] else "N/A",r["launch_signals"]["observed"],r["previously_observed_signer_swap_signals"]["observed"],r["rpc_verified"],r["result"]]))+" |\n")
