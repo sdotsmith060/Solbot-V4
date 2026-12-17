@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: d5a4539a77d78b2f3355f3d8415ccbd956fd291b
+          ref: df7ca224beb9bb475b3615e9ddf6ef0e6dd969ae
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d5a4539a77d78b2f3355f3d8415ccbd956fd291b
+          test "$(git rev-parse HEAD)" = df7ca224beb9bb475b3615e9ddf6ef0e6dd969ae
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -185,6 +185,31 @@ jobs:
             await expect(page.getByText("Development fee reference",{exact:false})).toBeVisible();
             await page.goto("/solana-volume-bot");
             expect(await page.locator("main a[href^='/dashboard']").count()).toBe(0);
+          });
+          test("new verified tool handoffs, instructions and 320px layouts", async ({page})=>{
+            const direct=[
+              ["/raydium-launchlab","Open LaunchLab form","/dashboard/launchlab"],
+              ["/pumpswap-pool-creator","Open PumpSwap pool form","/dashboard/pumpswap"],
+              ["/solana-wallet-tools","Open wallet dashboard","/dashboard/wallets"],
+              ["/wallet-recovery","Open session recovery","/dashboard/recover"],
+              ["/solana-freeze-authority","Review freeze authority","/dashboard/freeze"],
+            ];
+            for(const [route,label,destination] of direct){
+              await page.goto(route,{waitUntil:"domcontentloaded"});
+              await expect(page.getByRole("link",{name:label,exact:true})).toHaveAttribute("href",destination);
+              await expect(page.locator("#how-to-use li")).toHaveCount(4);
+              await expect(page.getByRole("heading",{level:1})).toHaveCount(1);
+            }
+            await page.setViewportSize({width:320,height:720});
+            for(const [route] of direct){
+              await page.goto(route);
+              expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+              await expect(page.locator("aside.lg\\:sticky")).toBeHidden();
+            }
+            await page.goto("/solana-volume-bot");
+            expect(await page.locator("main a[href^='/dashboard']").count()).toBe(0);
+            await page.goto("/");
+            await expect(page.locator("#tools a.sl-panel")).toHaveCount(8);
           });
           TEST
           ./node_modules/.bin/playwright test tests/e2e/stage-2-public-preview.spec.ts --project=chromium --workers=1
