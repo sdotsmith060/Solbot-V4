@@ -1,0 +1,237 @@
+'use strict';
+// Isolated paired QA: original confirmed builder vs snapshot-fed variant.
+// Only read-only RPC and signed simulation are permitted. Never broadcast.
+const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('node:module');
+const {spawn}=require('node:child_process'),readline=require('node:readline');
+const {performance}=require('node:perf_hooks');
+const root=process.cwd(),src=path.join(root,'bot/src');
+const req=createRequire(path.join(src,'package.json'));
+process.env.TS_NODE_PROJECT=path.join(src,'tsconfig.json');
+req('ts-node/register/transpile-only');
+const {Connection,Keypair,PublicKey}=req('@solana/web3.js');
+const {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,getAssociatedTokenAddressSync}=req('@solana/spl-token');
+const {OnlinePumpSdk,bondingCurvePda}=req('@pump-fun/pump-sdk');
+const {buildDirectPumpCurveTransaction:baselineBuilder}=require(path.join(src,'pumpCurveDirect.ts'));
+const EXPECTED='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+const allowed=new Set(['getGenesisHash','getBalance','getAccountInfo','getMultipleAccounts','getLatestBlockhash','getSlot','getTransaction','simulateTransaction','getBlockHeight','getMinimumBalanceForRentExemption','isBlockhashValid','getTokenAccountBalance','getTokenSupply','getVersion','getEpochInfo','getSignatureStatuses']);
+const rows=[],cacheErrors=[],rpcCounts={};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const elapsed=t=>+(performance.now()-t).toFixed(3);
+const check=(v,m)=>{if(!v)throw Error(m)};
+const safe=e=>{const m=String(e?.message||'');return /^[A-Z][A-Z0-9_]+$/.test(m)?m:String(e?.name||'Error')};
+function save(summary){
+ fs.mkdirSync('results',{recursive:true});
+ fs.writeFileSync('results/pump-latency.json',JSON.stringify({rows,cacheErrors,rpcCounts,summary,broadcasts:0},null,2));
+}
+function snapshotBuilder(){
+ // Copy the exact production source into an isolated checkout. Change only its
+ // state acquisition; keep all quote arithmetic and instruction policy checks.
+ let s=fs.readFileSync(path.join(src,'pumpCurveDirect.ts'),'utf8');
+ const swap=(from,to)=>{check(s.split(from).length===2,'SOURCE_PATCH_MISMATCH');s=s.replace(from,to)};
+ swap("  intent: DirectPumpIntent,\n): Promise<VersionedTransaction> {","  intent: DirectPumpIntent,\n  snapshot: any,\n): Promise<VersionedTransaction> {");
+ swap("  const [mintInfo, curveInfo] = await Promise.all([\n    connection.getAccountInfo(mint, 'confirmed'),\n    connection.getAccountInfo(curve, 'confirmed'),\n  ]);","  const {mintInfo, curveInfo} = snapshot;");
+ swap("  const online = new OnlinePumpSdk(connection);\n  const [global,feeConfig] = await Promise.all([online.fetchGlobal(),online.fetchFeeConfig()]);","  const {global,feeConfig} = snapshot;");
+ swap("    const associatedUserAccountInfo = await connection.getAccountInfo(userAta,'confirmed');","    if (!userAta.equals(snapshot.userAta)) throw Error('QA_ATA_SNAPSHOT_MISMATCH');\n    const associatedUserAccountInfo = snapshot.associatedUserAccountInfo;");
+ swap("  const {blockhash} = await connection.getLatestBlockhash('confirmed');","  const {blockhash} = snapshot;");
+ const target=path.join(src,'pumpCurveDirectBenchmark.ts');
+ fs.writeFileSync(target,s);
+ fs.mkdirSync('results',{recursive:true});
+ fs.writeFileSync('results/snapshot-builder-source.ts',s);
+ return require(target).buildDirectPumpCurveTransaction;
+}
+function dist(a){const x=a.filter(Number.isFinite).sort((a,b)=>a-b);if(!x.length)return null;const q=p=>x[Math.max(0,Math.ceil(p*x.length)-1)];return {n:x.length,min:x[0],p50:q(.5),p95:q(.95),p99:q(.99),max:x.at(-1)}}
+async function main(){
+ check(process.env.DRY_RUN==='true'&&process.env.PAYMENT_AUTHORIZATION==='NONE_NO_BROADCAST','NO_BROADCAST_GUARD');
+ const token=process.env.PUBLICNODE_TOKEN||'',url=process.env.RPC_URL_2||'';
+ check(/^[a-zA-Z0-9]+$/.test(token),'MISSING_PUBLICNODE_TOKEN');
+ check(url&&new URL(url).hostname==='mainnet.helius-rpc.com'&&new URL(url).protocol==='https:','MISSING_EXISTING_HELIUS_RPC');
+ const pub='https://solana-rpc.publicnode.com/'+token;
+ const bytes=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64||'','base64');
+ delete process.env.SOLBOT_TEST_KEYPAIR_B64;delete process.env.RPC_URL_2;
+ check(bytes.length===64,'MISSING_TEST_SIGNER');
+ const owner=Keypair.fromSecretKey(Uint8Array.from(bytes));bytes.fill(0);
+ check(owner.publicKey.toBase58()===EXPECTED,'WRONG_TEST_OWNER');
+ const fastBuilder=snapshotBuilder();
+ const count=(tag,method)=>{const k=tag+':'+method;rpcCounts[k]=(rpcCounts[k]||0)+1};
+ const connection=(tag,minSlot=0)=>new Connection(url,{commitment:'confirmed',disableRetryOnRateLimit:true,fetch:async(input,init)=>{
+   check(String(input)===url,'RPC_ENDPOINT_GUARD');
+   const body=JSON.parse(String(init?.body||'{}'));
+   for(const c of Array.isArray(body)?body:[body]){
+     check(allowed.has(c.method),'RPC_METHOD_GUARD');count(tag,c.method);
+     const i={getAccountInfo:1,getMultipleAccounts:1,getLatestBlockhash:0,simulateTransaction:1}[c.method];
+     if(minSlot&&i!==undefined){c.params??=[];const cfg=c.params[i];c.params[i]={...(typeof cfg==='string'?{commitment:cfg}:cfg||{}),minContextSlot:minSlot};}
+   }
+   return fetch(input,{...init,body:JSON.stringify(body),signal:AbortSignal.timeout(8000)});
+ }});
+ const rpc=async(endpoint,tag,method,params)=>{
+   check([url,pub].includes(endpoint)&&allowed.has(method),'RAW_RPC_GUARD');count(tag,method);
+   const res=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:AbortSignal.timeout(5000)});
+   const d=await res.json();
+   return {status:res.status,errorCode:d.error?.code??null,result:d.result??null};
+ };
+ const shared=connection('background');
+ check(await shared.getGenesisHash()===GENESIS,'WRONG_HELIUS_NETWORK');
+ check((await rpc(pub,'background','getGenesisHash',[])).result===GENESIS,'WRONG_PUBLICNODE_NETWORK');
+ const balanceBefore=await shared.getBalance(owner.publicKey,'confirmed');check(balanceBefore>=12000000,'TEST_BALANCE_TOO_LOW');
+ let cache=null,refreshBusy=false;
+ const online=new OnlinePumpSdk(shared);
+ async function refresh(){
+   if(refreshBusy)return;refreshBusy=true;
+   const start=performance.now();
+   try{
+     const [global,feeConfig,hash,slot]=await Promise.all([online.fetchGlobal(),online.fetchFeeConfig(),shared.getLatestBlockhashAndContext('finalized'),shared.getSlot('processed')]);
+     const valid=await shared.isBlockhashValid(hash.value.blockhash,{commitment:'confirmed'});
+     check(valid.value===true,'CACHE_BLOCKHASH_INVALID');
+     cache={global,feeConfig,blockhash:hash.value.blockhash,lastValidBlockHeight:hash.value.lastValidBlockHeight,slot,validatedAt:performance.now(),refreshMs:elapsed(start)};
+   }catch(e){cacheErrors.push(safe(e));}finally{refreshBusy=false;}
+ }
+ await refresh();
+ check(cache,'CACHE_WARMUP_FAILED');
+ const timer=setInterval(()=>{void refresh()},3000);
+ const intent=e=>({direction:'buy',amount:0.001,mint:e.mint,user:owner.publicKey,slippageFraction:0.01,priorityFeeSol:0});
+ function sign(tx,r){
+   check(tx.message.header.numRequiredSignatures===1&&tx.message.staticAccountKeys[0].equals(owner.publicKey),'SIGNER_POLICY');
+   const t=performance.now();tx.sign([owner]);r.signMs=elapsed(t);
+   check(tx.signatures[0]?.some(x=>x!==0),'SIGNATURE_MISSING');
+   const bytes=tx.serialize();r.packetBytes=bytes.length;check(bytes.length<=1232,'PACKET_TOO_LARGE');return bytes;
+ }
+ async function simulate(bytes,commitment,slot,tag){
+   const packet=Buffer.from(bytes).toString('base64');
+   const cfg={encoding:'base64',commitment,sigVerify:true,replaceRecentBlockhash:false,minContextSlot:slot};
+   const attempts=[],start=performance.now();let result=null;
+   for(const [provider,endpoint] of [['helius',url],['publicnode',pub]]){
+     try{
+       const x=await rpc(endpoint,tag,'simulateTransaction',[packet,cfg]);const v=x.result;
+       attempts.push({provider,http:x.status,code:x.errorCode,slot:v?.context?.slot??null,error:v?.value?.err??null});
+       if(v?.context?.slot>=slot&&v.value){result=v;if(v.value.err!=='BlockhashNotFound')break;}
+     }catch(e){attempts.push({provider,error:safe(e)});}
+   }
+   return {ok:Boolean(result?.value&&result.value.err===null),ms:elapsed(start),slot:result?.context?.slot??null,error:result?.value?.err??null,units:result?.value?.unitsConsumed??null,attempts};
+ }
+ async function sourceConfirmed(e){
+   const t=performance.now();
+   for(let i=0;i<12;i++){
+     const s=await shared.getSignatureStatuses([e.signature]);const v=s.value[0];
+     if(v&&v.slot===e.slot&&v.err===null&&['confirmed','finalized'].includes(v.confirmationStatus))return {ok:true,ms:elapsed(t)};
+     if(v?.err)break;
+     await sleep(200);
+   }return {ok:false,ms:elapsed(t)};
+ }
+ async function verify(e){
+   for(let i=0;i<3;i++){
+     for(const [provider,endpoint] of [['helius',url],['publicnode',pub]]){
+       try{
+         const x=await rpc(endpoint,'verification','getTransaction',[e.signature,{commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:1}]);const tx=x.result;
+         if(tx&&tx.slot===e.slot&&tx.meta?.err===null&&tx.transaction?.signatures?.includes(e.signature))return {ok:true,provider,version:tx.version??null};
+       }catch{}
+     }await sleep(300);
+   }return {ok:false};
+ }
+ async function original(e,confirmation){
+   const r={mode:'baseline_confirmed',status:'FAILED'},c=connection('baseline',e.slot),t=performance.now();
+   try{
+     const confirmed=await confirmation;r.confirmationWaitMs=confirmed.ms;check(confirmed.ok,'SOURCE_NOT_CONFIRMED');
+     const start=performance.now();const tx=await baselineBuilder(c,intent(e));r.prepareMs=elapsed(start);
+     const h=performance.now();
+     // Match previous baseline's conservative blockhash replacement.
+     const stable=await shared.getLatestBlockhash('finalized');
+     const v=await shared.isBlockhashValid(stable.blockhash,{commitment:'confirmed',minContextSlot:e.slot});
+     check(v.value&&v.context.slot>=e.slot,'BASELINE_HASH_INVALID');tx.message.recentBlockhash=stable.blockhash;r.hashMs=elapsed(h);
+     const bytes=sign(tx,r);r.pathToSignedMs=elapsed(t);r.arrivalToSignedMs=Date.now()-e.arrival_wall_ms;
+     r.confirmedSimulation=await simulate(bytes,'confirmed',e.slot,'baseline');
+     r.status=r.confirmedSimulation.ok?'SIMULATION_PASS':'SIMULATION_REJECTED';
+     r.arrivalToSimulationMs=Date.now()-e.arrival_wall_ms;
+   }catch(e){r.error=safe(e);}
+   return r;
+ }
+ async function optimized(e,confirmation){
+   const r={mode:'batched_processed_snapshot',status:'FAILED'},t=performance.now();
+   try{
+     const w=cache;check(w&&performance.now()-w.validatedAt<=6500,'CACHE_STALE');
+     r.cacheAgeMs=+(performance.now()-w.validatedAt).toFixed(3);
+     r.cacheSlotLag=w.slot-e.slot;
+     check(r.cacheSlotLag<=12&&r.cacheSlotLag>=-30,'BACKGROUND_SLOT_INCONSISTENT');
+     const mint=new PublicKey(e.mint),curve=bondingCurvePda(mint);
+     const ataA=getAssociatedTokenAddressSync(mint,owner.publicKey,false,TOKEN_PROGRAM_ID);
+     const ataB=getAssociatedTokenAddressSync(mint,owner.publicKey,false,TOKEN_2022_PROGRAM_ID);
+     const s=performance.now();
+     const batch=await shared.getMultipleAccountsInfoAndContext([mint,curve,ataA,ataB],{commitment:'processed',minContextSlot:e.slot});
+     r.stateFetchMs=elapsed(s);r.snapshotSlot=batch.context.slot;
+     check(batch.context.slot>=e.slot&&batch.context.slot-e.slot<=12,'MARKET_SNAPSHOT_STALE');
+     const [mintInfo,curveInfo,legacyAta,token22Ata]=batch.value;
+     check(mintInfo&&curveInfo,'PROCESSED_MARKET_NOT_VISIBLE');
+     check(mintInfo.owner.equals(TOKEN_PROGRAM_ID)||mintInfo.owner.equals(TOKEN_2022_PROGRAM_ID),'MINT_PROGRAM_INVALID');
+     const legacy=mintInfo.owner.equals(TOKEN_PROGRAM_ID);
+     const snap={mintInfo,curveInfo,global:w.global,feeConfig:w.feeConfig,userAta:legacy?ataA:ataB,associatedUserAccountInfo:legacy?legacyAta:token22Ata,blockhash:w.blockhash};
+     // Snapshot-fed builder makes zero RPC calls; a throwing proxy makes this an explicit check.
+     const noRpc=new Proxy({},{get(){throw Error('SNAPSHOT_BUILDER_NETWORK_ACCESS')}});
+     const start=performance.now();const tx=await fastBuilder(noRpc,intent(e),snap);r.localBuildMs=elapsed(start);
+     const bytes=sign(tx,r);r.localBuildAndSignMs=elapsed(start);
+     r.pathToSignedMs=elapsed(t);r.arrivalToSignedMs=Date.now()-e.arrival_wall_ms;
+     r.processedSimulation=await simulate(bytes,'processed',e.slot,'optimized_processed');
+     r.arrivalToProcessedSimulationMs=Date.now()-e.arrival_wall_ms;
+     const confirmed=await confirmation;r.confirmationWaitMs=confirmed.ms;
+     if(confirmed.ok){
+       r.confirmedSimulation=await simulate(bytes,'confirmed',Math.max(e.slot,batch.context.slot),'optimized_confirmed');
+       r.arrivalToConfirmedSimulationMs=Date.now()-e.arrival_wall_ms;
+     }
+     r.status=r.processedSimulation.ok&&r.confirmedSimulation?.ok?'SIMULATION_PASS':'SIMULATION_REJECTED';
+     // Replay only after live timings; no RPC, no remote simulation, no submission.
+     // Fixed captured state: internal processing cost, NOT fresh live events.
+     if(r.status==='SIMULATION_PASS'){
+       r.warmReplayMs=[];
+       for(let i=0;i<20;i++){
+         const x=performance.now();const z=await fastBuilder(noRpc,intent(e),snap);sign(z,{});r.warmReplayMs.push(elapsed(x));
+       }
+     }
+   }catch(e){r.error=safe(e);}
+   return r;
+ }
+ const child=spawn('python',['-u','qa-home/qa/publicnode-pump-event-sample.py'],{cwd:root,env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,QA_SAMPLE_LIMIT:'8',QA_SAMPLE_DURATION:'150'},stdio:['ignore','pipe','pipe']});
+ const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});
+ child.stderr.on('data',()=>{});
+ let collector=null;
+ try{
+   for await(const line of readline.createInterface({input:child.stdout,crlfDelay:Infinity})){
+     const e=JSON.parse(line);
+     if(e.kind==='collector_summary'){collector=e;break;}
+     const row={event:e,queueMs:Date.now()-e.arrival_wall_ms};
+     rows.push(row);
+     try{
+       check(['launch','buy'].includes(e.kind)&&Number.isSafeInteger(e.slot)&&e.slot>0,'INVALID_EVENT');
+       check(new PublicKey(e.mint).toBase58()===e.mint,'INVALID_MINT');
+       if(row.queueMs>5000){row.skip='STALE_QUEUE';continue;}
+       const confirmation=sourceConfirmed(e).catch(()=>({ok:false,ms:null}));
+       // Paired same-event runs start together; concurrent RPC use may affect timings.
+       [row.baseline,row.optimized]=await Promise.all([original(e,confirmation),optimized(e,confirmation)]);
+       row.source=await verify(e);
+     }catch(err){row.error=safe(err);}
+     finally{console.log(JSON.stringify(row));save();}
+   }
+ }finally{clearInterval(timer);if(child.exitCode===null)child.kill();}
+ const code=await exit;check(code===0&&collector,'COLLECTOR_FAILED');
+ const balanceAfter=await shared.getBalance(owner.publicKey,'confirmed');
+ const reports={};
+ for(const kind of ['launch','buy']){
+   const rr=rows.filter(r=>r.event.kind===kind);
+   const modeStats={};
+   for(const mode of ['baseline','optimized']){
+     const all=rr.map(r=>r[mode]).filter(Boolean);
+     const ok=rr.filter(r=>r.source?.ok&&r[mode]?.status==='SIMULATION_PASS').map(r=>r[mode]);
+     modeStats[mode]={observed:rr.length,attempted:all.length,verifiedSimulationPass:ok.length,arrivalToSigned:dist(ok.map(r=>r.arrivalToSignedMs)),pathToSigned:dist(ok.map(r=>r.pathToSignedMs)),localBuildAndSign:dist(ok.map(r=>r.localBuildAndSignMs)),marketStateFetch:dist(ok.map(r=>r.stateFetchMs)),warmReplay:dist(ok.flatMap(r=>r.warmReplayMs||[])),under50ms:ok.filter(r=>r.arrivalToSignedMs<=50).length,under15ms:ok.filter(r=>r.arrivalToSignedMs<=15).length};
+   }
+   reports[kind]=modeStats;
+ }
+ const summary={reports,collector,balanceBefore,balanceAfter,broadcasts:0,notes:'Separate live received-to-signed, processed and confirmed simulation, and fixed-state local replay. Cache uses bounded TTL, not streaming invalidation. No inclusion test.'};
+ save(summary);console.log('LATENCY_SUMMARY='+JSON.stringify(summary));
+ fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Paired live-event Pump latency benchmark (no send)\n\n'+
+  '| Signal | Mode | Verified simulations | P50 live signed ms | P95 live signed ms | P50 local build/sign ms | Under 50 ms | Under 15 ms |\n|---|---|---:|---:|---:|---:|---:|---:|\n'+
+  Object.entries(reports).flatMap(([kind,modes])=>Object.entries(modes).map(([mode,x])=>'| '+[kind,mode,x.verifiedSimulationPass+'/'+x.observed,x.arrivalToSigned?.p50??'N/A',x.arrivalToSigned?.p95??'N/A',x.localBuildAndSign?.p50??'N/A',x.under50ms,x.under15ms].join(' | ')+' |')).join('\n')+
+  '\n\nWarm replay is not live latency. Processed-state execution is experimental and not broadcast. Targets are reported, not assumed.\n');
+ check(balanceBefore===balanceAfter,'BALANCE_CHANGED');
+ // Minimum evidence threshold for BOTH arms and both event types; targets
+ // remain separate so a green job does not imply 50 ms latency was achieved.
+ if(Object.values(reports).some(x=>x.baseline.verifiedSimulationPass<2||x.optimized.verifiedSimulationPass<2))process.exitCode=2;
+}
+main().catch(e=>{console.error('LATENCY_QA_FAILED='+safe(e));save();process.exitCode=1});
