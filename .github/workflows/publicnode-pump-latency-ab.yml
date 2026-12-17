@@ -1,4 +1,4 @@
-name: PublicNode Pump paired latency benchmark - no send
+name: PublicNode Pump isolated latency benchmark - no send
 on:
   workflow_dispatch:
   push:
@@ -14,7 +14,7 @@ jobs:
   measure:
     environment: Test
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 22
     env:
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
@@ -47,12 +47,20 @@ jobs:
           node --check qa-home/qa/publicnode-pump-latency-ab.cjs
           mkdir -p results
           git -C bot rev-parse HEAD > results/source-commit.txt
-      - name: Compare paired live-event builds and signed simulations
+      - name: Measure optimized and baseline in separate paced live cohorts
         env:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
-        run: node qa-home/qa/publicnode-pump-latency-ab.cjs
+        run: |
+          set +e
+          QA_MODE=optimized node qa-home/qa/publicnode-pump-latency-ab.cjs
+          optimized_status=$?
+          sleep 15
+          QA_MODE=baseline node qa-home/qa/publicnode-pump-latency-ab.cjs
+          baseline_status=$?
+          echo "Optimized exit: $optimized_status; baseline exit: $baseline_status"
+          if [ "$optimized_status" -ne 0 ] || [ "$baseline_status" -ne 0 ]; then exit 2; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
