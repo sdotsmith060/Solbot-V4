@@ -219,8 +219,12 @@ jobs:
                   try:
                       async with s.post(RPC,json={"jsonrpc":"2.0","id":1,"method":"getGenesisHash"}) as r:
                           x=await r.json(content_type=None)
-                      if x.get("result")!="5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2d":raise ValueError("genesis")
-                  except Exception:
+                      diagnostic={"http_status":r.status,"rpc_error_code":(x.get("error") or {}).get("code"),"genesis_matches":x.get("result")=="5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"}
+                      Path("results/preflight.json").write_text(json.dumps(diagnostic,indent=2))
+                      print("HTTPS preflight:",json.dumps(diagnostic),flush=True)
+                      if not diagnostic["genesis_matches"] or r.status!=200:raise ValueError("genesis")
+                  except Exception as exc:
+                      print("HTTPS preflight exception type:",type(exc).__name__,flush=True)
                       raise SystemExit("PublicNode HTTPS mainnet preflight failed; no token printed")
                   for venue in PROGRAMS:reports.append(await observe(s,venue))
               Path("results/summary.json").write_text(json.dumps(reports,indent=2))
