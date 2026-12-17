@@ -92,7 +92,7 @@ jobs:
           for(const [label,file] of [['USDC','live-usdc-crosscheck'],['PYUSD','live-pyusd-crosscheck'],['BONK','live-bonk-markets'],['Pump migrated','live-pump-migrated'],['Pump active','live-pump-active']]){
             const v=JSON.parse(fs.readFileSync('free-tool-proof/'+file+'.json','utf8'));
             const x=v.report;
-            console.log(JSON.stringify({label,mint:x.mint,program:x.program,metadataSource:x.metadata.source,metadataName:x.metadata.name,metadataImageCheck:x.metadata.imageCheck,metadataPointer:x.metadata.pointerAddress,pools:x.markets.length,marketStatus:x.marketsStatus,graduation:x.graduation.phase}));
+            console.log(JSON.stringify({label,mint:x.mint,program:x.program,metadataSource:x.metadata.source,metadataName:x.metadata.name,metadataUri:x.metadata.uri,metadataImageUrl:x.metadata.imageUrl,metadataImageCheck:x.metadata.imageCheck,metadataPointer:x.metadata.pointerAddress,pools:x.markets.length,marketStatus:x.marketsStatus,graduation:x.graduation.phase}));
           }
           JS
           # Independent failure server: deliberately unreachable read-only RPC must fail safely, never return fabricated facts.
