@@ -16,13 +16,15 @@ const EXPECTED='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
 const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const allowed=new Set(['getGenesisHash','getBalance','getAccountInfo','getMultipleAccounts','getLatestBlockhash','getSlot','getTransaction','simulateTransaction','getBlockHeight','getMinimumBalanceForRentExemption','isBlockhashValid','getTokenAccountBalance','getTokenSupply','getVersion','getEpochInfo','getSignatureStatuses']);
 const rows=[],cacheErrors=[],rpcCounts={},rpcFailures={},replays=[];
+const mode=process.env.QA_MODE||'paired';
+const resultPath='results/pump-latency-'+mode+'.json';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const elapsed=t=>+(performance.now()-t).toFixed(3);
 const check=(v,m)=>{if(!v)throw Error(m)};
 const safe=e=>{const m=String(e?.message||'');return /^[A-Z][A-Z0-9_]+$/.test(m)?m:/429|rate.limit|too many/i.test(m)?'RATE_LIMIT':/minimum context slot/i.test(m)?'MIN_CONTEXT_SLOT':/timeout|abort/i.test(m)?'TIMEOUT':typeof e?.code==='number'?'RPC_'+e.code:String(e?.name||'Error')};
 function save(summary){
  fs.mkdirSync('results',{recursive:true});
- fs.writeFileSync('results/pump-latency.json',JSON.stringify({rows,cacheErrors,rpcCounts,rpcFailures,summary,broadcasts:0},null,2));
+ fs.writeFileSync(resultPath,JSON.stringify({rows,cacheErrors,rpcCounts,rpcFailures,summary,broadcasts:0},null,2));
 }
 function snapshotBuilder(){
  // Copy the exact production source into an isolated checkout. Change only its
@@ -42,6 +44,7 @@ function snapshotBuilder(){
 }
 function dist(a){const x=a.filter(Number.isFinite).sort((a,b)=>a-b);if(!x.length)return null;const q=p=>x[Math.max(0,Math.ceil(p*x.length)-1)];return {n:x.length,min:x[0],p50:q(.5),p95:q(.95),p99:q(.99),max:x.at(-1)}}
 async function main(){
+ check(['baseline','optimized','paired'].includes(mode),'INVALID_QA_MODE');
  check(process.env.DRY_RUN==='true'&&process.env.PAYMENT_AUTHORIZATION==='NONE_NO_BROADCAST','NO_BROADCAST_GUARD');
  const token=process.env.PUBLICNODE_TOKEN||'',url=process.env.RPC_URL_2||'';
  check(/^[a-zA-Z0-9]+$/.test(token),'MISSING_PUBLICNODE_TOKEN');
@@ -99,9 +102,8 @@ async function main(){
      cache={global,feeConfig,blockhash:hash.value.blockhash,lastValidBlockHeight:hash.value.lastValidBlockHeight,slot,validatedAt:performance.now(),refreshMs:elapsed(start)};
    }catch(e){cacheErrors.push(safe(e));}finally{refreshBusy=false;}
  }
- await refresh();
- check(cache,'CACHE_WARMUP_FAILED');
- const timer=setInterval(()=>{void refresh()},3000);
+ if(mode!=='baseline'){await refresh();check(cache,'CACHE_WARMUP_FAILED');}
+ const timer=mode==='baseline'?null:setInterval(()=>{void refresh()},3000);
  const intent=e=>({direction:'buy',amount:0.001,mint:e.mint,user:owner.publicKey,slippageFraction:0.01,priorityFeeSol:0});
  function sign(tx,r){
    check(tx.message.header.numRequiredSignatures===1&&tx.message.staticAccountKeys[0].equals(owner.publicKey),'SIGNER_POLICY');
@@ -210,7 +212,7 @@ async function main(){
    }catch(e){r.error=safe(e);}
    return r;
  }
- const child=spawn('python',['-u','qa-home/qa/publicnode-pump-event-sample.py'],{cwd:root,env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,QA_SAMPLE_LIMIT:'8',QA_SAMPLE_DURATION:'150'},stdio:['ignore','pipe','pipe']});
+ const child=spawn('python',['-u','qa-home/qa/publicnode-pump-event-sample.py'],{cwd:root,env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,QA_SAMPLE_LIMIT:'8',QA_SAMPLE_DURATION:'180',QA_SAMPLE_SPACING:mode==='paired'?'0':'5'},stdio:['ignore','pipe','pipe']});
  const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});
  child.stderr.on('data',()=>{});
  let collector=null;
@@ -226,7 +228,9 @@ async function main(){
        if(row.queueMs>5000){row.skip='STALE_QUEUE';continue;}
        const confirmation=sourceConfirmed(e).catch(()=>({ok:false,ms:null}));
        // Paired same-event runs start together; concurrent RPC use may affect timings.
-       [row.baseline,row.optimized]=await Promise.all([original(e,confirmation),optimized(e,confirmation)]);
+       if(mode==='paired')[row.baseline,row.optimized]=await Promise.all([original(e,confirmation),optimized(e,confirmation)]);
+       else if(mode==='baseline')row.baseline=await original(e,confirmation);
+       else row.optimized=await optimized(e,confirmation);
        // Historical source verification is deliberately deferred until collection ends.
      }catch(err){row.error=safe(err);}
      finally{console.log(JSON.stringify(row));save();}
@@ -246,7 +250,7 @@ async function main(){
  for(const kind of ['launch','buy']){
    const rr=rows.filter(r=>r.event.kind===kind);
    const modeStats={};
-   for(const mode of ['baseline','optimized']){
+   for(const mode of (process.env.QA_MODE&&process.env.QA_MODE!=='paired'?[process.env.QA_MODE]:['baseline','optimized'])){
      const all=rr.map(r=>r[mode]).filter(Boolean);
      const ok=rr.filter(r=>r.source?.ok&&r[mode]?.status==='SIMULATION_PASS').map(r=>r[mode]);
      modeStats[mode]={observed:rr.length,attempted:all.length,verifiedSimulationPass:ok.length,arrivalToSigned:dist(ok.map(r=>r.arrivalToSignedMs)),pathToSigned:dist(ok.map(r=>r.pathToSignedMs)),localBuildAndSign:dist(ok.map(r=>r.localBuildAndSignMs)),marketStateFetch:dist(ok.map(r=>r.stateFetchMs)),warmReplay:dist(ok.flatMap(r=>r.warmReplayMs||[])),under50ms:ok.filter(r=>r.arrivalToSignedMs<=50).length,under15ms:ok.filter(r=>r.arrivalToSignedMs<=15).length};
@@ -255,9 +259,9 @@ async function main(){
    modeStats.pairedComparison={n:paired.length,baselineMinusOptimizedMs:dist(paired.map(r=>r.baseline.arrivalToSignedMs-r.optimized.arrivalToSignedMs)),speedup:dist(paired.filter(r=>r.optimized.arrivalToSignedMs>0).map(r=>r.baseline.arrivalToSignedMs/r.optimized.arrivalToSignedMs))};
    reports[kind]=modeStats;
  }
- const summary={reports,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0,notes:'Separate live received-to-signed, processed and confirmed simulation, and fixed-state local replay. Cache uses bounded TTL, not streaming invalidation. No inclusion test.'};
+ const summary={mode,reports,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0,notes:'Separate live received-to-signed, processed and confirmed simulation, and fixed-state local replay. Isolated modes use different live events; not a paired comparison. Paced samples exclude other signals and do not establish full-load throughput. Cache uses bounded TTL, not streaming invalidation. No inclusion test.'};
  save(summary);console.log('LATENCY_SUMMARY='+JSON.stringify(summary));
- fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Paired live-event Pump latency benchmark (no send)\n\n'+
+ fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Live-event Pump latency benchmark (no send): '+mode+'\n\n'+
   '| Signal | Mode | Verified simulations | P50 live signed ms | P95 live signed ms | P50 local build/sign ms | Under 50 ms | Under 15 ms |\n|---|---|---:|---:|---:|---:|---:|---:|\n'+
   Object.entries(reports).flatMap(([kind,modes])=>Object.entries(modes).filter(([mode])=>mode!=='pairedComparison').map(([mode,x])=>'| '+[kind,mode,x.verifiedSimulationPass+'/'+x.observed,x.arrivalToSigned?.p50??'N/A',x.arrivalToSigned?.p95??'N/A',x.localBuildAndSign?.p50??'N/A',x.under50ms,x.under15ms].join(' | ')+' |')).join('\n')+
   '\n\nWarm replay is not live latency. Processed-state execution is experimental and not broadcast. Targets are reported, not assumed.\n');
@@ -266,6 +270,7 @@ async function main(){
  check(balanceBefore===balanceAfter,'BALANCE_CHANGED');
  // Minimum evidence threshold for BOTH arms and both event types; targets
  // remain separate so a green job does not imply 50 ms latency was achieved.
- if(Object.values(reports).some(x=>x.baseline.verifiedSimulationPass<2||x.optimized.verifiedSimulationPass<2||x.pairedComparison.n<2))process.exitCode=2;
+ if(mode==='paired'){if(Object.values(reports).some(x=>x.baseline.verifiedSimulationPass<2||x.optimized.verifiedSimulationPass<2||x.pairedComparison.n<2))process.exitCode=2;}
+ else if(Object.values(reports).some(x=>x[mode].verifiedSimulationPass<2))process.exitCode=2;
 }
-main().catch(e=>{console.error('LATENCY_QA_FAILED='+safe(e));if(!fs.existsSync('results/pump-latency.json'))save();process.exitCode=1});
+main().catch(e=>{console.error('LATENCY_QA_FAILED='+safe(e));if(!fs.existsSync(resultPath))save();process.exitCode=1});
