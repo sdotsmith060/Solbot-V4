@@ -1,4 +1,4 @@
-name: Volume Buy DEX Name SEO - No Spend QA
+name: Solana Launch Tools - Sitewide Venue SEO QA (No Spend)
 on:
   push:
     branches: ['qa/solana-launch-tools-seo-2026-12-16']
@@ -7,84 +7,106 @@ on:
 permissions:
   contents: read
 jobs:
-  seo-only:
+  sitewide-seo:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     env:
       CI: 'true'
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
       NEXT_TELEMETRY_DISABLED: '1'
-      SESSION_DIR: /tmp/volume-buy-seo-preview
+      SESSION_DIR: /tmp/sitewide-dex-seo-preview
       SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
-      SESSION_AUTH_SECRET: 'no-spend-isolated-volume-buy-seo-preview'
+      SESSION_AUTH_SECRET: 'no-spend-isolated-sitewide-dex-seo-preview'
     steps:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 0fbd5b7e5c4df15e6606825e9bc42c9e71dca150
-          fetch-depth: 8
+          ref: bf1b3dacfc4eb67d4423404622f6a245697d7d06
+          fetch-depth: 40
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Enforce exact reviewed SEO revision and no execution changes
+      - name: Enforce immutable SEO-only source and forbidden-code boundaries
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 0fbd5b7e5c4df15e6606825e9bc42c9e71dca150
+          test "$(git rev-parse HEAD)" = bf1b3dacfc4eb67d4423404622f6a245697d7d06
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
-          git diff --name-only HEAD~6 HEAD | tee /tmp/seo-changes.txt
+          git diff --name-only HEAD~17 HEAD | tee /tmp/seo-changes.txt
           node -e "
           const fs=require('fs');
-          const allowed=new Set([
-            'components/marketing/Header.tsx',
-            'components/marketing/MarketingHero.tsx',
-            'components/marketing/ToolCard.tsx',
-            'lib/marketing/public-tool-content.ts',
-            'lib/marketing/seo-targets.ts'
-          ]);
+          const allowed=new Set(["app/guides/page.tsx","app/page.tsx","app/tools/page.tsx","components/marketing/Footer.tsx","components/marketing/Header.tsx","components/marketing/MarketingHero.tsx","components/marketing/ToolCard.tsx","lib/marketing/guides-launch.ts","lib/marketing/guides-management.ts","lib/marketing/guides-venue-routing.ts","lib/marketing/public-categories.ts","lib/marketing/public-guides.ts","lib/marketing/public-tool-content.ts","lib/marketing/seo-targets.ts"]);
           const changed=fs.readFileSync('/tmp/seo-changes.txt','utf8').trim().split(String.fromCharCode(10)).filter(Boolean);
-          if(changed.length!==5||changed.some(x=>!allowed.has(x))) process.exit(1);
-          console.log('PASS: exactly five marketing-only files changed');
+          const invalid=changed.filter(x=>!allowed.has(x));
+          if(changed.length!==allowed.size||invalid.length){console.error('Unexpected changed files:',invalid,changed);process.exit(1);}
+          console.log('PASS: exactly 14 marketing and guide files changed; no bot, wallet, fee, trade, or API changes');
           "
-          grep -q '"href": "/dashboard/volume"' lib/marketing/public-tool-content.ts
-          grep -q 'JupiterZ and OKX are not approved' lib/marketing/public-tool-content.ts
+          grep -q 'MARKETING_PUBLICATION_APPROVED: boolean = false' lib/marketing/publication.ts
           grep -q 'We do not claim direct Meteora or Orca adapters' lib/marketing/public-tool-content.ts
-      - name: Install and compile
+          grep -q 'JupiterZ and OKX are not approved' lib/marketing/public-tool-content.ts
+          grep -q '"href": "/dashboard/volume"' lib/marketing/public-tool-content.ts
+      - name: Install dependencies and verify build + unchanged mint fee regression
         run: |
           set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          ./node_modules/.bin/jest --config jest.config.js tests/unit/launch-pricing.test.ts --runInBand
           ./node_modules/.bin/tsc --noEmit
           ./node_modules/.bin/next build
-      - name: Browser test with no real trades
+      - name: Build public-page smoke tests at 320px 390px and desktop (no transactions)
         run: |
           set -euo pipefail
           ./node_modules/.bin/playwright install --with-deps chromium
           mkdir -p artifacts
-          cat > tests/e2e/seo-volume-buy-preview.spec.ts <<'EOF'
+          cat > tests/e2e/sitewide-venue-seo-preview.spec.ts <<'EOF'
           import {test,expect} from '@playwright/test'
           import fs from 'node:fs'
-          const base='http://127.0.0.1:3105'
+          const root='http://127.0.0.1:3105'
+          const paths=[
+            '/', '/tools','/guides',
+            '/solana-volume-bot',
+            '/pumpswap-pool-creator',
+            '/pump-fun-token-creator',
+            '/raydium-pool-creator',
+            '/raydium-launchlab',
+            '/solana-liquidity-pool',
+            '/guides/pumpswap-vs-raydium-vs-jupiter',
+            '/guides/solana-trading-volume-explained',
+          ]
           for(const width of [320,390,1280]){
-            test('volume-buy SEO and navigation at '+width+'px',async({page})=>{
+            test('sitewide venue SEO '+width+'px',async({page})=>{
               await page.setViewportSize({width,height:860})
-              const homepage=await page.goto(base+'/',{waitUntil:'domcontentloaded'})
-              expect(homepage?.status()).toBe(200)
+              for(const route of paths){
+                const response=await page.goto(root+route,{waitUntil:'domcontentloaded'})
+                expect(response?.status(),route).toBe(200)
+                const head=page.getByRole('heading',{level:1})
+                expect(await head.count(),route).toBe(1)
+                await expect(head).not.toBeEmpty()
+                const robots=await page.locator('meta[name="robots"]').getAttribute('content')
+                expect(robots,route).toMatch(/noindex/)
+                const url=await page.locator('link[rel="canonical"]').getAttribute('href')
+                expect(url,route).toContain(route==='/'?'solanalaunchtools.com/':route)
+                expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),route+' horizontal overflow').toBe(true)
+                if(['/','/tools','/solana-volume-bot','/guides/pumpswap-vs-raydium-vs-jupiter'].includes(route)){
+                  const slug=route==='/'?'home':route.slice(1).replaceAll('/','-')
+                  fs.mkdirSync('artifacts',{recursive:true})
+                  await page.screenshot({path:'artifacts/'+slug+'-'+width+'.png',fullPage:true,animations:'disabled'})
+                }
+              }
+              await page.goto(root+'/')
               expect(await page.locator('a[href="/solana-volume-bot"]').count()).toBeGreaterThanOrEqual(2)
-              const volume=await page.goto(base+'/solana-volume-bot',{waitUntil:'domcontentloaded'})
-              expect(volume?.status()).toBe(200)
-              await expect(page.getByRole('heading',{level:1})).toHaveText(/Solana Volume Buy Bot/)
-              await expect(page.locator('title')).toHaveText(/PumpSwap, Raydium & Jupiter/)
+              expect(await page.locator('a[href="/guides/pumpswap-vs-raydium-vs-jupiter"]').count()).toBeGreaterThanOrEqual(1)
+              await page.goto(root+'/solana-volume-bot')
               await expect(page.getByRole('heading',{name:/Pump.fun, PumpSwap and Raydium volume buy routes/})).toBeVisible()
               await expect(page.getByRole('heading',{name:/Jupiter Metis, DFlow, Meteora and Orca/})).toBeVisible()
               expect(await page.locator('a[href="/dashboard/volume"]').count()).toBeGreaterThanOrEqual(1)
-              const robots=await page.locator('meta[name="robots"]').getAttribute('content')
-              expect(robots).toMatch(/noindex/)
-              expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true)
-              fs.mkdirSync('artifacts',{recursive:true})
-              await page.screenshot({path:'artifacts/volume-buy-seo-'+width+'.png',fullPage:true,animations:'disabled'})
+              await expect.poll(async()=>page.locator('meta[property="og:title"]').getAttribute('content')).toContain('PumpSwap, Raydium & Jupiter')
+              await page.goto(root+'/guides/pumpswap-vs-raydium-vs-jupiter')
+              await expect(page.getByRole('heading',{level:1})).toHaveText(/PumpSwap vs Raydium vs Jupiter/)
+              await expect(page.getByRole('heading',{name:/Meteora and Orca as Jupiter liquidity sources/})).toBeVisible()
+              expect(await page.locator('a[href="/solana-volume-bot"]').count()).toBeGreaterThanOrEqual(1)
             })
           }
           EOF
@@ -96,12 +118,12 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:3105/ >/dev/null
-          ./node_modules/.bin/playwright test tests/e2e/seo-volume-buy-preview.spec.ts --project=chromium --workers=1
-      - name: Save no-spend desktop/mobile proof
+          ./node_modules/.bin/playwright test tests/e2e/sitewide-venue-seo-preview.spec.ts tests/e2e/dashboard-help-and-creation-visuals.spec.ts --project=chromium --workers=1
+      - name: Capture screenshots and test outcomes
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: volume-buy-dex-seo-no-spend-screenshots
+          name: sitewide-dex-seo-no-spend-evidence
           path: |
             artifacts/
             test-results/
