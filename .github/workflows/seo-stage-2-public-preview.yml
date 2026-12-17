@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 7fa6833f7f754e4995a22757167d8ede3f87daa1
+          ref: fa7e17c777c23f290ec4a86988630f6c39de9c75
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 7fa6833f7f754e4995a22757167d8ede3f87daa1
+          test "$(git rev-parse HEAD)" = fa7e17c777c23f290ec4a86988630f6c39de9c75
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -179,6 +179,9 @@ jobs:
             await page.goto("/tools");
             const cards=page.locator("main section[id] a.group.sl-panel");
             await expect(cards).toHaveCount(14);
+            const cardSummaries=await cards.locator("p.mt-2").allTextContents();
+            expect(cardSummaries).toHaveLength(14);
+            expect(cardSummaries.every(summary=>summary.trim().length<=75)).toBe(true);
             const destinations=await cards.evaluateAll(els=>els.map(el=>el.getAttribute("href")));
             expect(new Set(destinations).size).toBe(14);
             for(const path of ["/raydium-launchlab","/pump-fun-token-creator","/pumpswap-pool-creator","/solana-wallet-tools","/wallet-recovery"]) expect(destinations).toContain(path);
