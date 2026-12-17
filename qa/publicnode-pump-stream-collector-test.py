@@ -29,3 +29,20 @@ for kind in ("launch","buy"):
     assert c.extract(raw_event(kind,valid=False))[0]["mint_proof"] is None
     assert c.extract(raw_event(kind,proof=False))[0]["mint_proof"] is None
     print("PASS",kind,"proof extracted from source token balance; incomplete/wrong proof remains in sample")
+
+for kind in ("launch","buy"):
+    lazy=c.extract(raw_event(kind),include_proof=False)[0]
+    assert "mint_proof" not in lazy and c.mint_proof(*lazy.pop("_proof_args"))==c.extract(raw_event(kind))[0]["mint_proof"]
+print("PASS mint proof deferred until after sample selection")
+w=c.Watermark();w.update(100,1000)
+assert w.observe(87,1001)==(13,False)
+assert w.observe(86,1002)==(14,False)
+assert w.observe(85,1003)==(15,True)
+w.reset();assert w.observe(100,1004)==(0,False)
+assert w.observe(74,1005)==(26,True)
+assert w.observe(1,8000)==(None,False)
+print("PASS repeated or severe lag requests reconnect; stale watermark cannot trigger reconnect")
+stamp=c.parse(c.field(11,c.field(1,1700000000)+c.field(2,125000000)))
+assert c.created_at_ms(stamp)==1700000000125
+assert c.created_at_ms({}) is None
+print("PASS optional server creation timestamp reported without assuming availability")
