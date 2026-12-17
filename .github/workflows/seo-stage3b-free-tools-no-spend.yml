@@ -1,0 +1,125 @@
+name: Stage 3B - Free SEO Tools Real Read-only QA
+on:
+  push:
+    branches: ['qa/solana-launch-tools-seo-2026-12-16']
+    paths: ['.github/workflows/seo-stage3b-free-tools-no-spend.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  free-tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      FREE_TOOLS_RPC_URL: 'https://solana-rpc.publicnode.com'
+      SESSION_DIR: '/tmp/site-free-tools-readonly-test'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      SESSION_AUTH_SECRET: 'no-spend-free-tools-test'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 647c7528cf1c54b725da1e072ee0681c65ddf884
+          fetch-depth: 40
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify pinned source and exact file safety boundary
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 647c7528cf1c54b725da1e072ee0681c65ddf884
+          test "$DRY_RUN" = true
+          test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
+          test -z "$(printenv HELIUS_API_KEY || true)"
+          git diff --name-only 6323c73cb77965b1939dec1fe2821148bbdef00d HEAD | tee /tmp/changed-files.txt
+          node <<'JS'
+          const fs=require('node:fs');
+          const expected=new Set(["app/api/free-tools/token/route.ts","app/pump-fun-graduation-checker/page.tsx","app/solana-token-checker/page.tsx","app/solana-token-cost-calculator/page.tsx","app/solana-token-metadata-checker/page.tsx","components/marketing/FreeToolPage.tsx","components/marketing/LaunchCostCalculator.tsx","components/marketing/TokenLookupClient.tsx","components/marketing/ToolCard.tsx","lib/marketing/free-tools/core.ts","lib/marketing/free-tools/limit.ts","lib/marketing/free-tools/lookup.ts","lib/marketing/public-categories.ts","lib/marketing/public-tool-content.ts","tests/e2e/free-seo-tools.spec.ts","tests/unit/free-seo-tools.test.ts"]);
+          const found=fs.readFileSync('/tmp/changed-files.txt','utf8').trim().split('\n').filter(Boolean);
+          if(found.length!==expected.size || found.some(x=>!expected.has(x))){
+            console.error('Unexpected code changes. Expected', [...expected], 'actual', found);
+            process.exit(1);
+          }
+          const pub=fs.readFileSync('lib/marketing/publication.ts','utf8');
+          if(!pub.includes('MARKETING_PUBLICATION_APPROVED: boolean = false'))process.exit(1);
+          console.log('PASS: exactly 16 public-only files, no signer, swap execution, fee, wallet, or dashboard changes');
+          JS
+      - name: Install + unit regression tests + TypeScript + Next production build
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          ./node_modules/.bin/jest --config jest.config.js tests/unit/free-seo-tools.test.ts tests/unit/launch-pricing.test.ts --runInBand
+          ./node_modules/.bin/tsc --noEmit
+          ./node_modules/.bin/next build
+      - name: Install Chromium
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Actual mobile/desktop UI and real on-chain read test
+        run: |
+          set -euo pipefail
+          mkdir -p free-tool-proof
+          ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3105 >free-tool-proof/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:3105/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3105/ >/dev/null
+          export TEST_BASE_URL=http://127.0.0.1:3105
+          ./node_modules/.bin/playwright test tests/e2e/free-seo-tools.spec.ts --project=chromium --workers=1
+          curl --fail --silent --show-error --max-time 35 "http://127.0.0.1:3105/api/free-tools/token?mint=EPjFWdd5AufqSSqeM2q3aVnBwrTnYP3jeL7bEKcVv" >free-tool-proof/live-usdc.json
+          node <<'JS'
+          const f=require('./free-tool-proof/live-usdc.json');
+          if(f.mint!=='EPjFWdd5AufqSSqeM2q3aVnBwrTnYP3jeL7bEKcVv'||f.program!=='SPL Token'||f.decimals!==6||!f.supplyBaseUnits||!f.checkedAt)throw Error('Real RPC mint verification failed');
+          console.log('LIVE USDC verified on Solana mainnet; read-only RPC + market fetch; onchain program, mint decimals and supply confirmed');
+          JS
+          cat > /tmp/verify-public-pages.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const fs=require('fs');
+          (async()=>{
+            const start='http://127.0.0.1:3105',base='https://solanalaunchtools.com';
+            const paths=['/','/tools','/guides','/supported-platforms','/solana-token-checker','/pump-fun-graduation-checker','/solana-token-metadata-checker','/solana-token-cost-calculator','/solana-volume-bot','/solana-token-creator','/raydium-pool-creator','/pumpswap-pool-creator'];
+            const b=await chromium.launch({headless:true,args:['--no-sandbox']}),issues=[];
+            try{
+              const page=await b.newPage({javaScriptEnabled:false});
+              const titleSet=new Set();
+              for(const path of paths){
+                const r=await page.goto(start+path);
+                const title=await page.title(),desc=await page.locator('meta[name="description"]').getAttribute('content'),robots=await page.locator('meta[name="robots"]').getAttribute('content');
+                const canonical=await page.locator('link[rel="canonical"]').getAttribute('href');
+                const headings=await page.locator('main h1').count();
+                if(!r||r.status()!==200||headings!==1||titleSet.has(title)||desc.length<40||desc.length>175||canonical!==base+path||!robots?.includes('noindex'))issues.push({path,status:r?.status(),headings,title,desc,robots,canonical});
+                titleSet.add(title);
+              }
+              for(const width of [320,390]){
+                await page.setViewportSize({width,height:844});
+                for(const path of paths){
+                  await page.goto(start+path);
+                  if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1))issues.push({path,width,issue:'overflow'});
+                  if(path.startsWith('/solana-token-')||path.startsWith('/pump-fun-graduation')){
+                    const name=path.slice(1)+'-'+width;
+                    await page.screenshot({path:'free-tool-proof/'+name+'.png',fullPage:true,animations:'disabled'});
+                  }
+                }
+              }
+              const out={pinnedRevision:'647c7528cf1c54b725da1e072ee0681c65ddf884',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
+              fs.writeFileSync('free-tool-proof/page-audit.json',JSON.stringify(out,null,2));
+              console.log(JSON.stringify(out));
+              if(issues.length)process.exitCode=1;
+            }finally{await b.close();}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+          node /tmp/verify-public-pages.cjs
+      - name: Upload real browser + onchain evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage3b-free-tools-no-spend-evidence
+          path: free-tool-proof/
+          if-no-files-found: warn
