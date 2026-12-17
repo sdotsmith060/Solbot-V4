@@ -24,7 +24,7 @@ jobs:
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
           ref: b34f20e5d5da2c135481f3d46a8a0f2f552befaf
-          fetch-depth: 40
+          fetch-depth: 120
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
