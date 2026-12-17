@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: d5f6dd45e87a754fcbbf8a8deeb51de2a502b509
+          ref: 7c36e21378ea947f43c420b3085c267014504e0f
           fetch-depth: 120
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -32,11 +32,13 @@ jobs:
       - name: Verify pinned source and exact file safety boundary
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d5f6dd45e87a754fcbbf8a8deeb51de2a502b509
+          test "$(git rev-parse HEAD)" = 7c36e21378ea947f43c420b3085c267014504e0f
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test -z "$(printenv HELIUS_API_KEY || true)"
           git diff --name-only 6323c73cb77965b1939dec1fe2821148bbdef00d HEAD | tee /tmp/changed-files.txt
+          git diff --name-only d5f6dd45e87a754fcbbf8a8deeb51de2a502b509 HEAD | tee /tmp/brick2-files.txt
+          diff -u <(printf '%s\n' components/marketing/LaunchCostCalculator.tsx components/marketing/TokenLookupClient.tsx tests/e2e/free-seo-tools-live.spec.ts tests/e2e/free-seo-tools.spec.ts) /tmp/brick2-files.txt
           node <<'JS'
           const fs=require('node:fs');
           const expected=new Set(["app/api/free-tools/token/route.ts","app/layout.tsx","app/page.tsx","app/pump-fun-graduation-checker/page.tsx","app/robots.ts","app/sitemap.ts","app/solana-token-checker/page.tsx","app/solana-token-cost-calculator/page.tsx","app/solana-token-metadata-checker/page.tsx","app/tools/page.tsx","components/marketing/FreeToolPage.tsx","components/marketing/FreeToolsSpotlight.tsx","components/marketing/GuidePage.tsx","components/marketing/LaunchCostCalculator.tsx","components/marketing/TokenLookupClient.tsx","components/marketing/ToolCard.tsx","lib/marketing/free-tools/core.ts","lib/marketing/free-tools/limit.ts","lib/marketing/free-tools/lookup.ts","lib/marketing/metadata.ts","lib/marketing/public-categories.ts","lib/marketing/public-tool-content.ts","lib/marketing/publication.ts","tests/e2e/free-seo-tools-live.spec.ts","tests/e2e/free-seo-tools.spec.ts","tests/unit/free-seo-tools.test.ts"]);
@@ -147,7 +149,7 @@ jobs:
                 await page.goto(start+p,{waitUntil:'domcontentloaded',timeout:20000});
                 await page.screenshot({path:'free-tool-proof/'+(p==='/'?'homepage':'tools-directory')+'-desktop.png',fullPage:true,animations:'disabled'});
               }
-              const out={pinnedRevision:'d5f6dd45e87a754fcbbf8a8deeb51de2a502b509',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
+              const out={pinnedRevision:'7c36e21378ea947f43c420b3085c267014504e0f',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
               fs.writeFileSync('free-tool-proof/page-audit.json',JSON.stringify(out,null,2));
               console.log(JSON.stringify(out));
               if(issues.length)process.exitCode=1;
