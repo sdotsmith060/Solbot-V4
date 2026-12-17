@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: df7ca224beb9bb475b3615e9ddf6ef0e6dd969ae
+          ref: 62376b5434ea726a34c3478d417f9a71800efba1
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = df7ca224beb9bb475b3615e9ddf6ef0e6dd969ae
+          test "$(git rev-parse HEAD)" = 62376b5434ea726a34c3478d417f9a71800efba1
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -205,6 +205,8 @@ jobs:
               await page.goto(route);
               expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
               await expect(page.getByRole("navigation",{name:"On this page",includeHidden:true})).toBeHidden();
+              await expect(page.getByRole("heading",{name:"In this guide",includeHidden:true})).toBeHidden();
+              expect(await page.locator("footer nav").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(/\\s+/).length)).toBe(2);
             }
             await page.goto("/solana-volume-bot");
             expect(await page.locator("main a[href^='/dashboard']").count()).toBe(0);
