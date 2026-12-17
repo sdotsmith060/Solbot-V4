@@ -56,13 +56,29 @@ jobs:
           for slug in solana-token-checker pump-fun-graduation-checker solana-token-metadata-checker solana-token-cost-calculator; do
             npm exec --yes --package=lighthouse@13.8.0 -- lighthouse "http://127.0.0.1:3105/$slug" --only-categories=performance,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="free-lighthouse/$slug-mobile.json" --quiet
           done
+          # Recheck the calculator twice; an earlier isolated score of 80 conflicted with its 99 baseline.
+          for sample in 2 3; do
+            npm exec --yes --package=lighthouse@13.8.0 -- lighthouse "http://127.0.0.1:3105/solana-token-cost-calculator" --only-categories=performance,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="free-lighthouse/solana-token-cost-calculator-mobile-$sample.json" --quiet
+          done
           node <<'JS'
           const fs=require('node:fs');
           const slugs=['solana-token-checker','pump-fun-graduation-checker','solana-token-metadata-checker','solana-token-cost-calculator'];
           const summary=slugs.map(slug=>{
-            const r=JSON.parse(fs.readFileSync('free-lighthouse/'+slug+'-mobile.json','utf8'));
-            const score=k=>Math.round((r.categories[k]?.score||0)*100);
-            return {slug,performance:score('performance'),accessibility:score('accessibility'),bestPractices:score('best-practices'),LCPms:Math.round(r.audits['largest-contentful-paint']?.numericValue||0),CLS:r.audits['cumulative-layout-shift']?.numericValue||0};
+            const files=['free-lighthouse/'+slug+'-mobile.json'];
+            if(slug==='solana-token-cost-calculator')files.push(...[2,3].map(i=>'free-lighthouse/'+slug+'-mobile-'+i+'.json'));
+            const samples=files.map(f=>JSON.parse(fs.readFileSync(f,'utf8')));
+            const score=(r,k)=>Math.round((r.categories[k]?.score||0)*100);
+            const sorted=samples.map(r=>score(r,'performance')).sort((a,b)=>a-b);
+            return {
+              slug,performance:sorted[Math.floor(sorted.length/2)],
+              performanceSamples:samples.map(r=>score(r,'performance')),
+              accessibility:score(samples[0],'accessibility'),
+              bestPractices:score(samples[0],'best-practices'),
+              LCPms:samples.map(r=>Math.round(r.audits['largest-contentful-paint']?.numericValue||0)),
+              TBTms:samples.map(r=>Math.round(r.audits['total-blocking-time']?.numericValue||0)),
+              speedIndexMs:samples.map(r=>Math.round(r.audits['speed-index']?.numericValue||0)),
+              CLS:samples.map(r=>r.audits['cumulative-layout-shift']?.numericValue||0),
+            };
           });
           fs.writeFileSync('free-lighthouse/summary.json',JSON.stringify({revision:'38fdaba273d788a0c9e3d94d8f987f6db096cecb',summary},null,2));
           console.log(JSON.stringify(summary,null,2));
