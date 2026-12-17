@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: f4147f66dd48ab0c933f43edd14768b23898e017
+          ref: 7157e9bcbbe1e4f5992902189244940814c5ce44
           fetch-depth: 40
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -32,7 +32,7 @@ jobs:
       - name: Verify pinned source and exact file safety boundary
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = f4147f66dd48ab0c933f43edd14768b23898e017
+          test "$(git rev-parse HEAD)" = 7157e9bcbbe1e4f5992902189244940814c5ce44
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test -z "$(printenv HELIUS_API_KEY || true)"
@@ -78,6 +78,14 @@ jobs:
           const f=require('./free-tool-proof/live-usdc.json');
           if(f.mint!=='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'||f.program!=='SPL Token'||f.decimals!==6||!f.supplyBaseUnits||!f.checkedAt)throw Error('Real RPC mint verification failed');
           console.log('LIVE USDC verified on Solana mainnet; read-only RPC + market fetch; onchain program, mint decimals and supply confirmed');
+          console.log(JSON.stringify({token:f.mint,program:f.program,decimals:f.decimals,metadataSource:f.metadata?.source,name:f.metadata?.name,marketStatus:f.marketsStatus,pairs:f.markets?.length}));
+          if(f.metadata?.source==='not-found'||!f.metadata?.name)throw Error('Live USDC token metadata was not decoded');
+          JS
+          curl --fail --silent --show-error --max-time 45 "http://127.0.0.1:3105/api/free-tools/token?mint=5WmWUoRaA8VLgwpv4rjnbFEnchtbW6nnuXqYxKuYpump" >free-tool-proof/live-pumpfun-graduation.json
+          node <<'JS'
+          const p=require('./free-tool-proof/live-pumpfun-graduation.json');
+          console.log(JSON.stringify({pumpMint:p.mint,phase:p.graduation?.phase,curve:p.graduation?.curveAddress,pool:p.graduation?.destinationPool,markets:p.markets?.length}));
+          if(!p.graduation?.curveAddress||p.graduation.phase==='not-pumpfun')throw Error('Real Pump.fun bonding curve was not verified');
           JS
           cat > free-tool-proof/verify-public-pages.cjs <<'JS'
           const {chromium}=require('playwright');
@@ -94,7 +102,7 @@ jobs:
                 const title=await page.title(),desc=await page.locator('meta[name="description"]').getAttribute('content'),robots=await page.locator('meta[name="robots"]').getAttribute('content');
                 const canonical=await page.locator('link[rel="canonical"]').getAttribute('href');
                 const headings=await page.locator('main h1').count();
-                if(!r||r.status()!==200||headings!==1||titleSet.has(title)||desc.length<40||desc.length>175||canonical!==base+path||!robots?.includes('noindex'))issues.push({path,status:r?.status(),headings,title,desc,robots,canonical});
+                if(!r||r.status()!==200||headings!==1||titleSet.has(title)||desc.length<40||desc.length>175||new URL(canonical).href!==new URL(path,base).href||!robots?.includes('noindex'))issues.push({path,status:r?.status(),headings,title,desc,robots,canonical});
                 titleSet.add(title);
               }
               for(const width of [320,390]){
@@ -108,7 +116,7 @@ jobs:
                   }
                 }
               }
-              const out={pinnedRevision:'f4147f66dd48ab0c933f43edd14768b23898e017',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
+              const out={pinnedRevision:'7157e9bcbbe1e4f5992902189244940814c5ce44',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
               fs.writeFileSync('free-tool-proof/page-audit.json',JSON.stringify(out,null,2));
               console.log(JSON.stringify(out));
               if(issues.length)process.exitCode=1;
