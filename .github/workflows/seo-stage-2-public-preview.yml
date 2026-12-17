@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 529ffebda8dd3439abc81e509362dae591abfbec
+          ref: c505d8b6c9f82f2186930fc4516009925675c0bb
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 529ffebda8dd3439abc81e509362dae591abfbec
+          test "$(git rev-parse HEAD)" = c505d8b6c9f82f2186930fc4516009925675c0bb
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -85,6 +85,7 @@ jobs:
               await page.screenshot({path:"artifacts/public-"+(route==="/"?"home":route.slice(1))+"-mobile.png",fullPage:true});
             }
             await page.goto("/");
+            await expect(page.locator("main").getByText("Volume Bot",{exact:true})).toBeVisible();
             const cards=page.locator("#tools a.sl-panel").filter({has:page.locator("svg.lucide-arrow-up-right")});
             await expect(cards).toHaveCount(6);
             const firstCard=await cards.first().boundingBox();
