@@ -1,0 +1,106 @@
+name: PublicNode 100-event hedged RPC latency experiment - no send
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publicnode-pump-hedged-simulation.yml'
+permissions:
+  contents: read
+concurrency:
+  group: publicnode-pump-hedged-simulation
+  cancel-in-progress: false
+jobs:
+  measure:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies and validate harness
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install 'grpcio>=1.70,<2'
+          python -m py_compile qa-home/qa/publicnode-pump-extended-collector.py
+          node --check qa-home/qa/publicnode-pump-hedged-simulation.cjs
+          node --check qa-home/qa/publicnode-snapshot-hedge.cjs
+          node qa-home/qa/publicnode-snapshot-hedge.test.cjs
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/source-commit.txt
+      - name: Validate 100 account snapshots and signed simulations with bounded hedged RPC reads
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: |
+          set +e
+          QA_SESSION=1 node qa-home/qa/publicnode-pump-hedged-simulation.cjs
+          first=$?
+          sleep 15
+          QA_SESSION=2 node qa-home/qa/publicnode-pump-hedged-simulation.cjs
+          second=$?
+          echo "Session 1 exit: $first; session 2 exit: $second"
+          python - <<'PY'
+          import json, pathlib, sys
+          paths=[pathlib.Path(f'results/pump-latency-hedged-{i}.json') for i in (1,2)]
+          if not all(p.exists() for p in paths): sys.exit("Missing session evidence")
+          import math
+          evidence=[json.loads(p.read_text()) for p in paths]
+          summaries=[e.get('summary') for e in evidence]
+          if not all(summaries): sys.exit("Incomplete session evidence")
+          rows=[r for e in evidence for r in e['rows']]
+          unique=len({(r['event']['signature'],r['event']['curve'],r['event']['slot']) for r in rows})
+          passed=sum(s['reports'][k]['optimized']['verifiedSimulationPass'] for s in summaries for k in ('launch','buy'))
+          observed=sum(s['snapshotAudit']['observed'] for s in summaries)
+          validated=sum(s['snapshotAudit']['validated'] for s in summaries)
+          verified=sum(s['snapshotAudit']['sourceVerified'] for s in summaries)
+          def dist(values):
+              a=sorted(v for v in values if isinstance(v,(int,float)) and math.isfinite(v))
+              if not a:return None
+              return dict(n=len(a),min=a[0],p50=a[math.ceil(len(a)*.5)-1],p95=a[math.ceil(len(a)*.95)-1],p99=a[math.ceil(len(a)*.99)-1],max=a[-1])
+          reports={}
+          for k in ('launch','buy'):
+              successes=[r['optimized'] for r in rows if r['event']['kind']==k and r.get('source',{}).get('ok') and r.get('optimized',{}).get('status')=='SIMULATION_PASS']
+              reports[k]=dict(
+                  liveSigningMs=dist([r['arrivalToSignedMs'] for r in successes]),
+                  snapshotMs=dist([r['stateFetchMs'] for r in successes]),
+                  localBuildSignMs=dist([r['localBuildAndSignMs'] for r in successes]),
+                  under15ms=sum(r['arrivalToSignedMs']<=15 for r in successes),
+                  under50ms=sum(r['arrivalToSignedMs']<=50 for r in successes))
+          aggregate=dict(observed=observed,uniqueEvents=unique,validated=validated,sourceVerified=verified,verifiedSimulationPass=passed,broadcasts=sum(s['broadcasts'] for s in summaries),snapshotReadRequests=sum(s['snapshotPolicy']['readRequests'] for s in summaries),cancelledReadRequests=sum(s['snapshotPolicy']['cancelled'] for s in summaries),reports=reports)
+          pathlib.Path('results/aggregate.json').write_text(json.dumps(aggregate,indent=2))
+          print("HEDGED_AGGREGATE="+json.dumps(aggregate))
+          # Keep the correctness gate unchanged. Timing goals are separate
+          # observations, not guaranteed by a green run.
+          sys.exit(0 if observed==unique==validated==verified==100 and passed>=99 and aggregate['broadcasts']==0 else 3)
+          PY
+          aggregate=$?
+          if [ "$first" -ne 0 ] || [ "$second" -ne 0 ] || [ "$aggregate" -ne 0 ]; then exit 2; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: publicnode-pump-hedged-simulation-evidence
+          path: results/
+          retention-days: 7
