@@ -33,8 +33,8 @@ jobs:
           test "$(git rev-parse HEAD)" = d5f6dd45e87a754fcbbf8a8deeb51de2a502b509
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
-          test -f lib/marketing/publication.ts
-          grep -q 'MARKETING_PUBLICATION_APPROVED: boolean = false' lib/marketing/publication.ts
+          test ! -e lib/marketing/publication.ts
+          ! grep -q 'MARKETING_PUBLICATION_APPROVED' lib/marketing/metadata.ts
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           ./node_modules/.bin/next build
