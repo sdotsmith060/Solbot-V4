@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 7350fcbfcdcb66ca6b9467c29a01720239df9a7d
+          ref: 7fa6833f7f754e4995a22757167d8ede3f87daa1
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 7350fcbfcdcb66ca6b9467c29a01720239df9a7d
+          test "$(git rev-parse HEAD)" = 7fa6833f7f754e4995a22757167d8ede3f87daa1
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -230,6 +230,11 @@ jobs:
             await expect(page.locator('meta[name="description"]')).toHaveAttribute("content",/Launch a Solana token/);
             expect(await page.locator("main").innerText()).not.toContain("Explore the existing LaunchLab token form");
             await page.screenshot({path:"artifacts/public-launchlab-copy-refresh-mobile.png",fullPage:true,animations:"disabled"});
+            await page.setViewportSize({width:1440,height:900});
+            for(const [route,heading] of [["/solana-token-burn","Before you burn"],["/raydium-pool-creator","Plan your pool"],["/solana-wallet-tools","Your session wallets"],["/wallet-recovery","Find the right recovery"],["/raydium-launchlab","Plan your launch"]]){
+              await page.goto(route);
+              await expect(page.getByRole("heading",{name:heading,exact:true})).toBeVisible();
+            }
             await page.goto("/solana-volume-bot");
             expect(await page.locator("main a[href^='/dashboard']").count()).toBe(0);
             await page.goto("/");
