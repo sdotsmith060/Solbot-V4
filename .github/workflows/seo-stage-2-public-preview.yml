@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: fdf5052d5d1a3db72ce1bd744c52960ab536d3d6
+          ref: ff9df5926f30517639b012754f9862d8d9707911
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = fdf5052d5d1a3db72ce1bd744c52960ab536d3d6
+          test "$(git rev-parse HEAD)" = ff9df5926f30517639b012754f9862d8d9707911
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -142,6 +142,38 @@ jobs:
               expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
               await page.screenshot({path:"artifacts/product-"+route.slice(1)+"-mobile.png",fullPage:true,animations:"disabled"});
             }
+          });
+          test("SEO intent titles, browser-rendered steps, structured breadcrumbs, and unpublished sitemap",async({page})=>{
+            const cases=[
+              ["/solana-token-creator","Create Solana SPL Tokens | Token Creator","Solana Token Creator"],
+              ["/token-2022-creator","Token-2022 Creator | Solana Extensions","Solana Token-2022 Creator"],
+              ["/pump-fun-token-creator","Pump.fun Token Creator | Solana Launch","Pump.fun Token Creator"],
+              ["/raydium-pool-creator","Raydium CPMM Pool Creator | Liquidity","Raydium CPMM Pool Creator"],
+              ["/solana-token-burn","Burn Solana Tokens | SPL & Token-2022","Solana Token Burn Tool"],
+              ["/solana-token-metadata","Token-2022 Metadata Editor | On-Mint","Token-2022 Metadata Editor"],
+              ["/token-2022-transfer-fees","Token-2022 Transfer Fees | Withdrawals","Token-2022 Transfer Fee Withdrawal"]
+            ];
+            for(const [path,title,h1] of cases){
+              await page.goto(path,{waitUntil:"domcontentloaded"});
+              await expect(page).toHaveTitle(title+" | Solana Launch Tools");
+              await expect(page.getByRole("heading",{level:1,name:h1})).toBeVisible();
+              await expect(page.locator("#how-to-use li")).toHaveCount(4);
+              const json=JSON.parse(await page.locator('script[type="application/ld+json"]').first().textContent()||"{}");
+              expect(json["@type"]).toBe("BreadcrumbList");
+              expect(json.itemListElement.map((e:any)=>e.position)).toEqual([1,2,3]);
+              expect(json.itemListElement[2].item).toBe(new URL(path,"https://solanalaunchtools.com").href);
+              await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content",/noindex/);
+            }
+            const sitemap=await page.request.get("/sitemap.xml");
+            expect(sitemap.status()).toBe(200);
+            const xml=await sitemap.text();
+            expect(xml).not.toContain("raydiumPump.com");
+            expect(xml).not.toContain("solana-token-creator");
+            const robots=await page.request.get("/robots.txt");
+            expect(robots.status()).toBe(200);
+            expect(await robots.text()).toContain("Disallow: /dashboard");
+            await page.goto("/pump-fun-token-creator");
+            await expect(page.getByRole("link",{name:"Open Pump.fun token form"})).toHaveAttribute("href","/dashboard/pumpfun");
           });
           test("directory and fee reference are consistent",async({page})=>{
             await page.goto("/tools");
