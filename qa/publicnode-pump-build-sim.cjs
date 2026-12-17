@@ -183,10 +183,10 @@ async function main(){
    for(let attempt=0;attempt<3&&!row.sourceVerified;attempt++){
      for(const [provider,endpoint] of [['helius',url],['publicnode',publicUrl]]){
        try{
-         const x=await rpcRead(endpoint,'getTransaction',[row.signature,{commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:0}]);
+         const x=await rpcRead(endpoint,'getTransaction',[row.signature,{commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:1}]);
          const tx=x.result;
          const ok=Boolean(tx&&tx.slot===row.slot&&tx.meta?.err===null&&tx.transaction?.signatures?.includes(row.signature));
-         row.sourceVerification.push({provider,http:x.status,rpcErrorCode:x.errorCode,reason:x.reason,found:!!tx,slot:tx?.slot??null,matched:ok});
+         row.sourceVerification.push({provider,http:x.status,rpcErrorCode:x.errorCode,reason:x.reason,found:!!tx,slot:tx?.slot??null,version:tx?.version??null,matched:ok});
          if(ok){row.sourceVerified=true;row.verifiedBy=provider;break;}
        }catch(e){row.sourceVerification.push({provider,error:safeError(e)});}
      }
