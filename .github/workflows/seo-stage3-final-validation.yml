@@ -77,7 +77,7 @@ jobs:
                 check(desc && desc.length>=40 && desc.length<=175,path+' meta description length '+(desc||'').length);
                 check(!descs.has(desc),path+' duplicate description with '+descs.get(desc));
                 descs.set(desc,path);
-                check(canonical===origin+path,path+' unexpected canonical '+canonical);
+                check(canonical && new URL(canonical).href===new URL(origin+path).href,path+' unexpected canonical '+canonical);
                 check(robots && robots.includes('noindex'),path+' must remain noindex before launch');
                 const json=await page.locator('script[type="application/ld+json"]').allTextContents();
                 for(const raw of json){try{JSON.parse(raw)}catch(e){issues.push(path+' invalid JSON-LD: '+e.message)}}
