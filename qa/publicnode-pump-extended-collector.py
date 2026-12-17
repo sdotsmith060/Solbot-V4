@@ -117,52 +117,68 @@ async def main():
         for k,(e,deadline) in list(pending.items()):
             if all_pending or now>=deadline:
                 pending.pop(k);emit(e,None)
-    async with grpc.aio.secure_channel(HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as ch:
-        call=ch.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(metadata=(("x-token",TOKEN),),timeout=duration)
-        await call.write(sub(PROGRAM)+account_sub())
-        try:
-            async for raw in call:
-                t=time.monotonic_ns();wall=time.time_ns();flush(t)
-                try:
-                    u=parse(raw)
-                    if 6 in u:
-                        await call.write(field(9,field(1,1)));continue
-                    if 2 in u:
-                        counts["account_updates"]+=1
-                        a=get_curve(u,wall)
-                        if a:
-                            counts["curve_updates"]+=1
-                            k=key(a);old=writes.get(k)
-                            if not old or a["write_version"]>=old["write_version"]:
-                                writes[k]=a;writes.move_to_end(k)
-                            while len(writes)>12000:writes.popitem(last=False)
-                            if k in pending:
-                                e,_=pending.pop(k);emit(e,writes[k])
-                        continue
-                    if 4 not in u:continue
-                    counts["transaction_updates"]+=1
-                    events=extract(raw)
-                    for e in events:
-                        k=key(e)
-                        if k in seen:continue
-                        seen.add(k)
-                        if e["kind"]=="buy" and time.monotonic()-started<12:
-                            buyers[e["wallet"]]+=1;continue
-                        if time.monotonic()-started>=12 and not watched:
-                            watched.update(w for w,_ in buyers.most_common(30))
-                        if e["kind"]=="buy" and e["wallet"] not in watched:continue
-                        if counts[e["kind"]]>=limit or e["mint"] in chosen:continue
-                        if time.monotonic()-last<spacing:
-                            counts["spacing_excluded_"+e["kind"]]+=1;continue
-                        last=time.monotonic();counts[e["kind"]]+=1;chosen.add(e["mint"])
-                        e.update({"arrival_wall_ms":wall/1e6,"decode_ms":(time.monotonic_ns()-t)/1e6})
-                        if k in writes:emit(e,writes[k])
-                        else:pending[k]=(e,t+wait_ns)
-                    if counts["launch"]>=limit and counts["buy"]>=limit and not pending:break
-                except Exception:counts["decode_error"]+=1
-        except grpc.aio.AioRpcError as exc:
-            counts["grpc_"+exc.code().name]+=1
-        finally:
-            flush(time.monotonic_ns(),True);call.cancel()
-    print(json.dumps({"kind":"collector_summary","counts":dict(counts),"watched_wallets":len(watched),"curve_wait_budget_ms":100}),flush=True)
+    # Reconnect only transient stream failures; retain the sample counts, dedup,
+    # watchlist and deadline. Old pending events are emitted once, without
+    # claiming replay or coverage during any disconnect.
+    deadline=started+duration
+    transient={"UNAVAILABLE","DEADLINE_EXCEEDED","INTERNAL","RESOURCE_EXHAUSTED","CANCELLED","UNKNOWN","EOF"}
+    max_reconnects=8
+    def complete():return counts["launch"]>=limit and counts["buy"]>=limit and not pending
+    while not complete() and time.monotonic()<deadline:
+        failure=None
+        async with grpc.aio.secure_channel(HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as ch:
+            call=ch.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(metadata=(("x-token",TOKEN),),timeout=max(0.01,deadline-time.monotonic()))
+            try:
+                await call.write(sub(PROGRAM)+account_sub())
+                async for raw in call:
+                    t=time.monotonic_ns();wall=time.time_ns();flush(t)
+                    try:
+                        u=parse(raw)
+                        if 6 in u:
+                            await call.write(field(9,field(1,1)));continue
+                        if 2 in u:
+                            counts["account_updates"]+=1
+                            a=get_curve(u,wall)
+                            if a:
+                                counts["curve_updates"]+=1
+                                k=key(a);old=writes.get(k)
+                                if not old or a["write_version"]>=old["write_version"]:
+                                    writes[k]=a;writes.move_to_end(k)
+                                while len(writes)>12000:writes.popitem(last=False)
+                                if k in pending:
+                                    e,_=pending.pop(k);emit(e,writes[k])
+                            continue
+                        if 4 not in u:continue
+                        counts["transaction_updates"]+=1
+                        events=extract(raw)
+                        for e in events:
+                            k=key(e)
+                            if k in seen:continue
+                            seen.add(k)
+                            if e["kind"]=="buy" and time.monotonic()-started<12:
+                                buyers[e["wallet"]]+=1;continue
+                            if time.monotonic()-started>=12 and not watched:
+                                watched.update(w for w,_ in buyers.most_common(30))
+                            if e["kind"]=="buy" and e["wallet"] not in watched:continue
+                            if counts[e["kind"]]>=limit or e["mint"] in chosen:continue
+                            if time.monotonic()-last<spacing:
+                                counts["spacing_excluded_"+e["kind"]]+=1;continue
+                            last=time.monotonic();counts[e["kind"]]+=1;chosen.add(e["mint"])
+                            e.update({"arrival_wall_ms":wall/1e6,"decode_ms":(time.monotonic_ns()-t)/1e6})
+                            if k in writes:emit(e,writes[k])
+                            else:pending[k]=(e,t+wait_ns)
+                        if counts["launch"]>=limit and counts["buy"]>=limit and not pending:break
+                    except grpc.aio.AioRpcError:raise
+                    except Exception:counts["decode_error"]+=1
+                if not complete():failure="EOF"
+            except grpc.aio.AioRpcError as exc:
+                failure=exc.code().name
+            finally:
+                flush(time.monotonic_ns(),True);call.cancel()
+        if complete():break
+        if failure is not None:counts["grpc_"+failure]+=1
+        if failure not in transient or counts["reconnects"]>=max_reconnects or time.monotonic()>=deadline:break
+        counts["reconnects"]+=1
+        await asyncio.sleep(min(0.25*2**(counts["reconnects"]-1),4.0,max(0,deadline-time.monotonic())))
+    print(json.dumps({"kind":"collector_summary","counts":dict(counts),"watched_wallets":len(watched),"curve_wait_budget_ms":100,"completed":complete(),"deadline_seconds":duration}),flush=True)
 if __name__=="__main__":asyncio.run(main())
