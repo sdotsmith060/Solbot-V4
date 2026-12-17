@@ -82,10 +82,14 @@ def extract(raw):
         out.append({"kind":kind,"mint":b58(keys[m]),"wallet":b58(keys[w]),"signature":b58(sig),"slot":one(u,2,0)})
     return out
 async def main():
+    limit=int(os.environ.get("QA_SAMPLE_LIMIT","4"))
+    if not 1<=limit<=24:raise ValueError("sample limit outside 1..24")
+    duration=int(os.environ.get("QA_SAMPLE_DURATION","120"))
+    if not 30<=duration<=240:raise ValueError("duration outside 30..240")
     seen=set(); buyers=Counter(); watched=set(); counts=Counter(); chosen_mints=set()
     started=time.monotonic()
     async with grpc.aio.secure_channel(HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as ch:
-        call=ch.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(metadata=(("x-token",TOKEN),),timeout=120)
+        call=ch.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(metadata=(("x-token",TOKEN),),timeout=duration)
         await call.write(sub(PROGRAM))
         try:
             async for raw in call:
@@ -104,11 +108,11 @@ async def main():
                     if time.monotonic()-started>=12 and not watched:
                         watched.update(w for w,_ in buyers.most_common(30))
                     if e["kind"]=="buy" and e["wallet"] not in watched:continue
-                    if counts[e["kind"]]>=4 or e["mint"] in chosen_mints:continue
+                    if counts[e["kind"]]>=limit or e["mint"] in chosen_mints:continue
                     counts[e["kind"]]+=1;chosen_mints.add(e["mint"])
                     e.update({"arrival_wall_ms":wall/1e6,"decode_ms":(time.monotonic_ns()-t)/1e6})
                     print(json.dumps(e),flush=True)
-                if counts["launch"]>=4 and counts["buy"]>=4:break
+                if counts["launch"]>=limit and counts["buy"]>=limit:break
         except grpc.aio.AioRpcError as exc:
             if exc.code()!=grpc.StatusCode.DEADLINE_EXCEEDED:raise
         finally:call.cancel()
