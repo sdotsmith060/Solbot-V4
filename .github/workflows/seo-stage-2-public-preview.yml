@@ -206,7 +206,7 @@ jobs:
               expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
               await expect(page.getByRole("navigation",{name:"On this page",includeHidden:true})).toBeHidden();
               await expect(page.getByRole("heading",{name:"In this guide",includeHidden:true})).toBeHidden();
-              expect(await page.locator("footer nav").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(/\\s+/).length)).toBe(2);
+              expect(await page.locator("footer nav").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(/\s+/).length)).toBe(2);
             }
             await page.goto("/solana-volume-bot");
             expect(await page.locator("main a[href^='/dashboard']").count()).toBe(0);
