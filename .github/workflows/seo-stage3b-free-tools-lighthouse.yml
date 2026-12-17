@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 7157e9bcbbe1e4f5992902189244940814c5ce44
+          ref: 38fdaba273d788a0c9e3d94d8f987f6db096cecb
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Confirm read-only pinned website and compile
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 7157e9bcbbe1e4f5992902189244940814c5ce44
+          test "$(git rev-parse HEAD)" = 38fdaba273d788a0c9e3d94d8f987f6db096cecb
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test -f lib/marketing/publication.ts
@@ -64,7 +64,7 @@ jobs:
             const score=k=>Math.round((r.categories[k]?.score||0)*100);
             return {slug,performance:score('performance'),accessibility:score('accessibility'),bestPractices:score('best-practices'),LCPms:Math.round(r.audits['largest-contentful-paint']?.numericValue||0),CLS:r.audits['cumulative-layout-shift']?.numericValue||0};
           });
-          fs.writeFileSync('free-lighthouse/summary.json',JSON.stringify({revision:'7157e9bcbbe1e4f5992902189244940814c5ce44',summary},null,2));
+          fs.writeFileSync('free-lighthouse/summary.json',JSON.stringify({revision:'38fdaba273d788a0c9e3d94d8f987f6db096cecb',summary},null,2));
           console.log(JSON.stringify(summary,null,2));
           if(summary.some(x=>x.performance<90))process.exitCode=1;
           JS
