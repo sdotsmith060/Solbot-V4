@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 647c7528cf1c54b725da1e072ee0681c65ddf884
+          ref: 52512d675d418e6bb0f6cbd80de3860f39fb1298
           fetch-depth: 40
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -32,7 +32,7 @@ jobs:
       - name: Verify pinned source and exact file safety boundary
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 647c7528cf1c54b725da1e072ee0681c65ddf884
+          test "$(git rev-parse HEAD)" = 52512d675d418e6bb0f6cbd80de3860f39fb1298
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test -z "$(printenv HELIUS_API_KEY || true)"
@@ -73,13 +73,13 @@ jobs:
           curl -fsS http://127.0.0.1:3105/ >/dev/null
           export TEST_BASE_URL=http://127.0.0.1:3105
           ./node_modules/.bin/playwright test tests/e2e/free-seo-tools.spec.ts --project=chromium --workers=1
-          curl --fail --silent --show-error --max-time 35 "http://127.0.0.1:3105/api/free-tools/token?mint=EPjFWdd5AufqSSqeM2q3aVnBwrTnYP3jeL7bEKcVv" >free-tool-proof/live-usdc.json
+          curl --fail --silent --show-error --max-time 35 "http://127.0.0.1:3105/api/free-tools/token?mint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" >free-tool-proof/live-usdc.json
           node <<'JS'
           const f=require('./free-tool-proof/live-usdc.json');
-          if(f.mint!=='EPjFWdd5AufqSSqeM2q3aVnBwrTnYP3jeL7bEKcVv'||f.program!=='SPL Token'||f.decimals!==6||!f.supplyBaseUnits||!f.checkedAt)throw Error('Real RPC mint verification failed');
+          if(f.mint!=='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'||f.program!=='SPL Token'||f.decimals!==6||!f.supplyBaseUnits||!f.checkedAt)throw Error('Real RPC mint verification failed');
           console.log('LIVE USDC verified on Solana mainnet; read-only RPC + market fetch; onchain program, mint decimals and supply confirmed');
           JS
-          cat > /tmp/verify-public-pages.cjs <<'JS'
+          cat > free-tool-proof/verify-public-pages.cjs <<'JS'
           const {chromium}=require('playwright');
           const fs=require('fs');
           (async()=>{
@@ -108,14 +108,14 @@ jobs:
                   }
                 }
               }
-              const out={pinnedRevision:'647c7528cf1c54b725da1e072ee0681c65ddf884',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
+              const out={pinnedRevision:'52512d675d418e6bb0f6cbd80de3860f39fb1298',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
               fs.writeFileSync('free-tool-proof/page-audit.json',JSON.stringify(out,null,2));
               console.log(JSON.stringify(out));
               if(issues.length)process.exitCode=1;
             }finally{await b.close();}
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
-          node /tmp/verify-public-pages.cjs
+          node free-tool-proof/verify-public-pages.cjs
       - name: Upload real browser + onchain evidence
         if: always()
         uses: actions/upload-artifact@v4
