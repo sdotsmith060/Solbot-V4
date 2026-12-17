@@ -195,7 +195,7 @@ async function main(){
  try{
    for await(const line of readline.createInterface({input:child.stdout,crlfDelay:Infinity})){
      const e=JSON.parse(line);
-     if(e.kind==='collector_summary'){collector=e;break;}
+     if(e.kind==='collector_summary'){collector=e;continue;}
      const row={event:e,queueMs:Date.now()-e.arrival_wall_ms};
      rows.push(row);
      try{
@@ -221,17 +221,19 @@ async function main(){
      const ok=rr.filter(r=>r.source?.ok&&r[mode]?.status==='SIMULATION_PASS').map(r=>r[mode]);
      modeStats[mode]={observed:rr.length,attempted:all.length,verifiedSimulationPass:ok.length,arrivalToSigned:dist(ok.map(r=>r.arrivalToSignedMs)),pathToSigned:dist(ok.map(r=>r.pathToSignedMs)),localBuildAndSign:dist(ok.map(r=>r.localBuildAndSignMs)),marketStateFetch:dist(ok.map(r=>r.stateFetchMs)),warmReplay:dist(ok.flatMap(r=>r.warmReplayMs||[])),under50ms:ok.filter(r=>r.arrivalToSignedMs<=50).length,under15ms:ok.filter(r=>r.arrivalToSignedMs<=15).length};
    }
+   const paired=rr.filter(r=>r.source?.ok&&r.baseline?.status==='SIMULATION_PASS'&&r.optimized?.status==='SIMULATION_PASS');
+   modeStats.pairedComparison={n:paired.length,baselineMinusOptimizedMs:dist(paired.map(r=>r.baseline.arrivalToSignedMs-r.optimized.arrivalToSignedMs)),speedup:dist(paired.filter(r=>r.optimized.arrivalToSignedMs>0).map(r=>r.baseline.arrivalToSignedMs/r.optimized.arrivalToSignedMs))};
    reports[kind]=modeStats;
  }
  const summary={reports,collector,balanceBefore,balanceAfter,broadcasts:0,notes:'Separate live received-to-signed, processed and confirmed simulation, and fixed-state local replay. Cache uses bounded TTL, not streaming invalidation. No inclusion test.'};
  save(summary);console.log('LATENCY_SUMMARY='+JSON.stringify(summary));
  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Paired live-event Pump latency benchmark (no send)\n\n'+
   '| Signal | Mode | Verified simulations | P50 live signed ms | P95 live signed ms | P50 local build/sign ms | Under 50 ms | Under 15 ms |\n|---|---|---:|---:|---:|---:|---:|---:|\n'+
-  Object.entries(reports).flatMap(([kind,modes])=>Object.entries(modes).map(([mode,x])=>'| '+[kind,mode,x.verifiedSimulationPass+'/'+x.observed,x.arrivalToSigned?.p50??'N/A',x.arrivalToSigned?.p95??'N/A',x.localBuildAndSign?.p50??'N/A',x.under50ms,x.under15ms].join(' | ')+' |')).join('\n')+
+  Object.entries(reports).flatMap(([kind,modes])=>Object.entries(modes).filter(([mode])=>mode!=='pairedComparison').map(([mode,x])=>'| '+[kind,mode,x.verifiedSimulationPass+'/'+x.observed,x.arrivalToSigned?.p50??'N/A',x.arrivalToSigned?.p95??'N/A',x.localBuildAndSign?.p50??'N/A',x.under50ms,x.under15ms].join(' | ')+' |')).join('\n')+
   '\n\nWarm replay is not live latency. Processed-state execution is experimental and not broadcast. Targets are reported, not assumed.\n');
  check(balanceBefore===balanceAfter,'BALANCE_CHANGED');
  // Minimum evidence threshold for BOTH arms and both event types; targets
  // remain separate so a green job does not imply 50 ms latency was achieved.
- if(Object.values(reports).some(x=>x.baseline.verifiedSimulationPass<2||x.optimized.verifiedSimulationPass<2))process.exitCode=2;
+ if(Object.values(reports).some(x=>x.baseline.verifiedSimulationPass<2||x.optimized.verifiedSimulationPass<2||x.pairedComparison.n<2))process.exitCode=2;
 }
 main().catch(e=>{console.error('LATENCY_QA_FAILED='+safe(e));save();process.exitCode=1});
