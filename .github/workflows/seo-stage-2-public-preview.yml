@@ -121,7 +121,7 @@ jobs:
             await page.screenshot({path:"artifacts/public-home-desktop-viewport.png",animations:"disabled"});
             await page.screenshot({path:"artifacts/public-home-desktop-full.png",fullPage:true,animations:"disabled"});
             await page.goto("/solana-token-creator");
-            await expect(page.getByRole("link",{name:"Create a Solana token"})).toHaveAttribute("href","/dashboard/create-token");
+            await expect(page.getByRole("link",{name:"Create a Solana token",exact:true}).first()).toHaveAttribute("href","/dashboard/create-token");
           });
           test("actual preview images load and pool-only link remains direct",async({page})=>{
             for(const route of ["/solana-token-creator","/token-2022-creator","/raydium-pool-creator","/pump-fun-token-creator"]){
@@ -132,7 +132,7 @@ jobs:
               expect(await page.locator('main figure figcaption').first().textContent()).toContain("development");
             }
             await page.goto("/raydium-pool-creator");
-            await expect(page.getByRole("link",{name:"Create a Raydium pool"})).toHaveAttribute("href","/dashboard/create-pool?mode=pool");
+            await expect(page.getByRole("link",{name:"Create a Raydium pool",exact:true}).first()).toHaveAttribute("href","/dashboard/create-pool?mode=pool");
             await page.screenshot({path:"artifacts/product-raydium-pool-desktop.png",fullPage:true,animations:"disabled"});
             await page.goto("/pump-fun-token-creator");
             await page.screenshot({path:"artifacts/product-pumpfun-token-desktop.png",fullPage:true,animations:"disabled"});
@@ -173,7 +173,7 @@ jobs:
             expect(robots.status()).toBe(200);
             expect(await robots.text()).toContain("Disallow: /dashboard");
             await page.goto("/pump-fun-token-creator");
-            await expect(page.getByRole("link",{name:"Launch on Pump.fun"})).toHaveAttribute("href","/dashboard/pumpfun");
+            await expect(page.getByRole("link",{name:"Launch on Pump.fun",exact:true}).first()).toHaveAttribute("href","/dashboard/pumpfun");
           });
           test("directory and fee reference are consistent",async({page})=>{
             await page.goto("/tools");
