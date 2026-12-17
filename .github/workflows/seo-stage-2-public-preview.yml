@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: c011374ba78940a4058b9149a2c5b660620f910a
+          ref: 485d86bff6b8ad57a6b87c5073ee1218a83a2da8
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = c011374ba78940a4058b9149a2c5b660620f910a
+          test "$(git rev-parse HEAD)" = 485d86bff6b8ad57a6b87c5073ee1218a83a2da8
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -92,16 +92,23 @@ jobs:
             for (const id of ["lifecycle","pumpfun","raydium","volume-bot","freeze","capabilities","home-pricing","start","tools","faq"]) await expect(page.locator("#"+id)).toHaveCount(1);
             await expect(page.locator(".slx-chart .slx-candle")).toHaveCount(44);
             await expect(page.locator('#demo img[src*="token-creator-ui"]')).toHaveCount(1);
-            await expect(page.locator('.slx-coin[src*="solana-coin.webp"]')).toBeVisible();
-            await expect(page.getByRole("link",{name:/Launch the App/})).toHaveAttribute("href","/dashboard");
-            await expect(page.getByRole("link",{name:/See It in Action/})).toHaveAttribute("href","#demo");
+            await expect(page.locator('.slx-coin[src*="solana-coin.webp"]')).toBeHidden();
+            await expect(page.getByRole("navigation",{name:"Quick access to token tools"}).getByRole("link",{name:/Create Token/})).toHaveAttribute("href","/dashboard/create-token");
+            await expect(page.getByRole("navigation",{name:"Quick access to token tools"}).getByRole("link",{name:/Launch Token/})).toHaveAttribute("href","/dashboard/launch");
+            const boxes390=await cards.allBoundingBoxes();
+            expect(boxes390.every(b=>b.y+b.height<=844)).toBe(true);
+            await expect(page.locator(".slx-actions a[href='/dashboard']")).toHaveCount(1);
+            await expect(page.locator(".slx-actions a[href='#demo']")).toHaveCount(1);
             await page.screenshot({path:"artifacts/public-home-mobile-viewport.png",animations:"disabled"});
             await page.setViewportSize({width:320,height:720});
             await page.goto("/");
             expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+            const boxes320=await cards.allBoundingBoxes();
+            expect(boxes320.every(b=>b.y+b.height<=720)).toBe(true);
             await page.screenshot({path:"artifacts/public-home-small-phone.png",animations:"disabled"});
             await page.setViewportSize({width:1440,height:1000});
             await page.goto("/");
+            await expect(page.locator('.slx-coin[src*="solana-coin.webp"]')).toBeVisible();
             await page.screenshot({path:"artifacts/public-home-desktop-viewport.png",animations:"disabled"});
             await page.screenshot({path:"artifacts/public-home-desktop-full.png",fullPage:true,animations:"disabled"});
             await page.goto("/solana-token-creator");
