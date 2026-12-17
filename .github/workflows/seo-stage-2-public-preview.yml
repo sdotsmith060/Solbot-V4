@@ -214,7 +214,9 @@ jobs:
               expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
               await expect(page.getByRole("navigation",{name:"On this page",includeHidden:true})).toBeHidden();
               await expect(page.getByRole("heading",{name:"Plan your launch",includeHidden:true})).toBeHidden();
-              expect(await page.locator("footer nav").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(/\s+/).length)).toBe(2);
+              await expect(page.locator("footer nav")).toHaveCount(2);
+              expect(await page.locator("footer nav").first().evaluate(el=>getComputedStyle(el.parentElement!).gridTemplateColumns.split(/\\s+/).length)).toBe(2);
+              await expect(page.getByRole("navigation",{name:"Documentation and support"}).getByRole("link",{name:"Getting started"})).toHaveAttribute("href","/docs");
             }
             await page.goto("/pump-fun-token-creator");
             await expect(page.getByRole("heading",{name:"How the Pump.fun bonding curve works"})).toBeVisible();
