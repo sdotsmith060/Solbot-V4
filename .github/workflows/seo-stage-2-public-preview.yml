@@ -231,7 +231,7 @@ jobs:
             expect(await page.locator("main").innerText()).not.toContain("Explore the existing LaunchLab token form");
             await page.screenshot({path:"artifacts/public-launchlab-copy-refresh-mobile.png",fullPage:true,animations:"disabled"});
             await page.setViewportSize({width:1440,height:900});
-            for(const [route,heading] of [["/solana-token-burn","Before you burn"],["/raydium-pool-creator","Plan your pool"],["/solana-wallet-tools","Your session wallets"],["/wallet-recovery","Find the right recovery"],["/raydium-launchlab","Plan your launch"]]){
+            for(const [route,heading] of [["/solana-token-burn","Before you burn"],["/pumpswap-pool-creator","Plan your pool"],["/solana-wallet-tools","Your session wallets"],["/wallet-recovery","Find the right recovery"],["/raydium-launchlab","Plan your launch"]]){
               await page.goto(route);
               await expect(page.getByRole("heading",{name:heading,exact:true})).toBeVisible();
             }
