@@ -60,6 +60,35 @@ jobs:
             console.log(JSON.stringify({name,mint:p.mint,source:m.source,metadataUri:m.uri,host,logoUri:m.imageUrl,logoStatus:m.imageCheck}));
           }
           JS
+      - name: Probe public metadata gateways and image headers (read only)
+        run: |
+          node <<'JS'
+          const urls=[
+            'https://arweave.net/QPC6FYdUn-3V8ytFNuoCS85S2tHAuiDblh6u3CIZLsw',
+            'https://gateway.irys.xyz/QPC6FYdUn-3V8ytFNuoCS85S2tHAuiDblh6u3CIZLsw',
+            'https://ar-io.dev/QPC6FYdUn-3V8ytFNuoCS85S2tHAuiDblh6u3CIZLsw',
+            'https://ipfs.io/ipfs/bafkreiasa66255cp4xhfsidvt2oupm5nul564ontjgl2wiaomctsbqxwj4',
+            'https://gateway.pinata.cloud/ipfs/bafkreiasa66255cp4xhfsidvt2oupm5nul564ontjgl2wiaomctsbqxwj4',
+            'https://dweb.link/ipfs/bafkreiasa66255cp4xhfsidvt2oupm5nul564ontjgl2wiaomctsbqxwj4',
+            'https://token-metadata.paxos.com/pyusd_metadata/prod/solana/pyusd_metadata.json',
+          ];
+          (async()=>{
+            for(const url of urls){
+              for(const method of ['HEAD','GET']){
+                try{
+                  const r=await fetch(url,{method,redirect:'error',signal:AbortSignal.timeout(7000)});
+                  const type=r.headers.get('content-type');
+                  let body=null;
+                  if(method==='GET'&&r.ok){
+                    const data=await r.text();
+                    if(data.length<150000){try{const json=JSON.parse(data);body={image:json.image,keys:Object.keys(json).slice(0,12)}}catch{}}
+                  }else if(r.body)await r.body.cancel();
+                  console.log(JSON.stringify({url,method,status:r.status,type,body}));
+                }catch(e){console.log(JSON.stringify({url,method,error:String(e).slice(0,180)}))}
+              }
+            }
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
       - name: Upload exact read-only responses
         if: always()
         uses: actions/upload-artifact@v4
