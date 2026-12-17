@@ -66,7 +66,9 @@ async function main(){
    check([url,publicUrl].includes(endpoint)&&allow.has(method),'READ_ONLY_RPC_GUARD');
    const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:AbortSignal.timeout(5000)});
    const body=await response.json();
-   return {status:response.status,errorCode:body.error?.code??null,result:body.result??null};
+   const msg=String(body.error?.message||'');
+   const reason=/minimum context slot/i.test(msg)?'MIN_CONTEXT_SLOT':/blockhash not found/i.test(msg)?'BLOCKHASH_NOT_FOUND':/signature verification/i.test(msg)?'SIGNATURE_VERIFICATION':/rate limit|too many/i.test(msg)?'RATE_LIMIT':body.error?'RPC_ERROR':null;
+   return {status:response.status,errorCode:body.error?.code??null,reason,result:body.result??null};
  };
  const pn=await rpcRead(publicUrl,'getGenesisHash',[]);
  check(pn.result===EXPECTED_GENESIS,'PUBLICNODE_WRONG_NETWORK');
@@ -117,6 +119,23 @@ async function main(){
        });
        row.prepareMs=elapsed(t);
        check(tx.message.header.numRequiredSignatures===1&&tx.message.staticAccountKeys[0].equals(owner.publicKey),'WRONG_SIGNER');
+       // Use a still-valid finalized blockhash, which is shared by confirmed banks.
+       // This is a QA-only envelope change before signing; all swap instructions
+       // and the original source slot remain unchanged. Record its extra latency.
+       stage='blockhash_check';
+       const hashStart=performance.now();
+       const oldHash=tx.message.recentBlockhash;
+       const original=await rpcRead(url,'isBlockhashValid',[oldHash,{commitment:'confirmed',minContextSlot:e.slot}]);
+       row.originalBlockhashValid=original.result?.value??null;
+       row.originalBlockhashCheck={http:original.status,errorCode:original.errorCode,reason:original.reason,contextSlot:original.result?.context?.slot??null};
+       const stable=await rpcRead(url,'getLatestBlockhash',[{commitment:'finalized'}]);
+       const hash=stable.result?.value?.blockhash;
+       check(typeof hash==='string'&&new PublicKey(hash).toBase58()===hash,'FINALIZED_BLOCKHASH_UNAVAILABLE');
+       const validity=await rpcRead(url,'isBlockhashValid',[hash,{commitment:'confirmed',minContextSlot:e.slot}]);
+       row.finalizedBlockhashCheck={http:validity.status,errorCode:validity.errorCode,reason:validity.reason,valid:validity.result?.value??null,contextSlot:validity.result?.context?.slot??null};
+       check(validity.result?.value===true&&validity.result.context.slot>=e.slot,'FINALIZED_BLOCKHASH_NOT_VALID_AT_SOURCE');
+       tx.message.recentBlockhash=hash;
+       row.blockhashCheckMs=elapsed(hashStart);
        stage='sign';
        const sign=performance.now();tx.sign([owner]);row.signMs=elapsed(sign);
        check(tx.signatures.length===1&&tx.signatures[0].some(x=>x!==0),'MISSING_SIGNATURE');
@@ -124,9 +143,29 @@ async function main(){
        row.approxArrivalToSignedMs=Date.now()-e.arrival_wall_ms;
        stage='simulate';
        const sim=performance.now();
-       const result=await conn.simulateTransaction(tx,{commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false});
-       row.simulateMs=elapsed(sim);row.simulationSlot=result.context.slot;
-       check(result.context.slot>=e.slot,'SIMULATION_CONTEXT_BEFORE_SOURCE');
+       // Use raw JSON-RPC for explicit sanitized diagnostics, retaining exact signed bytes,
+       // sigVerify=true, replaceRecentBlockhash=false and minimum source context.
+       const packet=Buffer.from(tx.serialize()).toString('base64');
+       const cfg={encoding:'base64',commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false,minContextSlot:e.slot};
+       row.simulationAttempts=[];
+       let result=null;
+       for(const [provider,endpoint] of [['helius',url],['publicnode',publicUrl]]){
+         try{
+           const st=performance.now();
+           const response=await rpcRead(endpoint,'simulateTransaction',[packet,cfg]);
+           const v=response.result;
+           row.simulationAttempts.push({provider,ms:elapsed(st),http:response.status,errorCode:response.errorCode,reason:response.reason,slot:v?.context?.slot??null,error:v?.value?.err??null,units:v?.value?.unitsConsumed??null});
+           if(v?.context?.slot>=e.slot&&v.value){
+             result=v;
+             row.simulatedBy=provider;
+             // Do not retry genuine instruction failures with another provider.
+             if(v.value.err!=='BlockhashNotFound')break;
+           }
+         }catch(err){row.simulationAttempts.push({provider,error:safeError(err)});}
+       }
+       row.simulateMs=elapsed(sim);
+       check(result&&result.context.slot>=e.slot,'SIMULATION_CONTEXT_OR_RPC_UNAVAILABLE');
+       row.simulationSlot=result.context.slot;
        row.unitsConsumed=result.value.unitsConsumed??null;row.simulationError=result.value.err;
        row.status=result.value.err===null?'SIMULATION_PASS':'SIMULATION_REJECTED';
        row.approxArrivalToSimulationMs=Date.now()-e.arrival_wall_ms;
@@ -147,13 +186,14 @@ async function main(){
          const x=await rpcRead(endpoint,'getTransaction',[row.signature,{commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:0}]);
          const tx=x.result;
          const ok=Boolean(tx&&tx.slot===row.slot&&tx.meta?.err===null&&tx.transaction?.signatures?.includes(row.signature));
-         row.sourceVerification.push({provider,http:x.status,rpcErrorCode:x.errorCode,found:!!tx,slot:tx?.slot??null,matched:ok});
+         row.sourceVerification.push({provider,http:x.status,rpcErrorCode:x.errorCode,reason:x.reason,found:!!tx,slot:tx?.slot??null,matched:ok});
          if(ok){row.sourceVerified=true;row.verifiedBy=provider;break;}
        }catch(e){row.sourceVerification.push({provider,error:safeError(e)});}
      }
      if(!row.sourceVerified)await sleep(400);
    }
  }
+ for(const row of rows)console.log(JSON.stringify({kind:'source_verification',eventKind:row.kind,signature:row.signature,verified:row.sourceVerified,attempts:row.sourceVerification}));
  const after=await conn.getBalance(owner.publicKey,'confirmed');
  const outcomes=['launch','buy'].map(kind=>({kind,observed:rows.filter(r=>r.kind===kind).length,passed:rows.filter(r=>r.kind===kind&&r.status==='SIMULATION_PASS'&&r.sourceVerified).length}));
  console.log(JSON.stringify({kind:'summary',outcomes,balanceBefore:before,balanceAfter:after,collectorSummary,broadcasts:0,rpc:stats}));
@@ -161,7 +201,7 @@ async function main(){
    '## Read-only live Pump transaction construction and simulation\n\n'+
    '| Signal | Observed | Verified source + signed simulation pass |\n|---|---:|---:|\n'+
    outcomes.map(x=>'| '+x.kind+' | '+x.observed+' | '+x.passed+' |').join('\n')+
-   '\n\nNo transaction was broadcast. Signing and simulation use the existing Test owner; wall-clock arrival-to-stage intervals include handoff, queue, slot check and confirmed-source wait. Existing Helius RPC provides state and simulation; PublicNode provides gRPC events. See JSON for each stage. No claim about inclusion speed.\n');
+   '\n\nNo transaction was broadcast. Signing and simulation use the existing Test owner; wall-clock arrival-to-stage intervals include handoff, queue, slot check and confirmed-source wait. Existing Helius RPC provides state; both RPCs may simulate the exact same signed envelope. The QA-only finalized blockhash validity check is timed separately. PublicNode provides gRPC events. See JSON for each stage. No claim about inclusion speed.\n');
  save();
  check(before===after,'TEST_BALANCE_CHANGED_DURING_RUN');
  if(outcomes.some(x=>x.passed<1))process.exitCode=2;
