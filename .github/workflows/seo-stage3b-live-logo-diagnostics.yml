@@ -71,6 +71,8 @@ jobs:
             'https://gateway.pinata.cloud/ipfs/bafkreiasa66255cp4xhfsidvt2oupm5nul564ontjgl2wiaomctsbqxwj4',
             'https://dweb.link/ipfs/bafkreiasa66255cp4xhfsidvt2oupm5nul564ontjgl2wiaomctsbqxwj4',
             'https://token-metadata.paxos.com/pyusd_metadata/prod/solana/pyusd_metadata.json',
+            'https://424565.fs1.hubspotusercontent-na1.net/hubfs/424565/PYUSDLOGO.png',
+            'https://gateway.pinata.cloud/ipfs/bafkreiau73irdxbh232tlvd4kdkq5dpk33lon45qfn53adfcmoh3pumtue',
           ];
           (async()=>{
             for(const url of urls){
@@ -79,7 +81,7 @@ jobs:
                   const r=await fetch(url,{method,redirect:'error',signal:AbortSignal.timeout(7000)});
                   const type=r.headers.get('content-type');
                   let body=null;
-                  if(method==='GET'&&r.ok){
+                  if(method==='GET'&&r.ok&&String(type).includes("json")){
                     const data=await r.text();
                     if(data.length<150000){try{const json=JSON.parse(data);body={image:json.image,keys:Object.keys(json).slice(0,12)}}catch{}}
                   }else if(r.body)await r.body.cancel();
