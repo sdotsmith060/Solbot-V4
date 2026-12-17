@@ -1,63 +1,43 @@
-name: PublicNode 10-event fixed-bound execution pilot - no send
+name: PublicNode versus Helius 20-second feed race - read only
 on:
   push:
-    branches: [qa/stream-execution-pilot]
+    branches: [qa/feed-race-pilot]
     paths:
       - '.github/workflows/publicnode-pump-stream-first-simulation.yml'
 permissions:
   contents: read
 concurrency:
-  group: publicnode-pump-stream-execution-pilot
+  group: publicnode-feed-race-pilot
   cancel-in-progress: false
 jobs:
   measure:
     environment: Test
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
-    env:
-      DRY_RUN: 'true'
-      JITO_ENABLED: 'false'
-      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
-      CI: 'true'
+    timeout-minutes: 2
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
-          path: qa-home
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
-          path: bot
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install dependencies and validate execution harness
+      - name: Validate read-only feed comparison
         run: |
           set -euo pipefail
-          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
-          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
-          python -m pip install 'grpcio>=1.70,<2'
-          python -m py_compile qa-home/qa/publicnode-pump-execution-collector.py
-          node --check qa-home/qa/publicnode-pump-execution-pilot.cjs
-          node qa-home/qa/publicnode-snapshot-independent.test.cjs
-          node qa-home/qa/publicnode-pump-stream-state.test.cjs
-          node qa-home/qa/publicnode-pump-recovery-policy.test.cjs
+          python -m py_compile qa/publicnode-feed-race.py qa/publicnode-feed-race-test.py qa/publicnode-pump-execution-collector.py
+          python qa/publicnode-feed-race-test.py
+          python -m pip install 'grpcio>=1.70,<2' 'websockets>=15,<17'
           mkdir -p results
-          git -C bot rev-parse HEAD > results/source-commit.txt
-      - name: Measure signing and fixed-bound simulation recovery (75-second collection ceiling)
+      - name: Race matched processed notifications on the existing feeds
         env:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
-          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
-        run: timeout --signal=TERM --kill-after=5s 130s node qa-home/qa/publicnode-pump-execution-pilot.cjs
+        run: timeout --signal=TERM --kill-after=3s 45s python -u qa/publicnode-feed-race.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: publicnode-pump-execution-pilot-evidence
+          name: publicnode-helius-feed-race
           path: results/
           retention-days: 7
