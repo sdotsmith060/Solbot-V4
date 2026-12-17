@@ -47,7 +47,7 @@ jobs:
           node --check qa-home/qa/publicnode-pump-extended-simulation.cjs
           mkdir -p results
           git -C bot rev-parse HEAD > results/source-commit.txt
-      - name: Validate 100 account snapshots and exact signed simulations across two sessions
+      - name: Validate 100 account snapshots and exact signed simulations with bounded stream reconnect and RPC fallback
         env:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
