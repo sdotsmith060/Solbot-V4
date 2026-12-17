@@ -1,5 +1,6 @@
 """Read-only sample collector for mainnet Pump QA; no signing or submission."""
-import asyncio, grpc, time, os, json, hashlib, sys, base64
+import asyncio, grpc, time, os, json, hashlib, sys, base64, threading
+from functools import lru_cache
 from collections import OrderedDict
 from collections import defaultdict, Counter
 TOKEN=os.environ.get("PUBLICNODE_TOKEN","")
@@ -14,6 +15,38 @@ def b58(raw):
     while n:
         n,r=divmod(n,58); s=alphabet[r]+s
     return "1"*(len(raw)-len(raw.lstrip(b"\0")))+s
+@lru_cache(maxsize=32768)
+def pubkey_text(raw):return b58(raw)
+def b58decode(s):
+    n=0
+    for ch in s:n=n*58+alphabet.index(ch)
+    return b"\0"*(len(s)-len(s.lstrip("1")))+n.to_bytes((n.bit_length()+7)//8,"big")
+PROGRAM_RAW=b58decode(PROGRAM);SOL_RAW=b58decode(SOL)
+class Watermark:
+    def __init__(self):self.latest=None;self.behind=0
+    def update(self,slot,wall_ms):
+        if isinstance(slot,int) and slot>0 and isinstance(wall_ms,(int,float)):
+            self.latest=(slot,wall_ms)
+    def observe(self,slot,wall_ms):
+        w=self.latest
+        if not w or not 0<=wall_ms-w[1]<=6500:
+            self.behind=0;return None,False
+        lag=w[0]-slot
+        self.behind=self.behind+1 if lag>12 else 0
+        return lag,lag>24 or self.behind>=3
+    def reset(self):self.behind=0
+def update_watermark(watermark):
+    for line in sys.stdin:
+        try:
+            m=json.loads(line)
+            if m.get("kind")=="rpc_watermark":watermark.update(m["slot"],m["wall_ms"])
+        except (ValueError,TypeError,KeyError,AttributeError):continue
+def created_at_ms(update):
+    try:
+        stamp=parse(one(update,11))
+        sec=one(stamp,1,0);ns=one(stamp,2,0)
+        return sec*1000+ns/1e6 if sec>0 and 0<=ns<1_000_000_000 else None
+    except (ValueError,TypeError):return None
 def var(n):
     out=bytearray()
     while n>=128:
@@ -49,6 +82,7 @@ def parse(b):
     return d
 def one(d,n,default=b""):return d.get(n,[default])[0]
 def disc(n):return hashlib.sha256(("global:"+n).encode()).digest()[:8]
+CREATE_V2=disc("create_v2");BUY_V2=disc("buy_v2");BUY_EXACT_V2=disc("buy_exact_quote_in_v2")
 def sub(p):return field(3,field(1,"venue")+field(2,field(1,0)+field(2,0)+field(3,p)))+field(6,0)
 
 # A successful source transaction supplies the token program and decimals
@@ -71,8 +105,8 @@ def mint_proof(meta,keys,m,c,program_index,curve_ata_index):
     except (ValueError,TypeError,UnicodeError,IndexError,AttributeError):return None
 
 # Restrict the sample to documented create_v2 and buy_v2 account layouts.
-def extract(raw):
-    update=parse(raw)
+def extract(raw,include_proof=True,update=None):
+    if update is None:update=parse(raw)
     if 6 in update:return "ping"
     if 4 not in update:return []
     u=parse(one(update,4)); info=parse(one(u,1)); sig=one(info,1)
@@ -87,20 +121,24 @@ def extract(raw):
     out=[]
     for x in ix:
         a=parse(x); p=one(a,1,0)
-        if p>=len(keys) or b58(keys[p])!=PROGRAM:continue
+        if p>=len(keys) or keys[p]!=PROGRAM_RAW:continue
         data=one(a,3); accounts=list(one(a,2))
         tag=data[:8]
-        if tag==disc("create_v2"):
+        if tag==CREATE_V2:
             kind="launch"; mint_index=0; user_index=5; curve_index=2;token_index=7;ata_index=3
             if len(accounts)<16:continue
-            if len(accounts)>16 and (accounts[16]>=len(keys) or b58(keys[accounts[16]])!=SOL):continue
-        elif tag==disc("buy_v2") or tag==disc("buy_exact_quote_in_v2"):
+            if len(accounts)>16 and (accounts[16]>=len(keys) or keys[accounts[16]]!=SOL_RAW):continue
+        elif tag==BUY_V2 or tag==BUY_EXACT_V2:
             kind="buy";mint_index=1;user_index=13;curve_index=10;token_index=3;ata_index=11
-            if len(accounts)<27 or accounts[2]>=len(keys) or b58(keys[accounts[2]])!=SOL:continue
+            if len(accounts)<27 or accounts[2]>=len(keys) or keys[accounts[2]]!=SOL_RAW:continue
         else:continue
         m=accounts[mint_index];w=accounts[user_index];c=accounts[curve_index]
         if m>=len(keys) or w>=signer_count or w>=len(keys) or c>=len(keys):continue
-        out.append({"kind":kind,"mint":b58(keys[m]),"wallet":b58(keys[w]),"signature":b58(sig),"slot":one(u,2,0),"curve":b58(keys[c]),"bank_id":one(u,3,None),"mint_proof":mint_proof(meta,keys,m,c,accounts[token_index],accounts[ata_index])})
+        e={"kind":kind,"mint":pubkey_text(keys[m]),"wallet":pubkey_text(keys[w]),"signature":b58(sig),"slot":one(u,2,0),"curve":pubkey_text(keys[c]),"bank_id":one(u,3,None)}
+        args=(meta,keys,m,c,accounts[token_index],accounts[ata_index])
+        if include_proof:e["mint_proof"]=mint_proof(*args)
+        else:e["_proof_args"]=args
+        out.append(e)
     return out
 
 # Account filter: Pump owner + Anchor BondingCurve discriminator.
@@ -114,14 +152,15 @@ def get_curve(update,t):
     u=parse(one(update,2)); a=parse(one(u,1))
     key=one(a,1); owner=one(a,3); sig=one(a,8); data=one(a,6)
     if len(key)!=32 or len(owner)!=32 or len(sig)!=64 or one(u,3,0):return None
-    if b58(owner)!=PROGRAM or not data.startswith(CURVE_TAG):return None
-    return {"curve":b58(key),"owner":PROGRAM,"signature":b58(sig),"slot":one(u,2,0),
+    if owner!=PROGRAM_RAW or not data.startswith(CURVE_TAG):return None
+    return {"curve":pubkey_text(key),"owner":PROGRAM,"signature":b58(sig),"slot":one(u,2,0),
             "bank_id":one(u,4,None),"write_version":one(a,7,0),"lamports":one(a,2,0),
             "executable":bool(one(a,4,0)),"data_b64":base64.b64encode(data).decode(),
             "arrival_wall_ms":t/1e6}
 async def main():
     limit=25;duration=600;spacing=5.0;wait_ns=100_000_000
     seen=set(); buyers=Counter(); watched=set(); counts=Counter(); chosen=set()
+    watermark=Watermark();threading.Thread(target=update_watermark,args=(watermark,),daemon=True).start()
     writes=OrderedDict();latest=OrderedDict();pending={};last=-1e9;started=time.monotonic();epoch=0
     def key(e):return (e["signature"],e["curve"],e["slot"])
     def emit(e,a):
@@ -148,12 +187,12 @@ async def main():
     # watchlist and deadline. Old pending events are emitted once, without
     # claiming replay or coverage during any disconnect.
     deadline=started+duration
-    transient={"UNAVAILABLE","DEADLINE_EXCEEDED","INTERNAL","RESOURCE_EXHAUSTED","CANCELLED","UNKNOWN","EOF"}
+    transient={"UNAVAILABLE","DEADLINE_EXCEEDED","INTERNAL","RESOURCE_EXHAUSTED","CANCELLED","UNKNOWN","EOF","STALE_STREAM"}
     max_reconnects=8
     def complete():return counts["launch"]>=limit and counts["buy"]>=limit and not pending
     while not complete() and time.monotonic()<deadline:
         failure=None
-        epoch+=1;writes.clear();latest.clear()
+        epoch+=1;writes.clear();latest.clear();watermark.reset()
         async with grpc.aio.secure_channel(HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as ch:
             call=ch.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(metadata=(("x-token",TOKEN),),timeout=max(0.01,deadline-time.monotonic()))
             try:
@@ -183,7 +222,12 @@ async def main():
                             continue
                         if 4 not in u:continue
                         counts["transaction_updates"]+=1
-                        events=extract(raw)
+                        tx_update=parse(one(u,4));feed_slot=one(tx_update,2,0)
+                        lag,reconnect=watermark.observe(feed_slot,wall/1e6)
+                        if lag is not None and lag>12:
+                            counts["lagged_tx_updates"]+=1
+                            counts["max_watermark_lag_slots"]=max(counts["max_watermark_lag_slots"],lag)
+                        events=extract(raw,include_proof=False,update=u)
                         for e in events:
                             k=key(e)
                             if k in seen:continue
@@ -197,13 +241,16 @@ async def main():
                             if time.monotonic()-last<spacing:
                                 counts["spacing_excluded_"+e["kind"]]+=1;continue
                             last=time.monotonic();counts[e["kind"]]+=1;chosen.add(e["mint"])
-                            e.update({"arrival_wall_ms":wall/1e6,"decode_ms":(time.monotonic_ns()-t)/1e6})
+                            e["mint_proof"]=mint_proof(*e.pop("_proof_args"))
+                            e.update({"arrival_wall_ms":wall/1e6,"stream_created_ms":created_at_ms(u),"watermark_lag_slots":lag,"decode_ms":(time.monotonic_ns()-t)/1e6})
                             if k in writes:emit(e,writes[k])
                             else:pending[k]=(e,t+wait_ns)
                         if counts["launch"]>=limit and counts["buy"]>=limit and not pending:break
+                        if reconnect:
+                            failure="STALE_STREAM";counts["freshness_reconnects"]+=1;break
                     except grpc.aio.AioRpcError:raise
                     except Exception:counts["decode_error"]+=1
-                if not complete():failure="EOF"
+                if not complete() and failure is None:failure="EOF"
             except grpc.aio.AioRpcError as exc:
                 failure=exc.code().name
             finally:
