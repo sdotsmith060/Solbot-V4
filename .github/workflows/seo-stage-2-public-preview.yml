@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 81536ffe98fdcfd5628e07f70b81cbf6e6ddc56e
+          ref: 8f0d9c6bd4f9e023746c9a777bcf35a89045339d
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 81536ffe98fdcfd5628e07f70b81cbf6e6ddc56e
+          test "$(git rev-parse HEAD)" = 8f0d9c6bd4f9e023746c9a777bcf35a89045339d
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -205,11 +205,13 @@ jobs:
               await page.goto(route);
               expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
               await expect(page.getByRole("navigation",{name:"On this page",includeHidden:true})).toBeHidden();
-              await expect(page.getByRole("heading",{name:"In this guide",includeHidden:true})).toBeHidden();
+              await expect(page.getByRole("heading",{name:"Plan your launch",includeHidden:true})).toBeHidden();
               expect(await page.locator("footer nav").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(/\s+/).length)).toBe(2);
             }
             await page.goto("/raydium-launchlab");
             await expect(page).toHaveTitle("Create a Token on Raydium LaunchLab | Solana Launch Tools");
+            await expect(page.locator('nav[aria-label="Breadcrumb"] [aria-current="page"]')).toHaveText("LaunchLab");
+            expect(await page.locator('nav[aria-label="Breadcrumb"]').evaluate(el=>el.getBoundingClientRect().height)).toBeLessThan(48);
             await expect(page.getByRole("heading",{level:1,name:"Create a Token on Raydium LaunchLab"})).toBeVisible();
             await expect(page.getByRole("heading",{name:"How LaunchLab’s bonding curve works"})).toBeVisible();
             await expect(page.getByRole("heading",{name:"Ready to launch on Raydium?"})).toBeVisible();
