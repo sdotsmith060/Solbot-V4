@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 695f717da99f1c898a3ccde655df340c59be53ed
+          ref: fb2e337f1dee49539eadbec46027f65c1e426cc7
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Typecheck and production build from reviewed commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 695f717da99f1c898a3ccde655df340c59be53ed
+          test "$(git rev-parse HEAD)" = fb2e337f1dee49539eadbec46027f65c1e426cc7
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -116,7 +116,7 @@ jobs:
                 }
               }
               await mobile.close();
-              const report={sourceCommit:'695f717da99f1c898a3ccde655df340c59be53ed',routes:paths.length,uniqueTitles:titles.size,uniqueDescriptions:descs.size,internalTargets:internal.size,mobileWidths:[320,390],issues,records};
+              const report={sourceCommit:'fb2e337f1dee49539eadbec46027f65c1e426cc7',routes:paths.length,uniqueTitles:titles.size,uniqueDescriptions:descs.size,internalTargets:internal.size,mobileWidths:[320,390],issues,records};
               fs.writeFileSync('stage3-final-artifacts/full-route-audit.json',JSON.stringify(report,null,2));
               console.log(JSON.stringify({routes:report.routes,uniqueTitles:report.uniqueTitles,uniqueDescriptions:report.uniqueDescriptions,internalTargets:report.internalTargets,issues},null,2));
               if(issues.length)process.exitCode=1;
