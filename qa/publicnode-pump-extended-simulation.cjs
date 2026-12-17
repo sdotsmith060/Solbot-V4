@@ -75,8 +75,8 @@ async function main(){
    }
    throw Error('TRANSPORT_RETRIES_EXHAUSTED');
  }
- const connection=(tag,minSlot=0)=>new Connection(url,{commitment:'confirmed',disableRetryOnRateLimit:true,fetch:async(input,init)=>{
-   check(String(input)===url,'RPC_ENDPOINT_GUARD');
+ const connection=(tag,minSlot=0,endpoint=url)=>new Connection(endpoint,{commitment:'confirmed',disableRetryOnRateLimit:true,fetch:async(input,init)=>{
+   check([url,pub].includes(endpoint)&&String(input)===endpoint,'RPC_ENDPOINT_GUARD');
    const body=JSON.parse(String(init?.body||'{}'));
    for(const c of Array.isArray(body)?body:[body]){
      check(allowed.has(c.method),'RPC_METHOD_GUARD');count(tag,c.method);
@@ -93,6 +93,7 @@ async function main(){
    return {status:res.status,errorCode:d.error?.code??null,result:d.result??null};
  };
  const shared=connection('background');
+ const snapshotFallback=connection('snapshot_publicnode',0,pub);
  check(await shared.getGenesisHash()===GENESIS,'WRONG_HELIUS_NETWORK');
  check((await rpc(pub,'background','getGenesisHash',[])).result===GENESIS,'WRONG_PUBLICNODE_NETWORK');
  const balanceBefore=await shared.getBalance(owner.publicKey,'confirmed');check(balanceBefore>=12000000,'TEST_BALANCE_TOO_LOW');
@@ -190,10 +191,26 @@ async function main(){
      const ataB=getAssociatedTokenAddressSync(mint,owner.publicKey,false,TOKEN_2022_PROGRAM_ID);
      const s=performance.now();
      let batch;
-     for(let i=0;i<3;i++){
-       try{batch=await shared.getMultipleAccountsInfoAndContext([mint,curve,ataA,ataB],{commitment:'processed',minContextSlot:e.slot});break;}
-       catch(err){fail('state_batch',safe(err));if(i===2)throw err;await sleep(100*(i+1));}
+     r.snapshotAttempts=[];
+     let lastSnapshotError=null;
+     // On a lagging RPC, try the other already-authorized read-only endpoint
+     // before sleeping. Each candidate is a single coherent account batch.
+     outer: for(let i=0;i<3;i++){
+       for(const [provider,conn] of [['helius',shared],['publicnode',snapshotFallback]]){
+         try{
+           const candidate=await conn.getMultipleAccountsInfoAndContext([mint,curve,ataA,ataB],{commitment:'processed',minContextSlot:e.slot});
+           check(candidate.context.slot>=e.slot&&candidate.context.slot-e.slot<=12,'MARKET_SNAPSHOT_STALE');
+           check(candidate.value[0]&&candidate.value[1],'PROCESSED_MARKET_NOT_VISIBLE');
+           r.snapshotAttempts.push({provider,round:i,slot:candidate.context.slot,ok:true});
+           r.snapshotProvider=provider;batch=candidate;break outer;
+         }catch(err){
+           const reason=safe(err);lastSnapshotError=err;fail('state_batch_'+provider,reason);
+           r.snapshotAttempts.push({provider,round:i,ok:false,reason});
+         }
+       }
+       if(i<2)await sleep(100*(i+1));
      }
+     if(!batch)throw lastSnapshotError||Error('STATE_BATCH_UNAVAILABLE');
      r.stateFetchMs=elapsed(s);r.snapshotSlot=batch.context.slot;
      check(batch.context.slot>=e.slot&&batch.context.slot-e.slot<=12,'MARKET_SNAPSHOT_STALE');
      const [mintInfo,curveInfo,legacyAta,token22Ata]=batch.value;
@@ -222,6 +239,8 @@ async function main(){
        r.arrivalToConfirmedSimulationMs=Date.now()-e.arrival_wall_ms;
      }
      r.status=r.processedSimulation.ok&&r.confirmedSimulation?.ok?'SIMULATION_PASS':'SIMULATION_REJECTED';
+     const isSlippage=x=>x?.error?.InstructionError?.[1]?.Custom===6002;
+     if(isSlippage(r.processedSimulation)||isSlippage(r.confirmedSimulation))r.rejectionCategory='PUMP_BUY_SLIPPAGE_6002';
      // Replay only after live timings; no RPC, no remote simulation, no submission.
      // Fixed captured state: internal processing cost, NOT fresh live events.
      if(r.status==='SIMULATION_PASS')replays.push(async()=>{
@@ -282,7 +301,7 @@ async function main(){
    modeStats.streamCoverage={observed:rr.length,matched:rr.filter(r=>r.curveMatched).length,availableAtSignal:rr.filter(r=>r.curveMatched&&r.event.curve_delta_ms<=0).length,within15ms:rr.filter(r=>r.curveMatched&&r.event.curve_delta_ms<=15).length,curveMinusTransactionMs:dist(rr.filter(r=>r.curveMatched).map(r=>r.event.curve_delta_ms))};
    reports[kind]=modeStats;
  }
- const failures=rows.filter(r=>!(r.source?.ok&&r.optimized?.status==='SIMULATION_PASS')).map(r=>({kind:r.event.kind,sourceVerified:!!r.source?.ok,snapshotValidated:!!r.optimized?.snapshotValidated,stage:r.skip?'QUEUE':r.error?'EVENT':!r.optimized?.snapshotValidated?'SNAPSHOT_OR_CACHE':r.optimized?.error?'BUILD_OR_SIGN':!r.optimized?.processedSimulation?.ok?'PROCESSED_SIMULATION':!r.optimized?.confirmedSimulation?.ok?'CONFIRMED_SIMULATION':!r.source?.ok?'SOURCE_VERIFICATION':'OTHER',reason:r.skip||r.error||r.optimized?.error||null,processedError:r.optimized?.processedSimulation?.error??null,confirmedError:r.optimized?.confirmedSimulation?.error??null}));
+ const failures=rows.filter(r=>!(r.source?.ok&&r.optimized?.status==='SIMULATION_PASS')).map(r=>({kind:r.event.kind,sourceVerified:!!r.source?.ok,snapshotValidated:!!r.optimized?.snapshotValidated,stage:r.skip?'QUEUE':r.error?'EVENT':!r.optimized?.snapshotValidated?'SNAPSHOT_OR_CACHE':r.optimized?.error?'BUILD_OR_SIGN':!r.optimized?.processedSimulation?.ok?'PROCESSED_SIMULATION':!r.optimized?.confirmedSimulation?.ok?'CONFIRMED_SIMULATION':!r.source?.ok?'SOURCE_VERIFICATION':'OTHER',reason:r.skip||r.error||r.optimized?.error||r.optimized?.rejectionCategory||null,processedError:r.optimized?.processedSimulation?.error??null,confirmedError:r.optimized?.confirmedSimulation?.error??null}));
  const summary={session,mode,reports,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0,failures,rpcFailures,cacheErrors,snapshotAudit:{observed:rows.length,validated:rows.filter(r=>r.optimized?.snapshotValidated).length,streamValidated:rows.filter(r=>r.optimized?.streamValidated).length,streamBytesMatch:rows.filter(r=>r.optimized?.streamCurveBytesMatch===true).length,sourceVerified:rows.filter(r=>r.source?.ok).length},notes:'One coherent RPC account batch for mint, curve and both wallet ATAs; streamed curve is independent evidence, never substituted for current RPC data. Config and blockhash TTL cached. Paced samples. Both exact signed simulations and source verification required. No broadcast or inclusion test.'};
  save(summary);console.log('LATENCY_SUMMARY='+JSON.stringify(summary));
  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Integrated account validation and signed simulation (no send): '+mode+'\n\n'+
@@ -290,6 +309,7 @@ async function main(){
   Object.entries(reports).flatMap(([kind,modes])=>Object.entries(modes).filter(([mode])=>mode==='optimized').map(([mode,x])=>'| '+[kind,mode,x.verifiedSimulationPass+'/'+x.observed,x.arrivalToSigned?.p50??'N/A',x.arrivalToSigned?.p95??'N/A',x.localBuildAndSign?.p50??'N/A',x.under50ms,x.under15ms].join(' | ')+' |')).join('\n')+
   '\n\nWarm replay is not live latency. Processed-state execution is experimental and not broadcast. Targets are reported, not assumed.\n');
  check(code===0&&collector,'COLLECTOR_FAILED');
+ check(collector.completed===true,'COLLECTOR_INCOMPLETE');
  check(balanceAfter!==null,'FINAL_BALANCE_UNVERIFIED');
  check(balanceBefore===balanceAfter,'BALANCE_CHANGED');
  // Minimum evidence threshold for BOTH arms and both event types; targets
