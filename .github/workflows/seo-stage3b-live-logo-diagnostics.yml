@@ -1,0 +1,69 @@
+name: Stage 3B - Live Token Logo URI Compatibility (Read Only)
+on:
+  push:
+    branches: ['qa/solana-launch-tools-seo-2026-12-16']
+    paths: ['.github/workflows/seo-stage3b-live-logo-diagnostics.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  logo-diagnostics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      FREE_TOOLS_RPC_URL: 'https://solana-rpc.publicnode.com'
+      SESSION_AUTH_SECRET: 'logo-readonly-test'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: cd5f569841b5ebd4970f1ee040bac52d4af03d0f
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile without trade or signing secrets
+        run: |
+          test "$DRY_RUN" = true
+          test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+          ./node_modules/.bin/next build
+      - name: Inspect actual mainnet image URI hosts and checker outcomes
+        run: |
+          set -euo pipefail
+          mkdir -p logo-diagnostics
+          ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3111 >logo-diagnostics/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3111/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3111/ >/dev/null
+          for spec in "usdc:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" "pyusd:2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" "bonk:DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" "pump-migrated:5WmWUoRaA8VLgwpv4rjnbFEnchtbW6nnuXqYxKuYpump"; do
+            name=$(echo "$spec" | cut -d: -f1)
+            mint=$(echo "$spec" | cut -d: -f2)
+            curl -fsS --max-time 45 "http://127.0.0.1:3111/api/free-tools/token?mint=$mint" >"logo-diagnostics/$name.json"
+          done
+          node <<'JS'
+          const fs=require('fs');
+          for(const name of ['usdc','pyusd','bonk','pump-migrated']){
+            const p=JSON.parse(fs.readFileSync('logo-diagnostics/'+name+'.json','utf8'));
+            const m=p.metadata;
+            const host=(()=>{try{return new URL(m.uri).hostname}catch{return 'unsupported'}})();
+            console.log(JSON.stringify({name,mint:p.mint,source:m.source,metadataUri:m.uri,host,logoUri:m.imageUrl,logoStatus:m.imageCheck}));
+          }
+          JS
+      - name: Upload exact read-only responses
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-token-logo-uri-diagnostics
+          path: logo-diagnostics/
+          if-no-files-found: warn
