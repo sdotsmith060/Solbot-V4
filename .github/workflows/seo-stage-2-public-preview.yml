@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 43ea73adc0b37b2ef177034a80f7faf16892261f
+          ref: 529ffebda8dd3439abc81e509362dae591abfbec
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies and verify exact commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 43ea73adc0b37b2ef177034a80f7faf16892261f
+          test "$(git rev-parse HEAD)" = 529ffebda8dd3439abc81e509362dae591abfbec
           test "$DRY_RUN" = true
           test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
           npm ci --ignore-scripts --no-audit --no-fund
@@ -56,7 +56,7 @@ jobs:
           curl -fsS "$TEST_BASE_URL/" >/dev/null
           cat > tests/e2e/stage-2-public-preview.spec.ts <<'TEST'
           import {test,expect} from "@playwright/test";
-          const routes = ["/","/tools","/solana-token-creator","/token-2022-creator","/solana-token-burn","/solana-freeze-authority","/solana-token-metadata","/token-2022-transfer-fees","/terms"];
+          const routes = ["/","/tools","/solana-token-creator","/token-2022-creator","/solana-token-burn","/solana-freeze-authority","/solana-token-metadata","/token-2022-transfer-fees","/pump-fun-token-creator","/raydium-launchlab","/solana-liquidity-pool","/raydium-pool-creator","/pumpswap-pool-creator","/solana-wallet-tools","/wallet-recovery","/solana-volume-bot","/pricing","/terms"];
           test("public pages render without client JavaScript and have unique preview canonicals", async ({browser,baseURL}) => {
             const context=await browser.newContext({javaScriptEnabled:false,viewport:{width:1440,height:1000}});
             const page=await context.newPage();
@@ -85,7 +85,7 @@ jobs:
               await page.screenshot({path:"artifacts/public-"+(route==="/"?"home":route.slice(1))+"-mobile.png",fullPage:true});
             }
             await page.goto("/");
-            const cards=page.locator("#tools a.sl-panel");
+            const cards=page.locator("#tools a.sl-panel").filter({has:page.locator("svg.lucide-arrow-up-right")});
             await expect(cards).toHaveCount(6);
             const firstCard=await cards.first().boundingBox();
             expect(firstCard?.y??9999).toBeLessThan(844);
@@ -99,6 +99,17 @@ jobs:
             await page.screenshot({path:"artifacts/public-home-desktop-viewport.png"});
             await page.goto("/solana-token-creator");
             await expect(page.getByRole("link",{name:"Open token creator"})).toHaveAttribute("href","/dashboard/create-token");
+          });
+          test("directory and fee reference are consistent",async({page})=>{
+            await page.goto("/tools");
+            for(const category of ["create","launch","manage","learn"]) await expect(page.locator("#"+category)).toBeVisible();
+            const links=await page.locator("main a").evaluateAll(els=>els.map(e=>e.getAttribute("href")).filter(h=>h?.startsWith("/")&&!h.startsWith("/dashboard")&&!h.includes("#")));
+            for(const href of new Set(links)) expect((await page.request.get(href!)).status()).toBe(200);
+            await page.goto("/pricing");
+            await expect(page.getByText("0.09",{exact:false}).first()).toBeVisible();
+            await expect(page.getByText("Development fee reference",{exact:false})).toBeVisible();
+            await page.goto("/solana-volume-bot");
+            expect(await page.locator("main a[href^='/dashboard']").count()).toBe(0);
           });
           TEST
           ./node_modules/.bin/playwright test tests/e2e/stage-2-public-preview.spec.ts --project=chromium --workers=1
