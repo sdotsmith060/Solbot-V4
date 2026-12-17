@@ -239,11 +239,11 @@ jobs:
                       v=body.get("result")
                       if v and v["slot"]==r["slot"] and r["signature"] in v["transaction"]["signatures"] and v["meta"]["err"] is None:
                           verified+=1;r["confirmed_rpc_lookup_ms"]=dt
-                              lookup_outcomes["verified"]+=1
-                          elif v:
-                              mismatches+=1;lookup_outcomes["mismatch"]+=1
-                          else:
-                              lookup_outcomes["unavailable_http_"+str(res.status)]+=1
+                          lookup_outcomes["verified"]+=1
+                      elif v:
+                          mismatches+=1;lookup_outcomes["mismatch"]+=1
+                      else:
+                          lookup_outcomes["unavailable_http_"+str(res.status)]+=1
                   except Exception:lookup_outcomes["exception"]+=1
                   await asyncio.sleep(0.15)
               def breakdown(flag):
