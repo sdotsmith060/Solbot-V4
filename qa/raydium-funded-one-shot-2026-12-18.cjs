@@ -40,7 +40,7 @@ function safe(e){return String(e?.message||e).replace(/https?:\/\/[^\s]+/gi,'[RP
 function note(event,payload={}){
  report.lastEvent=event;report.updatedUtc=new Date().toISOString();
  fs.writeFileSync(jsonPath,JSON.stringify(report,null,2),{mode:0o600});
- console.log('CPMM_ONE_SHOT='+JSON.stringify({event,utc:report.updatedUtc,...payload}),flush=true);
+ console.log('CPMM_ONE_SHOT='+JSON.stringify({event,utc:report.updatedUtc,...payload}));
 }
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function limited(label,fun,ms=12500){
@@ -181,6 +181,14 @@ async function main(){
  report.netLamports=end-initial;
  report.profitSol=report.netLamports/1e9;
  report.profitable=report.netLamports>0;
+ // The direct builder does not collect the application's ordinary 0.5% fee.
+ // Do not represent that hypothetical fee as a charge or realized payment.
+ const hypotheticalBuyFee=5000;
+ const impliedRecoveredLamports=Math.max(0,1_000_000+report.netLamports);
+ const hypotheticalSellFee=Math.ceil(impliedRecoveredLamports*0.005);
+ report.uncollectedAppFeeEstimateLamports=hypotheticalBuyFee+hypotheticalSellFee;
+ report.netAfterEstimatedAppFeeLamports=report.netLamports-report.uncollectedAppFeeEstimateLamports;
+ report.netAfterEstimatedAppFeeSol=report.netAfterEstimatedAppFeeLamports/1e9;
  report.realizedProfitKnown=after.units===0n;
  report.status=report.realizedProfitKnown?'ROUND_TRIP_VERIFIED':'TOKEN_DUST_REMAINS';
 }
