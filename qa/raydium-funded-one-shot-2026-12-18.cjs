@@ -150,6 +150,59 @@ async function closeCreatedAta(mint){
  tx.sign(signer);report.closeAttempted=true;
  await sendOnce(tx,'CLOSE_EMPTY_TOKEN_ACCOUNT');
 }
+// Verify absolute same-pool buyer ordering from confirmed block transaction indices.
+// Refuse to claim first rank when any relevant historical window is incomplete.
+async function verifyRank(pool,buy){
+ const gap=buy.slot-pool.creationSlot;
+ if(gap<0 || gap>12)return {verified:false,reason:'OUTSIDE_12_SLOT_RANK_WINDOW',gap};
+ const list=await limited('earlyPoolHistory',()=>RPC.getSignaturesForAddress(
+  new PublicKey(pool.pool),{limit:250},'confirmed'),11000);
+ if(!list.length || (list.length===250 && list.at(-1).slot>pool.creationSlot))
+  return {verified:false,reason:'EARLY_SIGNATURES_TRUNCATED',gap};
+ const first=list.filter(x=>x.err===null && x.slot>=pool.creationSlot && x.slot<=buy.slot);
+ if(first.length>55)return {verified:false,reason:'EARLY_TRANSACTION_SAMPLE_TOO_LARGE',count:first.length};
+ const positions=new Map();
+ for(const slot of [...new Set(first.map(x=>x.slot))]){
+  const block=await limited('blockSignatures',()=>RPC.getBlock(slot,{
+   commitment:'confirmed',transactionDetails:'signatures',maxSupportedTransactionVersion:1,rewards:false
+  }),9000);
+  if(!block?.signatures)return {verified:false,reason:'BLOCK_SIGNATURES_MISSING',slot};
+  positions.set(slot,block.signatures);
+ }
+ const buys=[];
+ for(const history of first){
+  const ix=positions.get(history.slot).indexOf(history.signature);
+  if(ix<0)return {verified:false,reason:'BLOCK_TX_ORDER_UNAVAILABLE',slot:history.slot};
+  const tx=await limited('tradeTransaction',()=>RPC.getTransaction(history.signature,{
+   commitment:'confirmed',maxSupportedTransactionVersion:1
+  }),8500);
+  if(!tx || tx.meta?.err)return {verified:false,reason:'EARLY_TRANSACTION_MISSING',slot:history.slot};
+  const keys=[...(tx.transaction.message.staticAccountKeys||[]),
+   ...(tx.meta.loadedAddresses?.writable||[]),...(tx.meta.loadedAddresses?.readonly||[])].map(String);
+  const ins=[...tx.transaction.message.compiledInstructions||[]];
+  for(const group of tx.meta.innerInstructions||[])ins.push(...group.instructions);
+  const programMatch=ins.some(v=>{
+   if(keys[v.programIdIndex]!==CPMM || keys[v.accountKeyIndexes?.[3]]!==pool.pool)return false;
+   const b=Buffer.from(v.data||[]);return b.subarray(0,8).equals(Buffer.from([143,190,90,218,196,30,51,222]))||
+     b.subarray(0,8).equals(Buffer.from([55,217,98,86,163,74,180,173]));
+  });
+  if(!programMatch)continue;
+  function solAmount(k){
+   const item=(tx.meta[k]||[]).find(v=>keys[v.accountIndex]===pool.solVault);
+   return item?BigInt(item.uiTokenAmount.amount):null;
+  }
+  const before=solAmount('preTokenBalances'),after=solAmount('postTokenBalances');
+  if(before!==null && after!==null && after>before)buys.push({
+   slot:history.slot,blockIndex:ix,signature:history.signature
+  });
+ }
+ buys.sort((a,b)=>a.slot-b.slot||a.blockIndex-b.blockIndex);
+ const i=buys.findIndex(x=>x.signature===buy.signature);
+ if(i===-1)return {verified:false,reason:'OWN_BUY_NOT_CLASSIFIED'};
+ return {verified:true,rank:i+1,totalBuysBeforeOrAtOwnSlot:buys.length,
+   creationSlot:pool.creationSlot,buySlot:buy.slot,firstBuy:buys[0],
+   ownBlockIndex:buys[i].blockIndex};
+}
 async function main(){
  note('START');
  const initial=await limited('startingBalance',()=>RPC.getBalance(signer.publicKey,'finalized'),10000);
@@ -165,6 +218,12 @@ async function main(){
  report.buy=buy;
  if(buy.state!=='LANDED'){report.status='BUY_UNCONFIRMED_NO_AUTOMATIC_RETRY';return}
  report.buyCreationGapSlots=buy.slot-pool.creationSlot;
+ // Perform ranking only after the purchase is confirmed. Never block the exit
+ // because a read-only ranking query failed.
+ try{report.rank=await verifyRank(pool,buy);report.firstBuyerRankVerified=report.rank.verified;
+  note('FIRST_BUYER_RANK_EVIDENCE',report.rank)}
+ catch(e){report.rank={verified:false,reason:'CHAIN_RANK_LOOKUP_FAILED',error:safe(e)};
+  note('RANK_UNVERIFIED',report.rank)}
  await sleep(4500);
  const acquired=await balances(pool.mint);
  must(acquired.units>0n&&Number.isInteger(acquired.decimals),'BUY_RECEIPT_WITHOUT_TOKENS');
