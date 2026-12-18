@@ -1,19 +1,20 @@
-name: PublicNode 10-event fixed-bound execution pilot - no send
+name: PublicNode consolidated 100-event acceptance - no send
 on:
+  workflow_dispatch:
   push:
-    branches: [qa/stream-execution-pilot]
+    branches: [qa/stream-consolidated-acceptance]
     paths:
       - '.github/workflows/publicnode-pump-stream-first-simulation.yml'
 permissions:
   contents: read
 concurrency:
-  group: publicnode-pump-stream-execution-pilot
+  group: publicnode-pump-consolidated-acceptance
   cancel-in-progress: false
 jobs:
   measure:
     environment: Test
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 13
     env:
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
@@ -36,28 +37,31 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install dependencies and validate execution harness
+      - name: Install dependencies and run offline gates
         run: |
           set -euo pipefail
           npm --prefix bot ci --ignore-scripts --no-audit --no-fund
           npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
           python -m pip install 'grpcio>=1.70,<2'
           python -m py_compile qa-home/qa/publicnode-pump-execution-collector.py
+          python qa-home/qa/publicnode-pump-execution-collector-test.py
           node --check qa-home/qa/publicnode-pump-execution-pilot.cjs
           node qa-home/qa/publicnode-snapshot-independent.test.cjs
           node qa-home/qa/publicnode-pump-stream-state.test.cjs
           node qa-home/qa/publicnode-pump-recovery-policy.test.cjs
+          node qa-home/qa/publicnode-pump-acceptance.test.cjs
+          node qa-home/qa/publicnode-pump-builder-patch.test.cjs bot/src/pumpCurveDirect.ts
           mkdir -p results
           git -C bot rev-parse HEAD > results/source-commit.txt
-      - name: Measure signing and fixed-bound simulation recovery (75-second collection ceiling)
+      - name: One consolidated acceptance run (100 events; 8-minute collection ceiling)
         env:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
-        run: timeout --signal=TERM --kill-after=5s 130s node qa-home/qa/publicnode-pump-execution-pilot.cjs
+        run: timeout --signal=TERM --kill-after=5s 600s node qa-home/qa/publicnode-pump-execution-pilot.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: publicnode-pump-execution-pilot-evidence
+          name: publicnode-pump-consolidated-acceptance-evidence
           path: results/
           retention-days: 7

@@ -7,6 +7,8 @@ const {performance}=require('node:perf_hooks');
 const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
 const {readBounds,sameBounds,checkQuote,rejectionType,recoveryTrigger,refreshWithBackup}=require('./publicnode-pump-recovery-policy.cjs');
 const {streamEvidence,confirmedProof}=require('./publicnode-pump-stream-state.cjs');
+const {evaluate,createWorkPool}=require('./publicnode-pump-acceptance.cjs');
+const {patchStreamBuilder}=require('./publicnode-pump-builder-patch.cjs');
 const root=process.cwd(),src=path.join(root,'bot/src');
 const req=createRequire(path.join(src,'package.json'));
 process.env.TS_NODE_PROJECT=path.join(src,'tsconfig.json');
@@ -24,8 +26,10 @@ const crypto=require('node:crypto');
 const curveTag=crypto.createHash('sha256').update('account:BondingCurve').digest().subarray(0,8);
 const pumpProgram=new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P');
 const mode='optimized';
-const limit=5;
-const resultPath='results/pump-execution-pilot.json';
+const limit=50;
+const collectionSeconds=480;
+const maxInFlight=4;
+const resultPath='results/pump-consolidated-acceptance.json';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const elapsed=t=>+(performance.now()-t).toFixed(3);
 const check=(v,m)=>{if(!v)throw Error(m)};
@@ -33,29 +37,6 @@ const safe=e=>{const m=String(e?.message||'');return /^[A-Z][A-Z0-9_]+$/.test(m)
 function save(summary){
  fs.mkdirSync('results',{recursive:true});
  fs.writeFileSync(resultPath,JSON.stringify({rows,cacheErrors,rpcCounts,rpcFailures,summary,broadcasts:0},null,2));
-}
-function patchStreamBuilder(s){
- const swap=(from,to)=>{check(s.split(from).length===2,'SOURCE_PATCH_MISMATCH');s=s.replace(from,to)};
- swap("  intent: DirectPumpIntent,\n): Promise<VersionedTransaction> {","  intent: DirectPumpIntent,\n  snapshot: any,\n): Promise<VersionedTransaction> {");
- swap("  const [mintInfo, curveInfo] = await Promise.all([\n    connection.getAccountInfo(mint, 'confirmed'),\n    connection.getAccountInfo(curve, 'confirmed'),\n  ]);","  const {mintInfo,curveInfo,mintDescriptor}=snapshot;\n  if (mintDescriptor && intent.direction !== 'buy') throw Error('QA_STREAM_BUY_ONLY');\n  const mintOwner=mintDescriptor?.program ?? mintInfo?.owner;");
- swap("  if (!mintInfo || ![TOKEN_PROGRAM_ID.toBase58(),TOKEN_2022_PROGRAM_ID.toBase58()].includes(mintInfo.owner.toBase58())) {","  if (!mintOwner || ![TOKEN_PROGRAM_ID.toBase58(),TOKEN_2022_PROGRAM_ID.toBase58()].includes(mintOwner.toBase58())) {");
- swap("  if (mintInfo.data.length < 82) throw Error('PUMP_DIRECT_INVALID_MINT_DATA');\n  const decimals = mintInfo.data[44];","  if (!mintDescriptor && (!mintInfo || mintInfo.data.length < 82)) throw Error('PUMP_DIRECT_INVALID_MINT_DATA');\n  const decimals = mintDescriptor?.decimals ?? mintInfo.data[44];\n  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw Error('QA_STREAM_INVALID_DECIMALS');");
- swap("  const online = new OnlinePumpSdk(connection);\n  const [global,feeConfig] = await Promise.all([online.fetchGlobal(),online.fetchFeeConfig()]);","  const {global,feeConfig} = snapshot;");
- swap("    const userAta = getAssociatedTokenAddressSync(mint,intent.user,false,mintInfo.owner);","    const userAta = getAssociatedTokenAddressSync(mint,intent.user,false,mintOwner);");
- swap("    const associatedUserAccountInfo = await connection.getAccountInfo(userAta,'confirmed');","    if (!userAta.equals(snapshot.userAta)) throw Error('QA_ATA_SNAPSHOT_MISMATCH');\n    const associatedUserAccountInfo = snapshot.associatedUserAccountInfo;");
- swap("slippage:intent.slippageFraction*100,tokenProgram:mintInfo.owner,\n    });","slippage:intent.slippageFraction*100,tokenProgram:mintOwner,\n    });");
- swap("tokenProgram:mintInfo.owner,\n      mayhemMode:","tokenProgram:mintOwner,\n      mayhemMode:");
- // In the stream path, request the SDK's normal account creation plan,
- // then explicitly use the canonical idempotent instruction for our wallet ATA.
- // Do not create a fictional mint account or claim the wallet ATA is absent.
- swap("  ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync,","  ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction,");
- swap("    });\n  } else {\n    requestedBaseAmount = units(intent.amount,decimals);","    });\n    if (mintDescriptor) {\n      const matching = instructions.filter(ix => ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) && ix.keys[1]?.pubkey.equals(userAta));\n      if (matching.length > 1 || matching.some(ix => !ix.keys[0]?.pubkey.equals(intent.user) || !ix.keys[2]?.pubkey.equals(intent.user) || !ix.keys[3]?.pubkey.equals(mint) || !ix.keys[5]?.pubkey.equals(mintOwner))) throw Error('QA_STREAM_UNEXPECTED_ATA_CREATE');\n      instructions = [createAssociatedTokenAccountIdempotentInstruction(intent.user,userAta,intent.user,mint,mintOwner), ...instructions.filter(ix=>!matching.includes(ix))];\n    }\n  } else {\n    requestedBaseAmount = units(intent.amount,decimals);");
- // Fixed-bound recovery is QA only. The first candidate uses the unmodified quote.
- swap("    if (requestedBaseAmount.lte(new BN(0)))", "    if (snapshot.fixedBuy) requestedBaseAmount = new BN(snapshot.fixedBuy.tokens);\n    if (requestedBaseAmount.lte(new BN(0)))");
- swap("    const userAta = getAssociatedTokenAddressSync(mint,intent.user,false,mintOwner);", "    if (snapshot.fixedBuy && (quotedAmount.lte(new BN(0)) || quotedAmount.gt(new BN(snapshot.fixedBuy.cap)))) throw Error('RECOVERY_PRICE_CAP_EXCEEDED');\n    const userAta = getAssociatedTokenAddressSync(mint,intent.user,false,mintOwner);");
- swap("    if (mintDescriptor) {\n      const matching", "    if (snapshot.fixedBuy) {\n      const trades=instructions.filter(ix=>ix.programId.equals(PUMP_PROGRAM));\n      if(trades.length!==1 || trades[0].data.length<24 || trades[0].data.subarray(0,8).toString('hex')!==snapshot.fixedBuy.tag || trades[0].data.readBigUInt64LE(8)!==BigInt(snapshot.fixedBuy.tokens))throw Error('RECOVERY_CHANGED_BOUNDS');\n      const cap=BigInt(snapshot.fixedBuy.cap);\n      if(cap<=0n||cap>18446744073709551615n)throw Error('RECOVERY_INVALID_BOUNDS');\n      trades[0].data.writeBigUInt64LE(cap,16);\n    }\n    if (mintDescriptor || snapshot.fixedBuy) {\n      const matching");
- swap("  const {blockhash} = await connection.getLatestBlockhash('confirmed');","  const {blockhash} = snapshot;");
- return s;
 }
 function snapshotBuilder(){
  const s=patchStreamBuilder(fs.readFileSync(path.join(src,'pumpCurveDirect.ts'),'utf8'));
@@ -82,13 +63,15 @@ async function main(){
  const count=(tag,method)=>{const k=tag+':'+method;rpcCounts[k]=(rpcCounts[k]||0)+1};
  const fail=(tag,reason)=>{const k=tag+':'+reason;rpcFailures[k]=(rpcFailures[k]||0)+1};
  async function transport(endpoint,init,tag){
-   for(let i=0;i<3;i++){
+   const cacheRead=tag==='cache_primary'||tag==='cache_backup';
+   const tries=cacheRead?1:3;
+   for(let i=0;i<tries;i++){
      try{
-       const res=await fetch(endpoint,{...init,signal:AbortSignal.timeout(5000)});
-       if([429,502,503,504].includes(res.status)&&i<2){fail(tag,'HTTP_'+res.status);await res.text();await sleep(150*(i+1));continue;}
+       const res=await fetch(endpoint,{...init,signal:AbortSignal.timeout(cacheRead?1500:5000)});
+       if([429,502,503,504].includes(res.status)&&i<tries-1){fail(tag,'HTTP_'+res.status);await res.text();await sleep(150*(i+1));continue;}
        if(!res.ok)fail(tag,'HTTP_'+res.status);
        return res;
-     }catch(e){fail(tag,safe(e));if(i===2)throw e;await sleep(150*(i+1));}
+     }catch(e){fail(tag,safe(e));if(i===tries-1)throw e;await sleep(150*(i+1));}
    }
    throw Error('TRANSPORT_RETRIES_EXHAUSTED');
  }
@@ -143,7 +126,8 @@ async function main(){
  const balanceBefore=await shared.getBalance(owner.publicKey,'confirmed');check(balanceBefore>=12000000,'TEST_BALANCE_TOO_LOW');
  let cache=null,refreshBusy=false,collectorInput=null;
  function publishWatermark(slot){if(!collectorInput||collectorInput.destroyed||collectorInput.writableEnded||collectorInput.writableLength>10000)return;try{collectorInput.write(JSON.stringify({kind:'rpc_watermark',slot,wall_ms:Date.now()})+'\n')}catch(err){fail('watermark',safe(err));}}
- const backupShared=connection('background_backup',0,pub);
+ const cachePrimary=connection('cache_primary');
+ const cacheBackup=connection('cache_backup',0,pub);
  async function refresh(){
 
    if(refreshBusy)return;refreshBusy=true;
@@ -156,7 +140,7 @@ async function main(){
        check(valid.value===true,'CACHE_BLOCKHASH_INVALID');
        return {global,feeConfig,blockhash:hash.value.blockhash,lastValidBlockHeight:hash.value.lastValidBlockHeight,slot,validatedAt:performance.now(),refreshMs:elapsed(start)};
      }
-     const next=await refreshWithBackup(()=>from(shared),()=>from(backupShared),(provider,err)=>cacheErrors.push(provider+':'+safe(err)));
+     const next=await refreshWithBackup(()=>from(cachePrimary),()=>from(cacheBackup),(provider,err)=>cacheErrors.push(provider+':'+safe(err)));
      if(next){cache=next;publishWatermark(next.slot);}
    }finally{refreshBusy=false;}
  }
@@ -203,15 +187,29 @@ async function main(){
    return {ok:Boolean(result?.value&&result.value.err===null),ms:elapsed(start),provider,slot:result?.context?.slot??null,error:result?.value?.err??null,units:result?.value?.unitsConsumed??null,anchorErrors,attempts};
  }
  async function sourceConfirmed(e){
-   const t=performance.now();
-   for(let i=0;i<12;i++){
-     try{
-       const s=await shared.getSignatureStatuses([e.signature]);const v=s.value[0];
-       if(v&&v.slot===e.slot&&v.err===null&&['confirmed','finalized'].includes(v.confirmationStatus))return {ok:true,ms:elapsed(t)};
-       if(v?.err)break;
-     }catch(err){fail('source_confirmation',safe(err));}
-     await sleep(200);
-   }return {ok:false,ms:elapsed(t)};
+   const started=performance.now(),attempts=[];
+   try{
+     const winner=await acquireSnapshot({
+       providers:['helius','publicnode'],hedgeMs:12,retryDelays:[250,500,1000],attempts,
+       read:async(p,signal)=>{
+         const endpoint=p==='helius'?url:pub,method='getSignatureStatuses',tag='source_confirmation_'+p;
+         check([url,pub].includes(endpoint)&&allowed.has(method),'RAW_RPC_GUARD');count(tag,method);
+         try{
+           const res=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params:[[e.signature]]}),signal:AbortSignal.any([signal,AbortSignal.timeout(1250)])});
+           if(!res.ok)throw Error('HTTP_'+res.status);
+           const d=await res.json();
+           check(d.id===1&&!d.error&&Number.isSafeInteger(d.result?.context?.slot)&&Array.isArray(d.result.value)&&d.result.value.length===1,'SOURCE_STATUS_SCHEMA');
+           return {context:d.result.context,value:d.result.value[0]};
+         }catch(err){if(!signal.aborted)fail(tag,safe(err));throw err;}
+       },
+       validate:x=>{
+         const v=x.value;
+         check(v&&v.slot===e.slot&&x.context.slot>=e.slot&&Object.hasOwn(v,'err'),'SOURCE_STATUS_NOT_VISIBLE');
+         check(v.err!==null||['confirmed','finalized'].includes(v.confirmationStatus),'SOURCE_NOT_CONFIRMED');
+       }
+     });
+     return {ok:winner.value.value.err===null,ms:elapsed(started),provider:winner.provider};
+   }catch(err){fail('source_confirmation',safe(err));return {ok:false,ms:elapsed(started)};}
  }
  async function verify(e){
    for(let i=0;i<3;i++){
@@ -243,29 +241,31 @@ async function main(){
      // independently audited after signing on the experimental stream route.
      async function audit(minSlot=e.slot,metrics=r){
        const started=performance.now();metrics.snapshotAttempts=[];
+       function validateBatch(batch){
+         check(batch.context.slot>=minSlot&&batch.context.slot-e.slot<=12,'MARKET_SNAPSHOT_STALE');
+         const [mintInfo,curveInfo,legacyAta,token22Ata]=batch.value;
+         check(mintInfo&&curveInfo,'PROCESSED_MARKET_NOT_VISIBLE');
+         check(mintInfo.owner.equals(TOKEN_PROGRAM_ID)||mintInfo.owner.equals(TOKEN_2022_PROGRAM_ID),'MINT_PROGRAM_INVALID');
+         check(!mintInfo.executable&&mintInfo.lamports>0,'MINT_ACCOUNT_INVALID');
+         const decodedMint=unpackMint(mint,mintInfo,mintInfo.owner);
+         check(decodedMint.isInitialized,'MINT_UNINITIALIZED');
+         check(curveInfo.owner.equals(pumpProgram)&&!curveInfo.executable&&curveInfo.lamports>0&&curveInfo.data.subarray(0,8).equals(curveTag),'CURVE_ACCOUNT_INVALID');
+         for(const [address,info,program] of [[ataA,legacyAta,TOKEN_PROGRAM_ID],[ataB,token22Ata,TOKEN_2022_PROGRAM_ID]]){
+           if(info){const acct=unpackAccount(address,info,program);check(acct.owner.equals(owner.publicKey)&&acct.mint.equals(mint)&&acct.isInitialized&&!acct.isFrozen&&!info.executable,'WALLET_ATA_INVALID');}
+         }
+         const legacy=mintInfo.owner.equals(TOKEN_PROGRAM_ID);
+         return {slot:batch.context.slot,mintInfo,decimals:decodedMint.decimals,curveInfo,userAta:legacy?ataA:ataB,associatedUserAccountInfo:legacy?legacyAta:token22Ata};
+       }
        const {provider,value:batch}=await acquireSnapshot({
          providers:['helius','publicnode'],
          read:(provider,signal)=>readSnapshot(provider,[mint,curve,ataA,ataB],minSlot,signal),
          attempts:metrics.snapshotAttempts,hedgeMs:12,retryDelays:[25,75,150],
-         validate:candidate=>{
-           check(candidate.context.slot>=minSlot&&candidate.context.slot-e.slot<=12,'MARKET_SNAPSHOT_STALE');
-           check(candidate.value[0]&&candidate.value[1],'PROCESSED_MARKET_NOT_VISIBLE');
-         }
+         validate:validateBatch
        });
        metrics.snapshotProvider=provider;metrics.auditSlot=batch.context.slot;metrics.auditMs=elapsed(started);
-       const [mintInfo,curveInfo,legacyAta,token22Ata]=batch.value;
-       check(mintInfo&&curveInfo,'PROCESSED_MARKET_NOT_VISIBLE');
-       check(mintInfo.owner.equals(TOKEN_PROGRAM_ID)||mintInfo.owner.equals(TOKEN_2022_PROGRAM_ID),'MINT_PROGRAM_INVALID');
-       check(!mintInfo.executable&&mintInfo.lamports>0,'MINT_ACCOUNT_INVALID');
-       const decodedMint=unpackMint(mint,mintInfo,mintInfo.owner);
-       check(decodedMint.isInitialized,'MINT_UNINITIALIZED');
-       check(curveInfo.owner.equals(pumpProgram)&&!curveInfo.executable&&curveInfo.lamports>0&&curveInfo.data.subarray(0,8).equals(curveTag),'CURVE_ACCOUNT_INVALID');
-       for(const [address,info,program] of [[ataA,legacyAta,TOKEN_PROGRAM_ID],[ataB,token22Ata,TOKEN_2022_PROGRAM_ID]]){
-         if(info){const acct=unpackAccount(address,info,program);check(acct.owner.equals(owner.publicKey)&&acct.mint.equals(mint)&&acct.isInitialized&&!acct.isFrozen&&!info.executable,'WALLET_ATA_INVALID');}
-       }
-       metrics.streamCurveBytesMatch=r.streamValidated?Buffer.from(a.data_b64,'base64').equals(curveInfo.data):null;
-       const legacy=mintInfo.owner.equals(TOKEN_PROGRAM_ID);
-       return {slot:batch.context.slot,mintInfo,decimals:decodedMint.decimals,curveInfo,userAta:legacy?ataA:ataB,associatedUserAccountInfo:legacy?legacyAta:token22Ata};
+       const validated=validateBatch(batch);
+       metrics.streamCurveBytesMatch=r.streamValidated?Buffer.from(a.data_b64,'base64').equals(validated.curveInfo.data):null;
+       return validated;
      }
 
      const noRpc=new Proxy({},{get(){throw Error('SNAPSHOT_BUILDER_NETWORK_ACCESS')}});
@@ -381,11 +381,12 @@ async function main(){
    }catch(err){r.error=safe(err);}
    return r;
  }
- const child=spawn('python',['-u','qa-home/qa/publicnode-pump-execution-collector.py'],{cwd:root,env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,QA_SAMPLE_LIMIT:String(limit)},stdio:['pipe','pipe','pipe']});
+ const child=spawn('python',['-u','qa-home/qa/publicnode-pump-execution-collector.py'],{cwd:root,env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,QA_SAMPLE_LIMIT:String(limit),QA_COLLECTION_SECONDS:String(collectionSeconds)},stdio:['pipe','pipe','pipe']});
  collectorInput=child.stdin;collectorInput.on('error',err=>fail('watermark',safe(err)));if(cache)publishWatermark(cache.slot);
  const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});
  child.stderr.on('data',()=>{});
- let collector=null;
+ const pool=createWorkPool(maxInFlight);
+ let collector=null,peakInFlight=0;
  try{
    for await(const line of readline.createInterface({input:child.stdout,crlfDelay:Infinity})){
      const e=JSON.parse(line);
@@ -393,61 +394,42 @@ async function main(){
      const {stream_curve,...publicEvent}=e;
      const row={event:publicEvent,queueMs:Date.now()-e.arrival_wall_ms,curveMatched:!!stream_curve};
      rows.push(row);
-     try{
-       check(['launch','buy'].includes(e.kind)&&Number.isSafeInteger(e.slot)&&e.slot>0,'INVALID_EVENT');
-       check(new PublicKey(e.mint).toBase58()===e.mint,'INVALID_MINT');
-       if(row.queueMs>5000){row.skip='STALE_QUEUE';continue;}
-       const confirmation=sourceConfirmed(e).catch(()=>({ok:false,ms:null}));
-       row.optimized=await optimized(e,confirmation);
-       // Historical source verification is deliberately deferred until collection ends.
-     }catch(err){row.error=safe(err);}
-     finally{console.log(JSON.stringify(row));save();}
+     const started=pool.start(async()=>{
+       try{
+         check(['launch','buy'].includes(e.kind)&&Number.isSafeInteger(e.slot)&&e.slot>0,'INVALID_EVENT');
+         check(new PublicKey(e.mint).toBase58()===e.mint,'INVALID_MINT');
+         if(row.queueMs>5000){row.skip='STALE_QUEUE';return;}
+         const confirmation=sourceConfirmed(e).catch(()=>({ok:false,ms:null}));
+         row.optimized=await optimized(e,confirmation);
+         row.source=await verify(row.event);
+         if(row.optimized?.path==='stream'&&!row.source?.mintProofVerified){
+           row.optimized.status='SOURCE_PROOF_REJECTED';row.optimized.error='CONFIRMED_MINT_PROOF_MISMATCH';
+         }
+       }catch(err){row.error=safe(err);}
+       finally{console.log(JSON.stringify(row));}
+     },err=>{row.error=safe(err);console.log(JSON.stringify(row));});
+     if(!started){row.skip='QA_IN_FLIGHT_LIMIT';console.log(JSON.stringify(row));}
+     peakInFlight=Math.max(peakInFlight,pool.active);
    }
- }finally{clearInterval(timer);}
- // Drain stdout to EOF before checking exit; do not kill a normally exiting
- // collector just because the OS has not delivered its exit event yet.
- const code=await exit;
- for(const row of rows){
-   try{row.source=await verify(row.event);}catch(err){row.source={ok:false,error:safe(err)};}
-   if(row.optimized?.path==='stream'&&!row.source?.mintProofVerified){
-     row.optimized.status='SOURCE_PROOF_REJECTED';row.optimized.error='CONFIRMED_MINT_PROOF_MISMATCH';
-   }
+ }finally{
+   await pool.drain();
+   clearInterval(timer);
  }
+ const code=await exit;
  let balanceAfter=null;
  for(let i=0;i<3&&balanceAfter===null;i++){
    try{balanceAfter=await shared.getBalance(owner.publicKey,'confirmed');}
    catch(err){fail('balance_after',safe(err));await sleep(300*(i+1));}
  }
- const reports={};
- const wasSigned=r=>Number.isFinite(r.optimized?.arrivalToSignedMs)&&r.optimized.arrivalToSignedMs>=0;
- const verified=r=>r.source?.ok&&r.optimized?.snapshotValidated&&(r.optimized.path!=='stream'||(r.source.mintProofVerified&&r.optimized.mintDescriptorAudited&&r.optimized.idempotentAtaVerified));
- const passed=r=>verified(r)&&r.optimized.status==='SIMULATION_PASS';
- for(const kind of ['launch','buy']){
-   const cohort=rows.filter(r=>r.event.kind===kind),signedRows=cohort.filter(wasSigned),ok=cohort.filter(passed);
-   reports[kind]={observed:cohort.length,signed:signedRows.length,verified:cohort.filter(verified).length,
-     streamSigned:signedRows.filter(r=>r.optimized.path==='stream').length,
-     arrivalToSigned:dist(signedRows.map(r=>r.optimized.arrivalToSignedMs)),
-     under15ms:signedRows.filter(r=>r.optimized.arrivalToSignedMs<15).length,under50ms:signedRows.filter(r=>r.optimized.arrivalToSignedMs<50).length,
-     firstProcessedPass:cohort.filter(r=>verified(r)&&r.optimized.processedSimulation?.ok).length,
-     firstConfirmedPass:cohort.filter(r=>verified(r)&&r.optimized.confirmedSimulation?.ok).length,
-     firstBothPass:ok.filter(r=>r.optimized.initialStatus==='SIMULATION_PASS').length,
-     recoveredPass:ok.filter(r=>r.optimized.initialStatus!=='SIMULATION_PASS').length,
-     executionPass:ok.length,safePriceRefusal:cohort.filter(r=>verified(r)&&r.optimized.recovery?.status==='SAFE_PRICE_REFUSAL').length,
-     unavailable:cohort.filter(r=>r.optimized?.initialOutcomes?.processed==='unavailable'||r.optimized?.initialOutcomes?.confirmed==='unavailable').length};
- }
- const unique=new Set(rows.map(r=>JSON.stringify([r.event.signature,r.event.curve,r.event.slot]))).size;
- const complete=code===0&&collector?.completed===true&&rows.length===2*limit&&unique===2*limit&&Object.values(reports).every(r=>r.observed===limit);
- const safeBalance=balanceAfter!==null&&balanceBefore===balanceAfter;
- const speed=complete&&Object.values(reports).every(r=>r.signed===limit&&r.under15ms>=Math.ceil(limit/2)&&r.under50ms===limit);
- const execution=complete&&safeBalance&&rows.every(passed);
- const failures=rows.filter(r=>!passed(r)).map(r=>({kind:r.event.kind,verified:!!verified(r),status:r.optimized?.status,error:r.optimized?.error||r.error||r.skip,initialOutcomes:r.optimized?.initialOutcomes,recovery:r.optimized?.recovery?.status,recoveryError:r.optimized?.recovery?.error}));
- const summary={observed:rows.length,unique,complete,speedPilotPassed:speed,executionPilotPassed:execution,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0,reports,failures,cacheErrors,rpcCounts,rpcFailures,
-  notes:'Initial signing and execution separately measured. Recovery bounded to one fresh state with identical token output and spend cap. Safety refusals are not executions. Small live pilot not a population P99 estimate.'};
- save(summary);console.log('EXECUTION_PILOT_AGGREGATE='+JSON.stringify(summary));
- if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Execution pilot\n\nSpeed: '+(speed?'PASS':'FAIL')+' · Execution: '+(execution?'PASS':'FAIL')+'\n\n'+
-  '| Signal | Signed | Median arrival-to-signing ms | First packet passed | Recovered | Executable | Safe price refusal |\n|---|---:|---:|---:|---:|---:|---:|\n'+
-  Object.entries(reports).map(([k,r])=>'| '+[k,r.signed+'/'+limit,r.arrivalToSigned?.p50??'N/A',r.firstBothPass,r.recoveredPass,r.executionPass,r.safePriceRefusal].join(' | ')+' |').join('\n')+'\n\nZero broadcasts. Safe price refusals count as non-executions.\n');
- check(safeBalance,'BALANCE_UNVERIFIED_OR_CHANGED');
- process.exitCode=speed&&execution?0:2;
+ const gate=evaluate(rows,{limit,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0});
+ const summary={...gate,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0,peakInFlight,cacheErrors,rpcCounts,rpcFailures,
+  notes:'100 sampled unique launch/buy events; no broadcasts. Initial signing and signing of the eventually executable packet are reported separately. Economic refusals are not executions; technical reliability does not override the original combined gate.'};
+ save(summary);console.log('CONSOLIDATED_ACCEPTANCE='+JSON.stringify(summary));
+ if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+  '## Consolidated no-send acceptance\n\nInitial signing: '+(gate.initialSpeedPassed?'PASS':'FAIL')+' · Technical: '+(gate.technicalPassed?'PASS':'FAIL')+' · Execution: '+(gate.executionPassed?'PASS':'FAIL')+' · Combined: '+(gate.combinedPassed?'PASS':'FAIL')+'\n\n'+
+  '| Signal | Observed | Initial median (ms) | Executable median (ms) | First pass | Recovered | Executable | Safe refusals |\n|---|---:|---:|---:|---:|---:|---:|---:|\n'+
+  Object.entries(gate.reports).map(([k,r])=>'| '+[k,r.observed,r.initialSigningMs?.p50??'N/A',r.executableSigningMs?.p50??'N/A',r.firstBothPass,r.recoveredPass,r.executionPass,r.safePriceRefusal].join(' | ')+' | ').join('\n')+
+  '\n\nVerified '+gate.verified+'/100; initial signing <50 ms '+gate.initialUnder50+'/100; executable packet signing <50 ms '+gate.executableUnder50+'/100. Missing and rejected events remain in the denominator. Zero broadcasts; unchanged test balance: '+gate.safe+'.\n');
+ process.exitCode=gate.combinedPassed?0:2;
 }
-main().catch(e=>{console.error('EXECUTION_PILOT_FAILED='+safe(e));if(!fs.existsSync(resultPath))save();process.exitCode=1});
+main().catch(e=>{console.error('CONSOLIDATED_ACCEPTANCE_FAILED='+safe(e));if(!fs.existsSync(resultPath))save();process.exitCode=1});

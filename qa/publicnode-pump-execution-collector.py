@@ -158,7 +158,8 @@ def get_curve(update,t):
             "executable":bool(one(a,4,0)),"data_b64":base64.b64encode(data).decode(),
             "arrival_wall_ms":t/1e6}
 async def main():
-    limit=5;duration=75;spacing=3.0;wait_ns=100_000_000
+    limit=int(os.environ.get("QA_SAMPLE_LIMIT","50"));duration=int(os.environ.get("QA_COLLECTION_SECONDS","480"));spacing=3.0;wait_ns=100_000_000
+    if limit!=50 or duration!=480:raise SystemExit("Invalid consolidated acceptance sample policy")
     seen=set(); buyers=Counter(); watched=set(); counts=Counter(); chosen=set()
     watermark=Watermark();threading.Thread(target=update_watermark,args=(watermark,),daemon=True).start()
     writes=OrderedDict();latest=OrderedDict();pending={};last=-1e9;started=time.monotonic();epoch=0
