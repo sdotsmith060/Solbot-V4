@@ -57,21 +57,31 @@ def extract(raw):
     if 1 in meta:return []
     msg=proto.parse(proto.one(proto.parse(proto.one(info,3)),2))
     keys=msg.get(2,[])+meta.get(12,[])+meta.get(13,[])
-    # Exclude CPI/migration-associated creations; not itself proof of token origin.
-    if PUMP_RAW in keys:return []
+    # Pump.fun migrations create legitimate PumpSwap pools via CPI; never discard them.
+    source_program_present=PUMP_RAW in keys
     ixs=list(msg.get(4,[]))
     for g in meta.get(5,[]):ixs.extend(proto.parse(g).get(2,[]))
     out=[]
     for x in ixs:
         ix=proto.parse(x);idx=proto.one(ix,1,0);ac=list(proto.one(ix,2))
-        if idx>=len(keys) or keys[idx]!=PAMM_RAW or proto.one(ix,3)[:8]!=CREATE_TAG or len(ac)<11:continue
+        if idx>=len(keys) or keys[idx]!=PAMM_RAW:continue
+        if proto.one(ix,3)[:8]!=CREATE_TAG:continue
+        COUNTS["create_pool_instructions"]+=1
+        if len(ac)<11:
+            COUNTS["create_pool_short_accounts"]+=1
+            continue
         try:
             selected=[keys[ac[i]] for i in (0,2,3,4,9,10)]
-            if any(len(q)!=32 for q in selected) or selected[3]!=proto.b58decode(SOL):continue
+            if any(len(q)!=32 for q in selected):
+                COUNTS["create_pool_invalid_keys"]+=1
+                continue
+            if selected[3]!=proto.b58decode(SOL):
+                COUNTS["create_pool_non_sol_quote"]+=1
+                continue
             pool,creator,base,quote,bv,qv=[proto.b58(q) for q in selected]
             out.append({"signature":proto.b58(sig),"slot":proto.one(u,2,0),
                         "pool":pool,"creator":creator,"baseMint":base,"quoteMint":quote,
-                        "baseVault":bv,"quoteVault":qv})
+                        "baseVault":bv,"quoteVault":qv,"pumpProgramPresent":source_program_present})
         except (ValueError,IndexError):continue
     return out
 
@@ -85,8 +95,10 @@ async def snapshot(event):
     if not pd or not bd or not qd or pd[:8]!=POOL_TAG or len(pd)<244:return {"status":"UNKNOWN_POOL_LAYOUT"}
     if pool.get("owner")!=PAMM or proto.b58(pd[43:75])!=event["baseMint"] or proto.b58(pd[75:107])!=SOL:return {"status":"POOL_MINT_MISMATCH"}
     if proto.b58(pd[139:171])!=event["baseVault"] or proto.b58(pd[171:203])!=event["quoteVault"]:return {"status":"POOL_VAULT_MISMATCH"}
+    if len(pd)<261:return {"status":"POOL_LAYOUT_TOO_SHORT"}
     if pd[243] not in (0,1):return {"status":"MAYHEM_UNKNOWN"}
     if pd[243]==1:return {"status":"MAYHEM_EXCLUDED"}
+    if any(pd[245:261]):return {"status":"VIRTUAL_RESERVES_EXCLUDED"}
     if bv.get("owner") not in ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA","TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb") or qv.get("owner")!="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA":return {"status":"TOKEN_OWNER_MISMATCH"}
     base=integer(bd,64);quote=integer(qd,64)
     if base is None or quote is None or base<=0 or quote<=0:return {"status":"RESERVES_UNAVAILABLE"}
@@ -101,8 +113,13 @@ def quote_return(entry,cur):
     net_in=BUDGET*(10000-FEE_BPS)//10000
     tokens=b0*net_in//(q0+net_in)
     if tokens<=0 or b1<=tokens:return None
-    gross=(q1+net_in)*tokens//b1
-    after_fee=gross*(10000-FEE_BPS)//10000
+    # Counterfactual buy adjusts both reserves; then sell tokens with fee.
+    after_buy_base=b1-tokens
+    after_buy_quote=q1+net_in
+    if after_buy_base<=0:return None
+    sell_in=tokens*(10000-FEE_BPS)//10000
+    gross=after_buy_quote*sell_in//(after_buy_base+sell_in)
+    after_fee=gross
     app_entry=(BUDGET*APP_BPS+9999)//10000
     app_exit=(after_fee*APP_BPS+9999)//10000
     net=after_fee-BUDGET-app_entry-app_exit-2*NETWORK_PER_LEG
@@ -186,6 +203,8 @@ async def main():
                         COUNTS["observed_create_pool"]+=1
                         if e["pool"] in seen:continue
                         seen.add(e["pool"])
+                        COUNTS["unique_create_pool"]+=1
+                        if e["pumpProgramPresent"]:COUNTS["create_pool_with_pump_program"]+=1
                         if time.monotonic()-last_take<2.0:continue
                         last_take=time.monotonic()
                         e["observedAtUtc"]=__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
