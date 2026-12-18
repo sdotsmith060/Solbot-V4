@@ -93,9 +93,14 @@ async function oneSwap(direction,amount,market){
  const signature=await capped('PRODUCTION_'+direction,()=>engine.swap(direction,amount,
    market.mint,{id:market.pool,type:'CPMM'},'CPMM',0.05),50000);
  requireTrue(typeof signature==='string'&&signature.length>60,'MISSING_SIGNATURE');
- const data=await capped('CHAIN_RECEIPT',()=>conn.getParsedTransaction(signature,{
-  commitment:'confirmed',maxSupportedTransactionVersion:0}),9000);
- requireTrue(data?.meta?.err===null,'FINALIZED_SWAP_NOT_VERIFIED');
+ let data=null;
+ for(let attempt=0;attempt<6;attempt++){
+   data=await capped('CHAIN_RECEIPT',()=>conn.getParsedTransaction(signature,{
+    commitment:'confirmed',maxSupportedTransactionVersion:0}),9000);
+   if(data)break;
+   await sleep(500);
+ }
+ requireTrue(data?.meta?.err===null,'CONFIRMED_SWAP_RECEIPT_NOT_VERIFIED');
  const row={direction,signature,slot:data.slot,elapsedMs:Math.round(performance.now()-started),
    networkFeeLamports:data.meta.fee};
  report.txs.push(row);event('REAL_SWAP_VERIFIED',row);return row;
