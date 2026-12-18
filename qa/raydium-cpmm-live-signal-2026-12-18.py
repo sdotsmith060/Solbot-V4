@@ -59,11 +59,20 @@ def offline():
     assert len(RAW_SOL)==32
     assert len(RAW_CPMM)==32
     assert INIT.hex()=="afaf6d1f0d989bed"
-    assert valid_ix(b"",[]) is None if False else True
+    # Synthetic initialize instruction with an actual SOL mint and matching
+    # pool-vault account indices exercises the production event decoder.
+    raw_keys=[bytes([70+i])*32 for i in range(13)]
+    raw_keys[0]=RAW_CPMM;raw_keys[6]=RAW_SOL
+    ix=p.field(1,0)+p.field(2,bytes(range(1,13)))+p.field(3,INIT)
+    event=valid_ix(ix,raw_keys)
+    assert event and event["pool"]==p.b58(raw_keys[4])
+    assert event["baseMint"]==p.b58(raw_keys[5])
+    assert event["solVault"]==p.b58(raw_keys[11])
+    assert valid_ix(p.field(1,0)+p.field(2,bytes(range(1,13)))+p.field(3,b"not_init"),raw_keys) is None
     print("CPMM_SIGNAL_DECODER_SELFTEST_PASS",flush=True)
 async def main():
     offline()
-    started=time.monotonic();max_seconds=115
+    started=time.monotonic();max_seconds=min(115,max(3,int(os.environ.get("MAX_SIGNAL_SECONDS","115"))))
     seen=set();fail=0
     while time.monotonic()-started<max_seconds and fail<3 and len(seen)<14:
         async with grpc.aio.secure_channel(p.HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as channel:
