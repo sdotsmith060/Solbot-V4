@@ -1,0 +1,74 @@
+name: Raydium existing funded QA signer — verified signed simulation (no send)
+on:
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: 'Sign and simulate ONE 0.001 SOL Raydium CPMM buy; NEVER broadcast or spend'
+        required: true
+        type: choice
+        options:
+          - SIMULATE_ONE_RAYDIUM_CPMM_0_001_SOL_NO_SEND
+permissions:
+  contents: read
+concurrency:
+  group: raydium-existing-wallet-signed-preflight
+  cancel-in-progress: true
+jobs:
+  guarded-no-broadcast-mainnet:
+    if: ${{ inputs.authorization == 'SIMULATE_ONE_RAYDIUM_CPMM_0_001_SOL_NO_SEND' }}
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      DRY_RUN: 'false'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      NODE_ENV: 'test'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: sdotsmith060/Solbot-V4
+          ref: 1b60bbcfa02550f5f68f7ac7d16563fdfa538a7a
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate pinned QA source and no-send guard before wallet secret exposure
+        run: |
+          set -euo pipefail
+          node --check qa-home/qa/raydium-sniper-production-build-2026-12-18.cjs
+          grep -q 'QA_NO_BROADCAST_GUARD' qa-home/qa/raydium-sniper-production-build-2026-12-18.cjs
+          grep -q 'NONE_NO_BROADCAST' qa-home/qa/raydium-sniper-production-build-2026-12-18.cjs
+          test "$PAYMENT_AUTHORIZATION" = NONE_NO_BROADCAST
+          echo RAYDIUM_NO_BROADCAST_SOURCE_GATES_PASS
+      - name: Install current real application dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/production-source.txt
+      - name: Use existing GitHub Test signer and Helius for ONE signed buy simulation
+        env:
+          RPC_URL: ${{ secrets.RPC_URL_2 }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: |
+          set -euo pipefail
+          node qa-home/qa/raydium-sniper-production-build-2026-12-18.cjs 2>&1 | tee results/signed-preflight.log
+          grep -q '"readiness":"SIGNED_AND_SIMULATED"' results/signed-preflight.log
+          grep -q '"broadcasts":0' results/signed-preflight.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-existing-wallet-no-send-proof-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
