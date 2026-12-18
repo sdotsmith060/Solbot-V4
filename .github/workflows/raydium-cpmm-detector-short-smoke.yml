@@ -1,0 +1,48 @@
+name: QA Raydium new-pool detector — 15 second live connection, no SOL
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/raydium-cpmm-detector-short-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  grpc-smoke:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      PAYMENT_AUTHORIZATION: ONE_RAYDIUM_CPMM_SNIPE_0_001_SOL
+      DRY_RUN: 'true'
+      MAX_SIGNAL_SECONDS: '15'
+      PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install protobuf streaming client and compile local decoder
+        run: |
+          set -euo pipefail
+          python -m pip install -q 'grpcio>=1.60,<2'
+          python -m py_compile qa/publicnode-launch-adaptive-collector.py qa/raydium-cpmm-live-signal-2026-12-18.py
+          python qa/raydium-cpmm-live-signal-2026-12-18.py --self-test
+      - name: Exercise bounded Yellowstone subscription, read only
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test -n "$PUBLICNODE_TOKEN"
+          mkdir -p results
+          timeout -s TERM 30s python -u qa/raydium-cpmm-live-signal-2026-12-18.py | tee results/live-detector.log
+          grep -q 'CPMM_SIGNAL_DECODER_SELFTEST_PASS' results/live-detector.log
+          grep -q 'CPMM_SIGNAL_COLLECTION_END=' results/live-detector.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-cpmm-detector-15s-${{ github.run_id }}
+          path: results/
+          retention-days: 3
+          if-no-files-found: warn
