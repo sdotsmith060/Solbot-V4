@@ -1,0 +1,40 @@
+name: Archived competing purchases - wallet attribution (read only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [qa/observed-buyer-wallet-audit]
+    paths:
+      - '.github/workflows/observed-buyer-wallet-audit.yml'
+permissions:
+  contents: read
+concurrency:
+  group: observed-buyer-wallet-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline tests
+        run: python qa/observed-buyer-wallet-audit-test.py
+      - name: Resolve 45 archived transaction signatures
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: timeout 150s python -u qa/observed-buyer-wallet-audit.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: observed-buyer-wallet-evidence
+          path: results/
+          retention-days: 7
