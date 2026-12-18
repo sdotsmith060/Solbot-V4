@@ -1,0 +1,60 @@
+name: Raydium first-snipe production buy builder — signed mainnet preflight, no send
+on:
+  push:
+    branches: [qa/raydium-sniper-production-build-2026-12-18]
+    paths:
+      - '.github/workflows/raydium-sniper-production-build-2026-12-18.yml'
+      - 'qa/raydium-sniper-production-build-2026-12-18.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raydium-sniper-production-build-2026-12-18
+  cancel-in-progress: true
+jobs:
+  signed-qa:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      DRY_RUN: 'false'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      NODE_ENV: 'test'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/launchlab-migration-jito-handoff-2026-12-16
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact production SDK and statically verify no-send QA
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          node --check qa-home/qa/raydium-sniper-production-build-2026-12-18.cjs
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/production-source.txt
+          git -C qa-home rev-parse HEAD > results/qa-source.txt
+      - name: Sign and simulate production Raydium CPMM buy on actual mainnet pool - no broadcast
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          node qa-home/qa/raydium-sniper-production-build-2026-12-18.cjs 2>&1 | tee results/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-first-snipe-production-builder-proof-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
