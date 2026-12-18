@@ -73,7 +73,7 @@ def offline():
 async def main():
     offline()
     started=time.monotonic();max_seconds=min(115,max(3,int(os.environ.get("MAX_SIGNAL_SECONDS","115"))))
-    seen=set();fail=0
+    seen=set();fail=0;received=0
     while time.monotonic()-started<max_seconds and fail<3 and len(seen)<14:
         async with grpc.aio.secure_channel(p.HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as channel:
             call=channel.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(
@@ -82,6 +82,7 @@ async def main():
             try:
                 await call.write(p.sub(CPMM))
                 async for raw in call:
+                    received+=1
                     if time.monotonic()-started>=max_seconds or len(seen)>=14:break
                     d=p.parse(raw)
                     if 6 in d:
@@ -95,7 +96,9 @@ async def main():
                 fail+=1
             finally:call.cancel()
         if time.monotonic()-started<max_seconds:await asyncio.sleep(.25)
-    print("CPMM_SIGNAL_COLLECTION_END="+json.dumps({"observed":len(seen),"seconds":round(time.monotonic()-started,3)}),flush=True)
+    summary={"observed":len(seen),"receivedStreamUpdates":received,"grpcErrors":fail,"seconds":round(time.monotonic()-started,3)}
+    print("CPMM_SIGNAL_COLLECTION_END="+json.dumps(summary),flush=True)
+    if received==0:raise SystemExit("CPMM_STREAM_NOT_PROVEN_NO_UPDATES")
 if __name__=="__main__":
     import sys
     if "--self-test" in sys.argv:offline()
