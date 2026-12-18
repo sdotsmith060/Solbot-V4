@@ -1,0 +1,27 @@
+name: Raydium CPMM detector extended offline QA (no funds)
+on:
+  push:
+    branches: ['qa/raydium-detector-next-level-2026-12-18']
+    paths:
+      - 'qa/raydium-cpmm-live-signal-2026-12-18.py'
+      - 'qa/test_raydium_cpmm_detector_offline.py'
+      - '.github/workflows/raydium-cpmm-offline-regression-next.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run offline parser, malformed frame, replay and fake reconnect regression
+        run: |
+          set -euo pipefail
+          python -m py_compile qa/raydium-cpmm-live-signal-2026-12-18.py qa/raydium_cpmm_finalized_fixture.py
+          timeout 20s python -m unittest discover -s qa -p test_raydium_cpmm_detector_offline.py -v
