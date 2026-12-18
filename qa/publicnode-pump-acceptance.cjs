@@ -12,7 +12,7 @@ function outcome(row){
   const o=row.optimized||{}, source=row.source||{};
   const signed=timely(o.arrivalToSignedMs,Infinity);
   const verified=signed&&source.ok===true&&o.snapshotValidated===true&&(
-    o.path==='rpc_fallback'||(o.path==='stream'&&source.mintProofVerified===true&&o.mintDescriptorAudited===true&&o.idempotentAtaVerified===true));
+    o.path==='rpc_fallback'||(o.path==='stream'&&source.mintProofVerified===true&&o.mintDescriptorAudited===true&&o.idempotentAtaVerified===true&&(o.streamStateKind!=='same_bank_latest'||source.newerStateVerified===true)));
   const first=verified&&o.status==='SIMULATION_PASS'&&o.initialStatus==='SIMULATION_PASS'&&o.processedSimulation?.ok===true&&o.confirmedSimulation?.ok===true;
   const r=o.recovery;
   const bounds=r?.originalBounds, after=r?.recoveredBounds;

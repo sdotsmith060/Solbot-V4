@@ -25,3 +25,35 @@ const tx={meta:{loadedAddresses:{writable:['ata'],readonly:[]},postTokenBalances
 assert.equal(confirmedProof(e,tx),true);
 for(const change of [x=>x.meta.postTokenBalances[0].uiTokenAmount.decimals=9,x=>x.meta.postTokenBalances[0].owner='other',x=>x.meta.loadedAddresses.writable[0]='wrong',x=>x.meta.postTokenBalances.push(x.meta.postTokenBalances[0])]){const x=structuredClone(tx);change(x);assert.equal(confirmedProof(e,x),false)}
 console.log('PASS independent confirmed source proof, including loaded-address order and mismatch rejection');
+const {confirmedCurveWriteProof}=require('./publicnode-pump-stream-state.cjs');
+const newer=structuredClone(e);
+newer.stream_superseded=true;
+newer.stream_newer_curve={...newer.stream_curve,signature:'next',write_version:13,arrival_wall_ms:1000,data_b64:Buffer.concat([curveTag,Buffer.from([9])]).toString('base64')};
+const selected=streamEvidence(newer,cfg);
+assert.equal(selected.stateKind,'same_bank_latest');assert.equal(selected.stateWrite.signature,'next');assert.equal(selected.data.at(-1),9);
+assert.equal(streamEvidence(e,cfg).stateKind,'source_exact');
+console.log('PASS newer same-bank curve state selected separately from original causal mint proof');
+for(const [name,change,expected] of [
+ ['cross-bank',x=>x.stream_newer_curve.bank_id=8,/STREAM_NEWER_CAUSAL_MISMATCH/],
+ ['cross-slot',x=>x.stream_newer_curve.slot=101,/STREAM_NEWER_CAUSAL_MISMATCH/],
+ ['old epoch',x=>x.stream_newer_curve.stream_epoch=1,/STREAM_NEWER_CAUSAL_MISMATCH/],
+ ['non-increasing write',x=>x.stream_newer_curve.write_version=12,/STREAM_NEWER_CAUSAL_MISMATCH/],
+ ['same signature',x=>x.stream_newer_curve.signature='sig',/STREAM_NEWER_CAUSAL_MISMATCH/],
+ ['stale write',x=>x.stream_newer_curve.arrival_wall_ms=800,/STREAM_EVIDENCE_STALE/],
+ ['wrong curve',x=>x.stream_newer_curve.curve='other',/STREAM_CURVE_ACCOUNT_INVALID/],
+ ['wrong program owner',x=>x.stream_newer_curve.owner='other',/STREAM_CURVE_ACCOUNT_INVALID/],
+ ['wrong account data',x=>x.stream_newer_curve.data_b64='eA==',/STREAM_CURVE_DATA/],
+ ['lost original proof',x=>delete x.mint_proof,/STREAM_EVIDENCE_MISSING/],
+ ['unknown original bank',x=>x.bank_id=null,/STREAM_CAUSAL_MISMATCH/],
+]){
+  const x=structuredClone(newer);change(x);assert.throws(()=>streamEvidence(x,cfg),expected);console.log('PASS newer-state rejects '+name);
+}
+const newerTx={slot:100,meta:{err:null,innerInstructions:[],loadedAddresses:{writable:[],readonly:[]}},transaction:{signatures:['next'],message:{header:{numRequiredSignatures:1,numReadonlySignedAccounts:0,numReadonlyUnsignedAccounts:1},accountKeys:['signer','curve','pump'],instructions:[{programIdIndex:2,accounts:[0,1]}]}}};
+assert.ok(confirmedCurveWriteProof(selected.stateWrite,newerTx,'pump'));
+const loaded=structuredClone(newerTx);loaded.transaction.message.accountKeys=['signer','pump'];loaded.meta.loadedAddresses.writable=['curve'];loaded.transaction.message.instructions=[{programIdIndex:1,accounts:[0,2]}];
+assert.ok(confirmedCurveWriteProof(selected.stateWrite,loaded,'pump'));
+const inner=structuredClone(newerTx);inner.transaction.message.instructions=[];inner.meta.innerInstructions=[{index:0,instructions:[{programIdIndex:2,accounts:[0,1]}]}];assert.ok(confirmedCurveWriteProof(selected.stateWrite,inner,'pump'));
+for(const change of [x=>x.slot=101,x=>x.meta.err='rejected',x=>x.transaction.signatures=['different'],x=>x.transaction.message.header.numReadonlyUnsignedAccounts=2,x=>x.transaction.message.instructions[0].accounts=[0],x=>x.transaction.message.instructions[0].programIdIndex=0,x=>x.transaction.message.accountKeys[1]='wrong']){
+ const x=structuredClone(newerTx);change(x);assert.equal(confirmedCurveWriteProof(selected.stateWrite,x,'pump'),false);
+}
+console.log('PASS independently confirmed newer Pump write must match signature, slot, writable curve and invocation, including loaded and inner instructions');

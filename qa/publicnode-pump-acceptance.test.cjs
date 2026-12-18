@@ -35,3 +35,9 @@ function refuse(x){
  finish();await pool.drain();assert.equal(pool.active,0);assert.equal(errors,0);console.log('PASS next signal starts despite blocked earlier confirmation, explicit bounded overflow');
  assert.ok(pool.start(async()=>{throw Error('sim failure')},()=>errors++));await pool.drain();assert.equal(errors,1);assert.equal(pool.active,0);console.log('PASS failed task frees capacity and drain completes');
 })().catch(e=>{console.error(e);process.exitCode=1});
+// A new-state fast path does not count without independent confirmation.
+const latest=sample(0);latest.optimized.streamStateKind='same_bank_latest';
+assert.equal(outcome(latest).verified,false);
+latest.source.newerStateVerified=true;assert.equal(outcome(latest).verified,true);
+latest.source.mintProofVerified=false;assert.equal(outcome(latest).verified,false);
+console.log('PASS newer write proof is mandatory in addition to original mint proof');

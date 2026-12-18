@@ -157,22 +157,46 @@ def get_curve(update,t):
             "bank_id":one(u,4,None),"write_version":one(a,7,0),"lamports":one(a,2,0),
             "executable":bool(one(a,4,0)),"data_b64":base64.b64encode(data).decode(),
             "arrival_wall_ms":t/1e6}
+class CohortSpacing:
+    """Separate sample cadence for launch and purchase cohorts."""
+    def __init__(self,seconds):
+        self.seconds=seconds;self.last={}
+    def take(self,kind,now):
+        if now-self.last.get(kind,-1e9)<self.seconds:return False
+        self.last[kind]=now
+        return True
+
+def newer_same_bank(exact,newest):
+    """Only a strictly later write to the same curve in the same known bank."""
+    return bool(exact and newest and exact["curve"]==newest["curve"]
+        and exact["slot"]==newest["slot"] and exact["bank_id"] is not None
+        and newest["bank_id"]==exact["bank_id"]
+        and exact["stream_epoch"]==newest["stream_epoch"]
+        and newest["signature"]!=exact["signature"]
+        and newest["write_version"]>exact["write_version"])
+
 async def main():
     limit=int(os.environ.get("QA_SAMPLE_LIMIT","50"));duration=int(os.environ.get("QA_COLLECTION_SECONDS","480"));spacing=3.0;wait_ns=100_000_000
     if limit!=50 or duration!=480:raise SystemExit("Invalid consolidated acceptance sample policy")
     seen=set(); buyers=Counter(); watched=set(); counts=Counter(); chosen=set()
     watermark=Watermark();threading.Thread(target=update_watermark,args=(watermark,),daemon=True).start()
-    writes=OrderedDict();latest=OrderedDict();pending={};last=-1e9;started=time.monotonic();epoch=0
+    writes=OrderedDict();latest=OrderedDict();pending={};cadence=CohortSpacing(spacing);started=time.monotonic();epoch=0
     def key(e):return (e["signature"],e["curve"],e["slot"])
     def emit(e,a):
         if a and e["bank_id"] is not None and a["bank_id"] is not None and e["bank_id"]!=a["bank_id"]:
             counts["bank_mismatch"]+=1;a=None
         if a:
             newest=latest.get(a["curve"])
-            # If a different later write has already been observed, do not use
-            # the older signal-associated write for the streaming fast path.
+            # Keep the exact signal evidence. A newer same-bank state is a
+            # separate candidate, never a replacement for source causality.
             e["stream_superseded"]=not newest or key(newest)!=key(a) or newest["write_version"]!=a["write_version"]
-            if e["stream_superseded"]:counts["superseded_curve"]+=1
+            if e["stream_superseded"]:
+                counts["superseded_curve"]+=1
+                if newest:
+                    e["latest_curve_meta"]={k:newest[k] for k in ("slot","bank_id","signature","write_version","stream_epoch","arrival_wall_ms")}
+                    if newer_same_bank(a,newest):
+                        e["stream_newer_curve"]=newest
+                        counts["superseded_same_bank_candidate"]+=1
             e["curve_delta_ms"]=a["arrival_wall_ms"]-e["arrival_wall_ms"]
             counts["matched_"+e["kind"]]+=1
         else:counts["missing_"+e["kind"]]+=1
@@ -239,9 +263,9 @@ async def main():
                                 watched.update(w for w,_ in buyers.most_common(30))
                             if e["kind"]=="buy" and e["wallet"] not in watched:continue
                             if counts[e["kind"]]>=limit or e["mint"] in chosen:continue
-                            if time.monotonic()-last<spacing:
+                            if not cadence.take(e["kind"],time.monotonic()):
                                 counts["spacing_excluded_"+e["kind"]]+=1;continue
-                            last=time.monotonic();counts[e["kind"]]+=1;chosen.add(e["mint"])
+                            counts[e["kind"]]+=1;chosen.add(e["mint"])
                             e["mint_proof"]=mint_proof(*e.pop("_proof_args"))
                             e.update({"arrival_wall_ms":wall/1e6,"stream_created_ms":created_at_ms(u),"watermark_lag_slots":lag,"decode_ms":(time.monotonic_ns()-t)/1e6})
                             if k in writes:emit(e,writes[k])

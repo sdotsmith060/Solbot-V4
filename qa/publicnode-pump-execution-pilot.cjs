@@ -6,7 +6,7 @@ const {spawn}=require('node:child_process'),readline=require('node:readline');
 const {performance}=require('node:perf_hooks');
 const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
 const {readBounds,sameBounds,checkQuote,rejectionType,recoveryTrigger,refreshWithBackup}=require('./publicnode-pump-recovery-policy.cjs');
-const {streamEvidence,confirmedProof}=require('./publicnode-pump-stream-state.cjs');
+const {streamEvidence,confirmedProof,confirmedCurveWriteProof}=require('./publicnode-pump-stream-state.cjs');
 const {evaluate,createWorkPool}=require('./publicnode-pump-acceptance.cjs');
 const {patchStreamBuilder}=require('./publicnode-pump-builder-patch.cjs');
 const root=process.cwd(),src=path.join(root,'bot/src');
@@ -211,12 +211,12 @@ async function main(){
      return {ok:winner.value.value.err===null,ms:elapsed(started),provider:winner.provider};
    }catch(err){fail('source_confirmation',safe(err));return {ok:false,ms:elapsed(started)};}
  }
- async function verify(e){
+ async function verify(e,proof=confirmedProof){
    for(let i=0;i<3;i++){
      for(const [provider,endpoint] of [['helius',url],['publicnode',pub]]){
        try{
          const x=await rpc(endpoint,'verification','getTransaction',[e.signature,{commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:1}]);const tx=x.result;
-         if(tx&&tx.slot===e.slot&&tx.meta?.err===null&&tx.transaction?.signatures?.includes(e.signature))return {ok:true,provider,version:tx.version??null,mintProofVerified:confirmedProof(e,tx)};
+         if(tx&&tx.slot===e.slot&&tx.meta?.err===null&&tx.transaction?.signatures?.includes(e.signature))return {ok:true,provider,version:tx.version??null,mintProofVerified:proof(e,tx)};
        }catch{}
      }await sleep(300);
    }return {ok:false};
@@ -264,7 +264,7 @@ async function main(){
        });
        metrics.snapshotProvider=provider;metrics.auditSlot=batch.context.slot;metrics.auditMs=elapsed(started);
        const validated=validateBatch(batch);
-       metrics.streamCurveBytesMatch=r.streamValidated?Buffer.from(a.data_b64,'base64').equals(validated.curveInfo.data):null;
+       metrics.streamCurveBytesMatch=r.streamValidated?Buffer.from((r.streamStateKind==='same_bank_latest'?e.stream_newer_curve:a).data_b64,'base64').equals(validated.curveInfo.data):null;
        return validated;
      }
 
@@ -294,7 +294,7 @@ async function main(){
          const ix=matches[0],keys=Array.from(ix.accountKeyIndexes,i=>message.staticAccountKeys[i]);
          check(ix.data.length===1&&ix.data[0]===1&&keys[0]?.equals(owner.publicKey)&&keys[2]?.equals(owner.publicKey)&&keys[3]?.equals(mint)&&keys[4]?.toBase58()==='11111111111111111111111111111111'&&keys[5]?.equals(program),'QA_STREAM_ATA_NOT_IDEMPOTENT');
          r.idempotentAtaVerified=true;
-         r.path='stream';r.stateFetchMs=r.streamStateLookupMs;r.snapshotSlot=e.slot;
+         r.path='stream';r.streamStateKind=evidence.stateKind;r.stateWrite=evidence.stateWrite;r.stateFetchMs=r.streamStateLookupMs;r.snapshotSlot=e.slot;
        }catch(err){r.fastFallbackReason=safe(err);tx=null;snap=null;}
      }
 
@@ -391,7 +391,7 @@ async function main(){
    for await(const line of readline.createInterface({input:child.stdout,crlfDelay:Infinity})){
      const e=JSON.parse(line);
      if(e.kind==='collector_summary'){collector=e;continue;}
-     const {stream_curve,...publicEvent}=e;
+     const {stream_curve,stream_newer_curve,...publicEvent}=e;
      const row={event:publicEvent,queueMs:Date.now()-e.arrival_wall_ms,curveMatched:!!stream_curve};
      rows.push(row);
      const started=pool.start(async()=>{
@@ -404,6 +404,12 @@ async function main(){
          row.source=await verify(row.event);
          if(row.optimized?.path==='stream'&&!row.source?.mintProofVerified){
            row.optimized.status='SOURCE_PROOF_REJECTED';row.optimized.error='CONFIRMED_MINT_PROOF_MISMATCH';
+         }else if(row.optimized?.path==='stream'&&row.optimized.streamStateKind==='same_bank_latest'){
+           const verifiedWrite=await verify(row.optimized.stateWrite,(w,tx)=>confirmedCurveWriteProof(w,tx,pumpProgram.toBase58()));
+           row.source.newerStateVerified=verifiedWrite.ok&&verifiedWrite.mintProofVerified;
+           if(!row.source.newerStateVerified){
+             row.optimized.status='NEWER_WRITE_PROOF_REJECTED';row.optimized.error='CONFIRMED_NEWER_CURVE_WRITE_MISMATCH';
+           }
          }
        }catch(err){row.error=safe(err);}
        finally{console.log(JSON.stringify(row));}

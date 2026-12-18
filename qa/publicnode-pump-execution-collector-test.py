@@ -46,3 +46,18 @@ stamp=c.parse(c.field(11,c.field(1,1700000000)+c.field(2,125000000)))
 assert c.created_at_ms(stamp)==1700000000125
 assert c.created_at_ms({}) is None
 print("PASS optional server creation timestamp reported without assuming availability")
+
+cadence=c.CohortSpacing(3.0)
+assert cadence.take("launch",100.0)
+assert cadence.take("buy",100.1) # launch cannot suppress independent buy cohort
+assert not cadence.take("launch",102.9)
+assert not cadence.take("buy",102.9)
+assert cadence.take("launch",103.0) and cadence.take("buy",103.2)
+print("PASS independent cohort sampling; same cadence and no launch/buy interference")
+a={"curve":"curve","slot":100,"bank_id":7,"stream_epoch":2,"signature":"first","write_version":8}
+b=dict(a,signature="second",write_version=9)
+assert c.newer_same_bank(a,b)
+for field,value in (("curve","other"),("slot",101),("bank_id",8),("bank_id",None),("stream_epoch",3),("signature","first"),("write_version",8),("write_version",7)):
+    assert not c.newer_same_bank(a,dict(b,**{field:value})),(field,value)
+assert not c.newer_same_bank(dict(a,bank_id=None),dict(b,bank_id=None))
+print("PASS newer account write candidate restricted to same known bank and monotonically higher version")
