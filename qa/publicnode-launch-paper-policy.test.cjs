@@ -1,0 +1,10 @@
+'use strict';
+const assert=require('node:assert/strict'),{priority,floor,model,summarize,launchProof}=require('./publicnode-launch-paper-policy.cjs');
+assert.equal(priority(10001),4001n);assert.equal(floor(1000000),990000n);
+const loss=model({proceeds:990000,entryFee:5000,exitFee:5000,entryPriority:0,exitPriority:0,rent:767350});
+assert.equal(loss.net,'-29950');assert.equal(loss.cashNet,'-797300');
+const a={event:{mint:'A'},source:{ok:true,launchVerified:true},optimized:{status:'SIMULATION_PASS',paper:{entryAccepted:true,mark:{status:'SHADOW_QUOTE',model:loss}}}};
+const b={event:{mint:'B'},source:{ok:true,launchVerified:true},optimized:{status:'SIMULATION_PASS',paper:{entryAccepted:true}}};
+const c={event:{mint:'C'},source:{ok:true,launchVerified:true},optimized:{status:'SIMULATION_REJECTED'}};
+const t=summarize([a,b,c],3);assert.equal(t.entryPass,2);assert.equal(t.entryMiss,1);assert.equal(t.exitUnpriced,1);assert.equal(t.positivePaperSample,false);assert.equal(t.realizedProfitProven,false);assert(BigInt(t.conservativeMissingExitNetLamports)<BigInt(loss.net));
+assert.equal(launchProof({kind:'buy'},{}),false);console.log('PASS cost arithmetic, missing-exit accounting, no false profitability claims');

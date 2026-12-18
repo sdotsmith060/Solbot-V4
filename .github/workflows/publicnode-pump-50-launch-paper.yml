@@ -1,0 +1,70 @@
+name: 50 actual Pump launches - fixed-rule paper evaluation - no send
+on:
+  workflow_dispatch:
+  push:
+    branches: [qa/50-actual-launch-paper-trial]
+    paths:
+      - '.github/workflows/publicnode-pump-50-launch-paper.yml'
+permissions:
+  contents: read
+concurrency:
+  group: publicnode-50-launch-paper
+  cancel-in-progress: false
+jobs:
+  measure:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies and run offline gates
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install 'grpcio>=1.70,<2'
+          python -m py_compile qa-home/qa/publicnode-launch-paper-collector.py
+          python qa-home/qa/publicnode-fixed-input-stream-collector-test.py
+          node --check qa-home/qa/publicnode-launch-paper-50.cjs
+          node qa-home/qa/publicnode-launch-paper-policy.test.cjs
+          node --check qa-home/qa/publicnode-fixed-input-stream-builder.cjs
+          node qa-home/qa/publicnode-snapshot-independent.test.cjs
+          node qa-home/qa/publicnode-fixed-input-policy.test.cjs
+          node qa-home/qa/publicnode-fixed-input-stream-state.test.cjs
+          node qa-home/qa/publicnode-processed-retry.test.cjs
+          node qa-home/qa/publicnode-fixed-input-dual-simulation.test.cjs
+          node qa-home/qa/publicnode-fixed-input-stream-acceptance.test.cjs
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/source-commit.txt
+      - name: One 50-launch trial (6-minute discovery ceiling; fixed 15s forward observation)
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: timeout --signal=TERM --kill-after=5s 435s node qa-home/qa/publicnode-launch-paper-50.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: 50-actual-launch-paper-evidence
+          path: results/
+          retention-days: 7
