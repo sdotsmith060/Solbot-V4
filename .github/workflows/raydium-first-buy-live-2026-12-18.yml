@@ -1,0 +1,52 @@
+name: Raydium AMM V4 and CPMM first buys live market test - 3 minute cap
+on:
+  push:
+    branches: [qa/raydium-first-buy-profit-2026-12-18]
+    paths:
+      - '.github/workflows/raydium-first-buy-live-2026-12-18.yml'
+      - 'qa/raydium-first-buy-live-2026-12-18.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raydium-first-buyer-live-dec18
+  cancel-in-progress: true
+jobs:
+  observe-new-pools:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      JITO_ENABLED: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install only stream library and assert selftest
+        run: |
+          set -euo pipefail
+          python -m pip install 'grpcio>=1.70,<2'
+          python -m py_compile qa-home/qa/raydium-first-buy-live-2026-12-18.py
+          PUBLICNODE_TOKEN=offlinecheck python qa-home/qa/raydium-first-buy-live-2026-12-18.py --self-test
+          mkdir -p results
+          git -C qa-home rev-parse HEAD > results/qa-commit.txt
+      - name: Read real Raydium launch and swap stream, immediate checkpoint receipts, no send
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          python -u qa-home/qa/raydium-first-buy-live-2026-12-18.py | tee results/live-stream.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-real-launch-first-buyer-proof-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
