@@ -13,6 +13,8 @@ if(process.env.SOLBOT_TEST_KEYPAIR_B64 || process.env.ADMIN_WALLET_PRIVATE_KEY)t
 const token=process.env.PUBLICNODE_TOKEN;
 if(!token||!/^[A-Za-z0-9]+$/.test(token))throw Error('PUBLICNODE_TOKEN_NOT_AVAILABLE');
 const rpc='https://solana-rpc.publicnode.com/'+token;
+process.env.RPC_URL=rpc;
+process.env.RPC_URL_FALLBACK_1=rpc;
 const req=createRequire(path.join(base,'bot/src/package.json'));
 process.env.TS_NODE_PROJECT=path.join(base,'bot/src/tsconfig.json');
 req('ts-node/register/transpile-only');
