@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('n
 const {spawn}=require('node:child_process'),readline=require('node:readline');
 const {performance}=require('node:perf_hooks');
 const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
-const {retryMissingProcessed}=require('./publicnode-processed-retry.cjs');
+const {dualSimulation}=require('./publicnode-fixed-input-dual-simulation.cjs');
 const {refreshWithBackup}=require('./publicnode-pump-recovery-policy.cjs');
 const {createFixedBuilder}=require('./publicnode-fixed-input-stream-builder.cjs');
 const {BUDGET,TAG,floorOutput,checkInstruction}=require('./publicnode-fixed-input-policy.cjs');
@@ -338,14 +338,8 @@ async function main(){
        }).catch(err=>{r.auditError=safe(err);return false;});
      }
      async function both(packet,slot,tag,target){
-       const processed=simulate(packet,'processed',slot,tag+'_processed',output).then(x=>{target.processedSimulation=x;target.arrivalToProcessedSimulationMs=Date.now()-e.arrival_wall_ms;});
-       const confirmedWork=confirmation.then(async c=>{
-         target.confirmationWaitMs=c.ms;
-         if(c.ok){target.confirmedSimulation=await simulate(packet,'confirmed',slot,tag+'_confirmed',output);target.arrivalToConfirmedSimulationMs=Date.now()-e.arrival_wall_ms;}
-       });
-       await Promise.all([processed,confirmedWork]);
-       await retryMissingProcessed(target,slot,()=>simulate(packet,'processed',slot,tag+'_processed_after_confirmed',output,[]));
-       if(target.processedSimulationRetry)target.arrivalToProcessedSimulationMs=Date.now()-e.arrival_wall_ms;
+       await dualSimulation({target,slot,confirmation,now:()=>Date.now()-e.arrival_wall_ms,
+         simulate:(commitment,minSlot,suffix,delays)=>simulate(packet,commitment,minSlot,tag+'_'+suffix,output,delays)});
      }
      await both(bytes,Math.max(e.slot,r.snapshotSlot),'initial',r);
      if(auditPromise)await auditPromise;
