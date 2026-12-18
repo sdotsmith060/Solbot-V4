@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),{RULE,scenarios,threshold,gate,summarizeAdaptive}=require('./publicnode-launch-adaptive-policy.cjs');
+assert.equal(threshold(600000n),'loss_trigger');assert.equal(threshold(1600000n),'profit_trigger');assert.equal(threshold(1000000n),null);
+assert.equal(gate({quote:1200000n,quoteAgeMs:500,buyCount:5,sellCount:2}),'extend');
+assert.equal(gate({quote:1200000n,quoteAgeMs:1501,buyCount:5,sellCount:2}),'time_exit_5s');
+assert.equal(gate({quote:1200000n,quoteAgeMs:500,buyCount:2,sellCount:2}),'time_exit_5s');
+assert.equal(gate({quote:null,quoteAgeMs:500,buyCount:10,sellCount:0}),'time_exit_5s');
+assert.equal(BigInt(scenarios(1000000n).base.net)-BigInt(scenarios(1000000n).stress.net),20000n);
+const mk=q=>({status:'SHADOW_QUOTE',baseModel:scenarios(q).base,stressModel:scenarios(q).stress});
+const r={event:{mint:'A'},source:{ok:true,launchVerified:true},optimized:{status:'SIMULATION_PASS',paper:{entryAccepted:true,marks:{5:mk(1000000n),15:mk(800000n)},adaptive:{decision:{reason:'time_exit_5s'},mark:mk(1100000n)}}}};
+const s=summarizeAdaptive([r],1);assert.equal(s.entryPass,1);assert.equal(s.results.stressModel.adaptive.valued,1);assert.equal(s.results.model.adaptive.missing,1);assert.equal(s.results.model.adaptive.positivePaperSample,false);assert.equal(s.realizedProfitProven,false);
+console.log('PASS adaptive thresholds, fresh positive-pressure gate, cost scenarios and missing evidence accounting');
