@@ -53,7 +53,7 @@ jobs:
           node qa-home/qa/publicnode-pump-builder-patch.test.cjs bot/src/pumpCurveDirect.ts
           mkdir -p results
           git -C bot rev-parse HEAD > results/source-commit.txt
-      - name: One consolidated acceptance run (100 events; 8-minute collection ceiling)
+      - name: Corrected cohort and same-bank acceptance (100 events; 8-minute collection ceiling)
         env:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
