@@ -98,11 +98,12 @@ async def snapshot(event):
     if len(pd)<261:return {"status":"POOL_LAYOUT_TOO_SHORT"}
     if pd[243] not in (0,1):return {"status":"MAYHEM_UNKNOWN"}
     if pd[243]==1:return {"status":"MAYHEM_EXCLUDED"}
-    if any(pd[245:261]):return {"status":"VIRTUAL_RESERVES_EXCLUDED"}
+    virtual_quote=int.from_bytes(pd[245:261],"little",signed=True)
     if bv.get("owner") not in ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA","TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb") or qv.get("owner")!="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA":return {"status":"TOKEN_OWNER_MISMATCH"}
     base=integer(bd,64);quote=integer(qd,64)
-    if base is None or quote is None or base<=0 or quote<=0:return {"status":"RESERVES_UNAVAILABLE"}
-    return {"status":"OK","baseReserve":base,"quoteReserve":quote,
+    if base is None or quote is None or base<=0 or quote<=0 or quote+virtual_quote<=0:return {"status":"RESERVES_UNAVAILABLE"}
+    return {"status":"OK","baseReserve":base,"quoteReserve":quote+virtual_quote,
+            "rawQuoteReserve":quote,"virtualQuoteReserve":virtual_quote,
             "slot":data.get("context",{}).get("slot"),"mayhem":False}
 
 def quote_return(entry,cur):
@@ -174,7 +175,7 @@ def analyze(events):
             "counts":dict(COUNTS),"horizons":reports,
             "target":TARGET,"targetMet":len(eligible)>=TARGET,
             "method":"real mainnet Yellowstone pool creation stream and confirmed account reserve snapshots",
-            "classification":"onchain Pool.is_mayhem_mode at byte offset 243; unknown rejected",
+            "classification":"onchain Pool.is_mayhem_mode at byte offset 243; unknown rejected; effective SOL quote = vault + signed i128 virtual_quote_reserves",
             "execution":"READ_ONLY; no signed trades, mainnet broadcasts or capital deployed",
             "profitabilityProven":False,
             "limitations":"fixed fee scenario (pool 125 bps each leg, app 50 bps, network 25k lamports); counterfactual entry-reserve overlay; 0.001 SOL, no actual inclusion, exact protocol fee tier, slippage, LP withdrawals, rent, order flow replay or executable sell proof"}
