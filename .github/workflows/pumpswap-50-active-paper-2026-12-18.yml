@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/pumpswap-50-active-paper-2026-12-18.yml'
       - 'qa/pumpswap-50-active-paper-2026-12-18.py'
+      - 'qa/pumpswap-50-market-paper-2026-12-18.py'
   workflow_dispatch:
 permissions:
   contents: read
