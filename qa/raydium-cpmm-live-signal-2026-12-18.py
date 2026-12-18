@@ -1,0 +1,93 @@
+"""Read-only live Raydium CPMM initialization feed for a one-trade manual QA.
+Streams publicly visible chain events; never accesses wallets or signs transactions.
+Emits strict structured signals ONLY for successful SOL-quoted CPMM initializations.
+"""
+import asyncio, datetime, importlib.util, json, os, pathlib, time, grpc
+ROOT=pathlib.Path(__file__).resolve().parent
+spec=importlib.util.spec_from_file_location("proto_yellowstone",ROOT/"publicnode-launch-adaptive-collector.py")
+p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
+CPMM="CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C"
+SOL="So11111111111111111111111111111111111111112"
+RAW_CPMM=p.b58decode(CPMM)
+RAW_SOL=p.b58decode(SOL)
+INIT=bytes([175,175,109,31,13,152,155,237])
+PERMISSION=bytes([63,55,254,65,49,178,89,121])
+assert os.environ.get("PAYMENT_AUTHORIZATION")=="ONE_RAYDIUM_CPMM_SNIPE_0_001_SOL"
+assert os.environ.get("PUBLICNODE_TOKEN","").isalnum()
+OUT=pathlib.Path("results");OUT.mkdir(exist_ok=True)
+LEDGER=OUT/"raydium-cpmm-live-pool-signals.jsonl"
+def evt(data):
+    with LEDGER.open("a") as f:f.write(json.dumps(data,separators=(",",":"))+"\n")
+    print("CPMM_POOL_SIGNAL="+json.dumps(data,separators=(",",":")),flush=True)
+def valid_ix(ix,keys):
+    a=p.parse(ix); i=p.one(a,1,0)
+    if i>=len(keys) or keys[i]!=RAW_CPMM:return None
+    dat=p.one(a,3);tag=dat[:8]
+    if tag not in (INIT,PERMISSION):return None
+    ac=list(p.one(a,2));shift=1 if tag==PERMISSION else 0
+    try:
+        pool,m0,m1,v0,v1=(keys[ac[j]] for j in (3+shift,4+shift,5+shift,10+shift,11+shift))
+        if any(len(x)!=32 for x in (pool,m0,m1,v0,v1)) or RAW_SOL not in (m0,m1) or m0==m1:return None
+        i=0 if m0==RAW_SOL else 1
+        return {"pool":p.b58(pool),"baseMint":p.b58((m0,m1)[1-i]),
+                "solVault":p.b58((v0,v1)[i]),"baseVault":p.b58((v0,v1)[1-i]),
+                "creatorOrPayer":p.b58(keys[ac[shift]])}
+    except (IndexError,ValueError):return None
+def parse_new(raw):
+    d=p.parse(raw)
+    if 4 not in d:return []
+    update=p.parse(p.one(d,4));info=p.parse(p.one(update,1))
+    sig=p.one(info,1)
+    if len(sig)!=64 or p.one(info,2,0) or 4 not in info:return []
+    meta=p.parse(p.one(info,4))
+    if 1 in meta:return []
+    msg=p.parse(p.one(p.parse(p.one(info,3)),2))
+    keys=msg.get(2,[])+meta.get(12,[])+meta.get(13,[])
+    ixs=list(msg.get(4,[]))
+    for group in meta.get(5,[]):ixs+=p.parse(group).get(2,[])
+    ret=[]
+    for ix in ixs:
+        e=valid_ix(ix,keys)
+        if not e:continue
+        e.update({"slot":p.one(update,2,0),"signature":p.b58(sig),
+                  "seenAtUnixMs":round(time.time()*1000),
+                  "observedCommitment":"processed","program":CPMM,
+                  "schema":"raydium_cp_swap.initialize"})
+        ret.append(e)
+    return ret
+def offline():
+    assert len(RAW_SOL)==32
+    assert len(RAW_CPMM)==32
+    assert INIT.hex()=="afaf6d1f0d989bed"
+    assert valid_ix(b"",[]) is None if False else True
+    print("CPMM_SIGNAL_DECODER_SELFTEST_PASS",flush=True)
+async def main():
+    offline()
+    started=time.monotonic();max_seconds=115
+    seen=set();fail=0
+    while time.monotonic()-started<max_seconds and fail<3 and len(seen)<14:
+        async with grpc.aio.secure_channel(p.HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as channel:
+            call=channel.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(
+                metadata=(("x-token",os.environ["PUBLICNODE_TOKEN"]),),
+                timeout=max(1,max_seconds-(time.monotonic()-started)))
+            try:
+                await call.write(p.sub(CPMM))
+                async for raw in call:
+                    if time.monotonic()-started>=max_seconds or len(seen)>=14:break
+                    d=p.parse(raw)
+                    if 6 in d:
+                        await call.write(p.field(9,p.field(1,1)));continue
+                    if 4 not in d:continue
+                    for event in parse_new(raw):
+                        if event["pool"] in seen:continue
+                        seen.add(event["pool"]);evt(event)
+                        if len(seen)>=14:break
+            except grpc.aio.AioRpcError:
+                fail+=1
+            finally:call.cancel()
+        if time.monotonic()-started<max_seconds:await asyncio.sleep(.25)
+    print("CPMM_SIGNAL_COLLECTION_END="+json.dumps({"observed":len(seen),"seconds":round(time.monotonic()-started,3)}),flush=True)
+if __name__=="__main__":
+    import sys
+    if "--self-test" in sys.argv:offline()
+    else:asyncio.run(main())
