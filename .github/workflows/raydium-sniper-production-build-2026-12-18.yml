@@ -47,7 +47,8 @@ jobs:
           git -C qa-home rev-parse HEAD > results/qa-source.txt
       - name: Sign and simulate production Raydium CPMM buy on actual mainnet pool - no broadcast
         env:
-          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL: ${{ secrets.RPC_URL_2 }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
         run: |
           set -o pipefail
           node qa-home/qa/raydium-sniper-production-build-2026-12-18.cjs 2>&1 | tee results/run.log
