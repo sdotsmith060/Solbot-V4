@@ -1,0 +1,58 @@
+name: Fixed-SOL V3 compatibility - no send
+on:
+  workflow_dispatch:
+  push:
+    branches: [qa/fixed-sol-v3-compatibility]
+    paths: ['.github/workflows/publicnode-pump-fixed-input-compatibility.yml']
+permissions:
+  contents: read
+concurrency:
+  group: publicnode-fixed-input-compatibility
+  cancel-in-progress: false
+jobs:
+  smoke:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      JITO_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned SDK and validate fixed-budget guard
+        run: |
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install 'grpcio>=1.70,<2'
+          python -m py_compile qa-home/qa/publicnode-fixed-input-proof.py
+          node --check qa-home/qa/publicnode-fixed-input-compatibility.cjs
+          node qa-home/qa/publicnode-fixed-input-policy.test.cjs
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/source-commit.txt
+      - name: Independently verify V3 source trades and simulate exact fixed-SOL buys
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: timeout --signal=TERM --kill-after=5s 150s node qa-home/qa/publicnode-fixed-input-compatibility.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fixed-sol-v3-compatibility-evidence
+          path: results/
+          retention-days: 7
