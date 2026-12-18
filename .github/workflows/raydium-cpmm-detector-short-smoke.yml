@@ -1,18 +1,23 @@
-name: QA Raydium new-pool detector — 15 second live connection, no SOL
+name: QA Raydium new-pool detector — bounded live connection, no SOL
 on:
   workflow_dispatch:
+    inputs:
+      seconds:
+        description: 'Read-only observation window; a quiet market is not launch proof'
+        type: choice
+        options: ['15', '60', '115']
+        default: '60'
 permissions:
   contents: read
 jobs:
   grpc-smoke:
     environment: Test
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 4
     env:
-      PAYMENT_AUTHORIZATION: ONE_RAYDIUM_CPMM_SNIPE_0_001_SOL
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
       DRY_RUN: 'true'
-      MAX_SIGNAL_SECONDS: '15'
-      PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+      MAX_SIGNAL_SECONDS: ${{ inputs.seconds }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,25 +25,42 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install protobuf streaming client and compile local decoder
+      - name: Compile and exercise offline regression without any real token
+        env:
+          PUBLICNODE_TOKEN: offlinecheck
         run: |
           set -euo pipefail
           python -m pip install -q 'grpcio>=1.60,<2'
-          python -m py_compile qa/publicnode-launch-adaptive-collector.py qa/raydium-cpmm-live-signal-2026-12-18.py
+          python -m py_compile qa/publicnode-launch-adaptive-collector.py qa/raydium-cpmm-live-signal-2026-12-18.py qa/raydium-cpmm-detector-regression-2026-12-18.py
           python qa/raydium-cpmm-live-signal-2026-12-18.py --self-test
+          python qa/raydium-cpmm-detector-regression-2026-12-18.py
       - name: Exercise bounded Yellowstone subscription, read only
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
         run: |
           set -euo pipefail
           test "$DRY_RUN" = true
+          test "$PAYMENT_AUTHORIZATION" = NONE_NO_BROADCAST
           test -n "$PUBLICNODE_TOKEN"
           mkdir -p results
-          timeout -s TERM 30s python -u qa/raydium-cpmm-live-signal-2026-12-18.py | tee results/live-detector.log
+          timeout -s TERM -k 5s 130s python -u qa/raydium-cpmm-live-signal-2026-12-18.py | tee results/live-detector.log
           grep -q 'CPMM_SIGNAL_DECODER_SELFTEST_PASS' results/live-detector.log
-          grep -q 'CPMM_SIGNAL_COLLECTION_END=' results/live-detector.log
+          python - <<'PY'
+          import json, os, pathlib
+          text = pathlib.Path("results/live-detector.log").read_text()
+          raw = next(x for x in text.splitlines() if x.startswith("CPMM_SIGNAL_COLLECTION_END="))
+          result = json.loads(raw.split("=", 1)[1])
+          assert result["transactionUpdates"] > 0
+          outcome = "LIVE_LAUNCH_OBSERVED" if result["observed"] else "TRANSACTION_FEED_ONLY_NO_LAUNCH_OBSERVED"
+          print(outcome)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("## " + outcome + "\n")
+              summary.write("\n```json\n" + json.dumps(result, indent=2) + "\n```\n")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: raydium-cpmm-detector-15s-${{ github.run_id }}
+          name: raydium-cpmm-detector-${{ github.run_id }}
           path: results/
           retention-days: 3
           if-no-files-found: warn

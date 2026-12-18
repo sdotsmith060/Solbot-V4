@@ -12,7 +12,7 @@ RAW_CPMM=p.b58decode(CPMM)
 RAW_SOL=p.b58decode(SOL)
 INIT=bytes([175,175,109,31,13,152,155,237])
 PERMISSION=bytes([63,55,254,65,49,178,89,121])
-assert os.environ.get("PAYMENT_AUTHORIZATION")=="ONE_RAYDIUM_CPMM_SNIPE_0_001_SOL"
+assert os.environ.get("PAYMENT_AUTHORIZATION")=="NONE_NO_BROADCAST"
 assert os.environ.get("PUBLICNODE_TOKEN","").isalnum()
 OUT=pathlib.Path("results");OUT.mkdir(exist_ok=True)
 LEDGER=OUT/"raydium-cpmm-live-pool-signals.jsonl"
@@ -34,10 +34,16 @@ def valid_ix(ix,keys):
                 "creatorOrPayer":p.b58(keys[ac[shift]])}
     except (IndexError,ValueError):return None
 def parse_new(raw):
+    try:
+        return _parse_new(raw)
+    except (ValueError, TypeError, IndexError, AttributeError):
+        return []
+def _parse_new(raw):
     d=p.parse(raw)
     if 4 not in d:return []
     update=p.parse(p.one(d,4));info=p.parse(p.one(update,1))
     sig=p.one(info,1)
+    if not isinstance(p.one(update,2,0),int) or p.one(update,2,0)<=0:return []
     if len(sig)!=64 or p.one(info,2,0) or 4 not in info:return []
     meta=p.parse(p.one(info,4))
     if 1 in meta:return []
@@ -73,7 +79,7 @@ def offline():
 async def main():
     offline()
     started=time.monotonic();max_seconds=min(115,max(3,int(os.environ.get("MAX_SIGNAL_SECONDS","115"))))
-    seen=set();fail=0;received=0
+    seen=set();fail=0;received=0;transactions=0;pings=0;malformed=0
     while time.monotonic()-started<max_seconds and fail<3 and len(seen)<14:
         async with grpc.aio.secure_channel(p.HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as channel:
             call=channel.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(
@@ -84,11 +90,26 @@ async def main():
                 async for raw in call:
                     received+=1
                     if time.monotonic()-started>=max_seconds or len(seen)>=14:break
-                    d=p.parse(raw)
-                    if 6 in d:
-                        await call.write(p.field(9,p.field(1,1)));continue
-                    if 4 not in d:continue
-                    for event in parse_new(raw):
+                    try:
+                        d=p.parse(raw)
+                        if 6 in d:
+                            pings+=1
+                            await call.write(p.field(9,p.field(1,1)));continue
+                        if 4 not in d:continue
+                        update=p.parse(p.one(d,4));info=p.parse(p.one(update,1))
+                        slot=p.one(update,2,0);sig=p.one(info,1)
+                        if not isinstance(slot,int) or slot<=0 or not isinstance(sig,bytes) or len(sig)!=64 or 3 not in info or 4 not in info:
+                            malformed+=1;continue
+                        # Validate nested protobuf before treating a frame as transaction evidence.
+                        p.parse(p.one(info,4))
+                        msg=p.parse(p.one(p.parse(p.one(info,3)),2))
+                        if not msg.get(2):
+                            malformed+=1;continue
+                        events=_parse_new(raw)
+                        transactions+=1
+                    except (ValueError,TypeError,IndexError,AttributeError):
+                        malformed+=1;continue
+                    for event in events:
                         if event["pool"] in seen:continue
                         seen.add(event["pool"]);evt(event)
                         if len(seen)>=14:break
@@ -96,9 +117,9 @@ async def main():
                 fail+=1
             finally:call.cancel()
         if time.monotonic()-started<max_seconds:await asyncio.sleep(.25)
-    summary={"observed":len(seen),"receivedStreamUpdates":received,"grpcErrors":fail,"seconds":round(time.monotonic()-started,3)}
+    summary={"observed":len(seen),"receivedStreamUpdates":received,"transactionUpdates":transactions,"pingUpdates":pings,"malformedUpdates":malformed,"grpcErrors":fail,"seconds":round(time.monotonic()-started,3)}
     print("CPMM_SIGNAL_COLLECTION_END="+json.dumps(summary),flush=True)
-    if received==0:raise SystemExit("CPMM_STREAM_NOT_PROVEN_NO_UPDATES")
+    if transactions==0:raise SystemExit("CPMM_STREAM_NOT_PROVEN_NO_TRANSACTION_UPDATES")
 if __name__=="__main__":
     import sys
     if "--self-test" in sys.argv:offline()
