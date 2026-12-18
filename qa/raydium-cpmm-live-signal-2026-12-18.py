@@ -67,7 +67,7 @@ def offline():
     event=valid_ix(ix,raw_keys)
     assert event and event["pool"]==p.b58(raw_keys[4])
     assert event["baseMint"]==p.b58(raw_keys[5])
-    assert event["solVault"]==p.b58(raw_keys[11])
+    assert event["solVault"]==p.b58(raw_keys[12])
     assert valid_ix(p.field(1,0)+p.field(2,bytes(range(1,13)))+p.field(3,b"not_init"),raw_keys) is None
     print("CPMM_SIGNAL_DECODER_SELFTEST_PASS",flush=True)
 async def main():
