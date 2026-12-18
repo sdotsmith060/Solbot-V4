@@ -1,7 +1,7 @@
 'use strict';
 // QA: exercise the real production RaydiumSwap.buildTx for a known real
-// Raydium CPMM mint/pool. Creates a throwaway test signer in RAM only.
-// Does NOT send any transactions and does NOT load any funded wallet.
+// Raydium CPMM mint/pool. Uses the already-verified GitHub QA signer in RAM.
+// Does NOT send transactions, print private keys, or persist signing bytes.
 const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('node:module');
 const {performance}=require('node:perf_hooks');
 const {execFileSync}=require('node:child_process');
@@ -9,12 +9,10 @@ const assert=require('node:assert/strict');
 const base=process.cwd();
 if(process.env.PAYMENT_AUTHORIZATION!=='NONE_NO_BROADCAST')throw Error('NO_BROADCAST_REQUIRED');
 if(process.env.JITO_ENABLED!=='false')throw Error('JITO_MUST_NOT_BROADCAST');
-if(process.env.SOLBOT_TEST_KEYPAIR_B64 || process.env.ADMIN_WALLET_PRIVATE_KEY)throw Error('FUNDED_WALLET_SECRET_MUST_BE_UNAVAILABLE');
-const token=process.env.PUBLICNODE_TOKEN;
-if(!token||!/^[A-Za-z0-9]+$/.test(token))throw Error('PUBLICNODE_TOKEN_NOT_AVAILABLE');
-const rpc='https://api.mainnet-beta.solana.com'; // public fallback; no billed key
-process.env.RPC_URL=rpc;
-process.env.RPC_URL_FALLBACK_1=rpc;
+if(process.env.ADMIN_WALLET_PRIVATE_KEY)throw Error('SECOND_KEY_MUST_BE_UNAVAILABLE');
+const rpc=process.env.RPC_URL||'';
+if(!rpc||new URL(rpc).hostname!=='mainnet.helius-rpc.com')throw Error('HELIUS_RPC_URL_2_REQUIRED');
+process.env.RPC_URL_FALLBACK_1='';
 const req=createRequire(path.join(base,'bot/src/package.json'));
 process.env.TS_NODE_PROJECT=path.join(base,'bot/src/tsconfig.json');
 req('ts-node/register/transpile-only');
@@ -23,6 +21,7 @@ const bs58=req('bs58');
 const RaydiumSwap=require(path.join(base,'bot/src/RaydiumSwap.ts')).default;
 const {verifySignedVersionedTransaction}=require(path.join(base,'bot/src/launch/verifiedJitoLaunchEnvelope.ts'));
 const conn=new Connection(rpc,{commitment:'confirmed'});
+for(const method of ['sendRawTransaction','sendTransaction','sendAndConfirmTransaction'])conn[method]=()=>{throw Error('QA_NO_BROADCAST_GUARD')};
 const rpcCalls=[];
 const originalRpcRequest=conn._rpcRequest.bind(conn);
 conn._rpcRequest=async function(method,args){
@@ -38,7 +37,11 @@ conn._rpcRequest=async function(method,args){
 };
 const mint='8GTcgY7pN7Wm9tk8rMobsk6AX2GLWbdUgWkL4NtWPkDC';
 const pool='EAqrN4FAYuK7GK8n69uwx3d8mLzRmsLN9GMm2sMDyrPo';
-const payer=Keypair.generate();
+const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64||'','base64');
+if(raw.length!==64)throw Error('GITHUB_QA_SIGNER_SECRET_NOT_AVAILABLE');
+const payer=Keypair.fromSecretKey(new Uint8Array(raw));raw.fill(0);
+delete process.env.SOLBOT_TEST_KEYPAIR_B64;
+if(payer.publicKey.toBase58()!=='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs')throw Error('GITHUB_SIGNER_IDENTITY_MISMATCH');
 const swap=new RaydiumSwap(rpc,bs58.encode(payer.secretKey));
 swap.connection=conn;
 const summary={runId:process.env.GITHUB_RUN_ID,verifiedOnchainSource:{
@@ -46,7 +49,7 @@ const summary={runId:process.env.GITHUB_RUN_ID,verifiedOnchainSource:{
   observedFirstBuySlot:483149192,observedFirstBuyBlockIndex:0,
   archivedFirstBuySignature:'2NWQpHiq9MiMpjZLz1ZL12k6niASR6wFyqnN9gNRM7jBkZRYzrLqWC51L8ZGMxe89FCjVDgRtmxMQnbAwTz8xdkF'
 },wallet:{
-  ephemeral:true,publicKey:payer.publicKey.toBase58(),secretPersisted:false
+  verifiedExistingGithubSigner:true,publicKey:payer.publicKey.toBase58(),secretPersisted:false
 },builds:[],broadcasts:0,mainnetSpendingLamports:0,
   competitiveFirstBuyProven:false,profitabilityProven:false};
 fs.mkdirSync('results',{recursive:true});
@@ -66,16 +69,16 @@ async function main(){
   [balances,slot]=await bounded('RPC',()=>Promise.all([
     conn.getBalance(payer.publicKey,'confirmed'),conn.getSlot('confirmed')
   ]),10000);
-  assert.equal(balances,0);
+  assert.ok(balances>=60000000,'TEST_WALLET_BALANCE_TOO_LOW');
   summary.sourceRpcSlot=slot;
-  summary.ephemeralWalletLamports=balances;
+  summary.qaWalletBalanceLamports=balances;
  }catch(e){
   summary.rpcError=safeError(e);checkpoint();
   console.log('RAYDIUM_SNIPER_READONLY_RESULT='+JSON.stringify(summary));process.exitCode=2;return;
  }
  summary.rpcLatencyMs=+(performance.now()-rpcStart).toFixed(2);checkpoint();
- // Two consecutive production build attempts: cold SDK + warmed SDK.
- for(let i=0;i<2;i++){
+ // One verified Helius build/simulation; avoid 429 and wasted Actions minutes.
+ for(let i=0;i<1;i++){ 
    const sample={trial:i+1,amountSol:0.001,slippageFraction:0.05,
      venue:'CPMM',realPool:true,preSubmissionOnly:true};
    const start=performance.now();
@@ -120,12 +123,12 @@ async function main(){
                    summary.verifiedOnchainSource.creationSlot;
  summary.competitorFirstBuyerLagSlots=winnerSlots;
  summary.referenceOnly='Five-slot gap is an actual historic observation; no inference that our builder would land first.';
- summary.readiness=summary.builds.every(b=>b.buildStatus==='SIGNED')?
-   'SIGNED_BUILDER_REPRODUCED':'NOT_PROVEN';
+ summary.readiness=summary.builds.length===1 && summary.builds.every(b=>b.buildStatus==='SIGNED'&&b.simulationPassed) ?
+   'SIGNED_AND_SIMULATED':'NOT_PROVEN';
  summary.canBroadcast=false;
  checkpoint();
  console.log('RAYDIUM_SNIPER_READONLY_RESULT='+JSON.stringify(summary));
- if(summary.readiness!=='SIGNED_BUILDER_REPRODUCED')process.exitCode=2;
+ if(summary.readiness!=='SIGNED_AND_SIMULATED')process.exitCode=2;
 }
 main().catch(e=>{
  summary.unexpectedError=safeError(e);checkpoint();
