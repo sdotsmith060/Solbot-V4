@@ -79,7 +79,7 @@ def parse_tx(raw):
            "signer":proto.b58(keys[0]) if keys and signer_count>0 else None}
         if category=="new":
             if None in (m0,m1,v0,v1) or SOL_RAW not in (m0,m1) or m0==m1:continue
-            i=1 if m0==SOL_RAW else 0
+            i=0 if m0==SOL_RAW else 1
             e.update({"baseMint":proto.b58((m0,m1)[1-i]),
                       "baseVault":proto.b58((v0,v1)[1-i]),
                       "quoteVault":proto.b58((v0,v1)[i]),
@@ -188,7 +188,7 @@ async def main():
                 metadata=(("x-token",os.environ["PUBLICNODE_TOKEN"]),),
                 timeout=max(1,SECONDS-(time.monotonic()-start)))
             try:
-                await call.write(proto.sub(AMM)+proto.sub(CPMM))
+                await call.write(proto.field(3,proto.field(1,"amm_v4")+proto.field(2,proto.field(1,0)+proto.field(2,0)+proto.field(3,AMM)))+proto.field(3,proto.field(1,"cpmm")+proto.field(2,proto.field(1,0)+proto.field(2,0)+proto.field(3,CPMM)))+proto.field(6,0))
                 async for raw in call:
                     if time.monotonic()-start>=SECONDS:break
                     d=proto.parse(raw)
