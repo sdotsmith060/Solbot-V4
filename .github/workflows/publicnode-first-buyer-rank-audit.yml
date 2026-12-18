@@ -1,0 +1,52 @@
+name: First independent buyer - finalized ordering audit and early feed capability - read only
+on:
+  workflow_dispatch:
+  push:
+    branches: [qa/first-buyer-rank-audit]
+    paths:
+      - '.github/workflows/publicnode-first-buyer-rank-audit.yml'
+permissions:
+  contents: read
+concurrency:
+  group: first-buyer-rank-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline ordering checks and dependency
+        run: |
+          set -euo pipefail
+          python -m pip install 'grpcio>=1.70,<2'
+          python qa/publicnode-first-buyer-audit-test.py
+          python -m py_compile qa/publicnode-deshred-probe.py
+          mkdir -p results
+      - name: Verify 12 stress-selected launch orders and probe existing upstream feed
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: |
+          set -euo pipefail
+          timeout 145s python -u qa/publicnode-first-buyer-audit.py &
+          audit_pid=$!
+          timeout 35s python -u qa/publicnode-deshred-probe.py &
+          probe_pid=$!
+          wait "$audit_pid"
+          wait "$probe_pid"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-buyer-finalized-and-feed-evidence
+          path: results/
+          retention-days: 7

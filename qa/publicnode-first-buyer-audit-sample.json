@@ -1,0 +1,209 @@
+{
+  "selection": "12 previously collected launches, earliest chronologically in three prespecified timing strata; deliberately stress same-slot, not a representative sample",
+  "samples": [
+    {
+      "mint": "Cye9S3rkaMoVuhHDAzRjYYgDw9aBrukPWUn7J15gpump",
+      "curve": "AwyRxyvVdkCc814cZnA156uWhBk2QJc5pDBQdxQTRK9S",
+      "launchSignature": "a4C6ncJq7SsLEvxgbHYDqUGsZeRgUpDuFWuemTo8zEoNNkEGS8ovB4F8BwC3T87xaZ2MYzQ3KFkjs6owUadXJBC",
+      "launchSlot": 483034485,
+      "firstObservedBuy": {
+        "signature": "3HFsFWaX9KT1dieMFFnGsZ8s2TzrAwvmZcZjU91yqY4zhNT7i3QXFAEqtyp6dCYtPR2TvxZMc7NXzQa2M6YYEgqH",
+        "slot": 483034485,
+        "index": 142,
+        "observedElapsedMs": 26.854248046875
+      },
+      "arrivalWallMs": 1797603514713.2156,
+      "signedElapsedMs": 14.784423828125,
+      "accepted": true,
+      "feedAgeMs": 37.7958984375,
+      "stratum": "accepted_same_slot"
+    },
+    {
+      "mint": "6ehYeYaeyqYyUDhJ53N8j5HQKbBmh8qUGHfsSNJNha87",
+      "curve": "4pyvk2yQMbhzT32Xb67nvETCwzU5aXnxZSfBjmrjY9c7",
+      "launchSignature": "2naPDeoY81BaxyMMpByhpKb6meaDgTwq7MkbLe4WNqkQo2q9ks33iYsJb4bNrqsMgy7ZVWpB6Vbs22ZfhkJ3DJnL",
+      "launchSlot": 483035326,
+      "firstObservedBuy": {
+        "signature": "5LhTNV5a78NAU3BAJfni9fwCHzp2zbvTch4iiTZZYBn1v5tjFj5dCjb2veDsZdysSWkY2uF2m2W9SbdeJ8ZRYmB4",
+        "slot": 483035326,
+        "index": 169,
+        "observedElapsedMs": 2.68701171875
+      },
+      "arrivalWallMs": 1797603695024.7363,
+      "signedElapsedMs": 7.263671875,
+      "accepted": true,
+      "feedAgeMs": 35.02392578125,
+      "stratum": "accepted_same_slot"
+    },
+    {
+      "mint": "5LUbM4ujRMR9k2tAkV3inTGAXyV7hW4kGQVSTM5opump",
+      "curve": "GrwL6b7Fq8EqZ2d1m9EDzTtgxsCftUGzAn1WqWeZKFJF",
+      "launchSignature": "63D72YsSBj1CZwkXsN6kH65cn29ZPcMEF8KGEgcTcJQ95hKKZxCgkUkqi9KVs2CHLNyzsijewKAd1Sk485zHcoTK",
+      "launchSlot": 483041000,
+      "firstObservedBuy": {
+        "signature": "25WTF8qPw22ckgyhqJywh1WMibfFiAkDGkUy92KhQGhKuLJ1KrDWchFSx164SbKnQhbhVneo5mwgK7kWQAXSnwiH",
+        "slot": 483041000,
+        "index": 118,
+        "observedElapsedMs": 0.98486328125
+      },
+      "arrivalWallMs": 1797604925704.2705,
+      "signedElapsedMs": 196.7294921875,
+      "accepted": true,
+      "feedAgeMs": 54.891845703125,
+      "stratum": "accepted_same_slot"
+    },
+    {
+      "mint": "AQJ1vafHPGjrCcFTRq5JXtcFwiKF5NXbqqG6xkj8F29v",
+      "curve": "Fdtcsr9wqNKmrhF6YXQ7VyonDWgwh7YU252GCW2K1o87",
+      "launchSignature": "3uYyU738xcM35b8m2Bhpm4VRKhJDMfJxNtTeG9NjDUC9DNfU7a147HaXcmjpCiCFsawSnuvRxTz8csEZy9YyoUKH",
+      "launchSlot": 483041805,
+      "firstObservedBuy": {
+        "signature": "48qgofnnkzJxYyxr1vp97gDQfiHDZz2mbTj9nqz5iWz1vCNqpDyh98BrRqCpCGH9ihKycANad2Knn46YkwxpWLea",
+        "slot": 483041805,
+        "index": 265,
+        "observedElapsedMs": 34.702880859375
+      },
+      "arrivalWallMs": 1797605102940.8164,
+      "signedElapsedMs": 192.18359375,
+      "accepted": true,
+      "feedAgeMs": 59.621337890625,
+      "stratum": "accepted_same_slot"
+    },
+    {
+      "mint": "Dfvrs3PhTzzcKKVDw9vfQp1aMpvGnyFu9NtSbSRvpump",
+      "curve": "E4hib622KUdWNQ5GCXWM7dk8mEYWTRZDHu7pktMNU9v2",
+      "launchSignature": "eb1bhvLsxZKb6xS2rByHzmCsq2dNjom4Pcw4JneK9CZ9rCt3xoC5g4TCgLmnfiPAyUCAY13S6qYUuh1apksnZ6V",
+      "launchSlot": 483035048,
+      "firstObservedBuy": {
+        "signature": "5Tfn2YCYpfL6qEN4FPyn7s1YbXVa3HmwagVK3EpZPSmEF1CJWncS1VBGG1VtpVfDnYy789QZs6vBUPpjaeQU555g",
+        "slot": 483035048,
+        "index": 345,
+        "observedElapsedMs": 1.498046875
+      },
+      "arrivalWallMs": 1797603636208.0498,
+      "signedElapsedMs": 8.9501953125,
+      "accepted": false,
+      "feedAgeMs": 37.131591796875,
+      "stratum": "rejected_same_slot"
+    },
+    {
+      "mint": "7oq4rnjqU5LTHKwQ1JLiPGyj4aTHfDSpcJHAyAzzpump",
+      "curve": "7gRNYQcJDz9eqaDs87HFveXLgqbh2at234X7EWG8ZqUe",
+      "launchSignature": "614HVh3v3F3s9LQJmNvhcz7ERRhNnecH9vM896HapfZxE1nFp8yeb6RvFoGKeWFPHeZjfHu35Zwet97hGkZ5UV2n",
+      "launchSlot": 483035113,
+      "firstObservedBuy": {
+        "signature": "5u5ndzXRYRpwSu4QmBwoxE1ea8xpD2gLrVknLhVsfLqkozvUjvMLfYkxx9bryMrvChJHBmgGQVSY7Dgcs3jBt8yC",
+        "slot": 483035113,
+        "index": 240,
+        "observedElapsedMs": 5.108642578125
+      },
+      "arrivalWallMs": 1797603649901.4229,
+      "signedElapsedMs": 8.5771484375,
+      "accepted": false,
+      "feedAgeMs": 40.23681640625,
+      "stratum": "rejected_same_slot"
+    },
+    {
+      "mint": "EhzGcCNTVDXkVxzyLtVRHxq2yZhZH8cQQn6qYND7pump",
+      "curve": "9RKArrPBo74EKYJBEmFEWiMbTJwvYJVbe6FXCs2TqyK",
+      "launchSignature": "m8xJv1n4ch3cq11wkRV6S7Ai6YHGBmvaTLMXwSWYyLrvwdFrTNgztBf66PbgsxwJZcx8vMs61aHGERYrxkVaASL",
+      "launchSlot": 483035256,
+      "firstObservedBuy": {
+        "signature": "Q9o5K1PPUsFivh9naPwadPvq8Z7V4P5Nb3ntrsAu2wQrT86JQqXAXiTc12tApSHqLwYsgSgrifBfv8jn6horsHR",
+        "slot": 483035256,
+        "index": 298,
+        "observedElapsedMs": 2.359130859375
+      },
+      "arrivalWallMs": 1797603680190.872,
+      "signedElapsedMs": 84.1279296875,
+      "accepted": false,
+      "feedAgeMs": 43.833984375,
+      "stratum": "rejected_same_slot"
+    },
+    {
+      "mint": "FGbKr9iuZ4KL4DmsiR1LeHWpbjuqFhkxgpz96ddHpump",
+      "curve": "nXyA71kdkk8qZPNiNj3NZFFapBYgTtg9tCXHBkcr2CJ",
+      "launchSignature": "3kXRg93z8Wte5eqkU47CCZuqDASHMP3BDiubZQyksNZWcse9m2tkMpCfRgHb2DZMYRaFgmHZeuaS4nShRokXzB7Y",
+      "launchSlot": 483035403,
+      "firstObservedBuy": {
+        "signature": "5fpwKi2hEGM2JqBmeJRxTwRYfBcKeAzizxJAWvqGMpn1t76wvhX7F73bMK89c18KRaQYuudMPkUBf9KDxWMQxFyP",
+        "slot": 483035403,
+        "index": 219,
+        "observedElapsedMs": 2.2998046875
+      },
+      "arrivalWallMs": 1797603711884.3086,
+      "signedElapsedMs": 13.69140625,
+      "accepted": false,
+      "feedAgeMs": 45.77587890625,
+      "stratum": "rejected_same_slot"
+    },
+    {
+      "mint": "7AZ68nNa7T5H5op5WBs2z614bR1Bt3y8fL4g88ZWpump",
+      "curve": "2EG2gaKBuLiJ74BsCt1EYFsqnxkAMFFULzA76SNSyCNy",
+      "launchSignature": "4p3VKvqW6ovyWGhapgxB1CuaNBPk7XmJ25LbArqpqxkGHK8Tg69NejBRGFT3b6GK19J4tQ3frMWhJTHr7SUpC2AJ",
+      "launchSlot": 483041030,
+      "firstObservedBuy": {
+        "signature": "eQzEqBh7BBqXEmPfGZUYYZhLw7P1PVpHLpYrsbSPU6gH5aZzs34Cyhjti4yifLxs2iHxjbCeDKcwPWShmocWnnH",
+        "slot": 483041031,
+        "index": 100,
+        "observedElapsedMs": 86.843505859375
+      },
+      "arrivalWallMs": 1797604932374.2917,
+      "signedElapsedMs": 5.708251953125,
+      "accepted": true,
+      "feedAgeMs": 64.00146484375,
+      "stratum": "accepted_next_slot"
+    },
+    {
+      "mint": "CGjRdWXVzAHMbe4tz6otUQ6eq7Gvv7S5dhfTJu9Mpump",
+      "curve": "HcFbUrLRcwio38z5Zj9svJP6REYaY75MJF6qcewW8L7N",
+      "launchSignature": "2QFHvxAP5XCc9vFz71NVXXpfhxYdL1aYQffgSEj4g2XU8Q6GvGwNuLSAbdS61dLzusxXWFZt7KGvdR7cAF5zBrGX",
+      "launchSlot": 483041100,
+      "firstObservedBuy": {
+        "signature": "dy1ogwuuLwHqRgxLoRC1MFvAyCbpHHTDfnnfTsPkquqCKKBKR6GFAfHUtm2iPeY6xzwRLXnCi9JGKkHp5zEeATk",
+        "slot": 483041101,
+        "index": 467,
+        "observedElapsedMs": 118.124755859375
+      },
+      "arrivalWallMs": 1797604947849.2776,
+      "signedElapsedMs": 8.722412109375,
+      "accepted": true,
+      "feedAgeMs": 57.695068359375,
+      "stratum": "accepted_next_slot"
+    },
+    {
+      "mint": "D5a96i5oxCRB19tn67gvYkkrtFTg9mKntvHKv9kQpump",
+      "curve": "GuEVpYS8BkAKYoYRfa7etpDMNHa7ACyz2uUDgat5YmrD",
+      "launchSignature": "5fzGGNZDbTFRYRkHiWFmeuvDuywgs6TsmrJauz3jDFANpt3vBurBNeMnY9FFeNxiNJcspD7AHac99fjCfR8nVYPg",
+      "launchSlot": 483041115,
+      "firstObservedBuy": {
+        "signature": "2GVeqN3V9opyTffXSJLb7No3JpXygG6Jkcbdc8mffUbHWgXePGZkWNgsxVGGCSZdksZifZvnYXw3Qajqr6AY1k8W",
+        "slot": 483041116,
+        "index": 17,
+        "observedElapsedMs": 206.07958984375
+      },
+      "arrivalWallMs": 1797604951182.5312,
+      "signedElapsedMs": 8.46875,
+      "accepted": true,
+      "feedAgeMs": 52.0126953125,
+      "stratum": "accepted_next_slot"
+    },
+    {
+      "mint": "3MSVYnt7291g5oZ4o9gbc4ma1AUBHPnkshcrXnhcpump",
+      "curve": "5MfMSNgtHiiXg8ksJ8AnNxUJLhWgocj2E6nwhzRDBWug",
+      "launchSignature": "Nk1XZ7CrkhsyrFXtbx1TcQkeWC6tdLxMWajKDM3NUvSvn2Cyg9Nvq3Bw7LcuCeUWdFb9BgTUo3F585Mi1q9ZNTk",
+      "launchSlot": 483041132,
+      "firstObservedBuy": {
+        "signature": "2tP2muzdPsCByw5c1syZYnadtvH2dREgc3JhBrHjbUyuDUjMiwfQpaddfDNAyTpLGwPrkCAZfg1tkz8bXiwSBaQD",
+        "slot": 483041133,
+        "index": 88,
+        "observedElapsedMs": 52.284912109375
+      },
+      "arrivalWallMs": 1797604955488.9226,
+      "signedElapsedMs": 5.077392578125,
+      "accepted": true,
+      "feedAgeMs": 50.004150390625,
+      "stratum": "accepted_next_slot"
+    }
+  ]
+}
