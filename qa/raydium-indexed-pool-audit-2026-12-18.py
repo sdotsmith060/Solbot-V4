@@ -150,8 +150,27 @@ def main():
         signatures=rpc("getSignaturesForAddress",[pool,{"limit":250,"commitment":"confirmed"}])
         if not isinstance(signatures,list) or not signatures:
             COUNT["missing_pool_signatures"]+=1;record("POOL_UNAVAILABLE",{"pool":pool});continue
-        ordered=list(reversed([x for x in signatures if x.get("err") is None]))
-        e["historySize"]=len(ordered);e["historyTruncatedPotentially"]=len(signatures)>=250
+        all_signatures=list(signatures)
+        pages=1
+        # Pools can receive hundreds of failed competing swap attempts immediately.
+        # Page backward until source history is exhausted or bounded at six pages.
+        while len(signatures)==250 and pages<6 and elapsed()<CUTOFF and RPCCALLS<MAX_RPC:
+            before=signatures[-1].get("signature")
+            if not before:break
+            older_page=rpc("getSignaturesForAddress",[pool,{"limit":250,"before":before,"commitment":"confirmed"}])
+            if not isinstance(older_page,list):break
+            all_signatures.extend(older_page)
+            signatures=older_page
+            pages+=1
+            if not older_page:break
+        ordered=list(reversed([x for x in all_signatures if x.get("err") is None]))
+        e["historySize"]=len(ordered)
+        e["historyPages"]=pages
+        e["historyAllSignatures"]=len(all_signatures)
+        e["historyTruncatedPotentially"]=len(signatures)==250
+        COUNT["history_pages_read"]+=pages
+        if not ordered:
+            COUNT["history_no_confirmed_success"]+=1;continue
         candidate=ordered[0]
         older=rpc("getTransaction",[candidate["signature"],{"encoding":"json","commitment":"confirmed","maxSupportedTransactionVersion":1}])
         if not isinstance(older,dict):
