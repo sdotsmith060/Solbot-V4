@@ -3,6 +3,7 @@
 // V3 instruction has been independently verified on confirmed mainnet.
 const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('node:module'),{spawn}=require('node:child_process'),readline=require('node:readline');
 const {TAG,BUDGET,floorOutput,checkInstruction}=require('./publicnode-fixed-input-policy.cjs');
+const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
 const req=createRequire(path.resolve('bot/src/package.json'));
 const {Connection,Keypair,PublicKey,TransactionMessage,VersionedTransaction,ComputeBudgetProgram}=req('@solana/web3.js');
 const {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,ASSOCIATED_TOKEN_PROGRAM_ID,getAssociatedTokenAddressSync,createAssociatedTokenAccountIdempotentInstruction,unpackMint,unpackAccount}=req('@solana/spl-token');
@@ -31,6 +32,24 @@ async function main(){
   }});
  }
  const a=connection(url),b=connection(pub);
+ async function simulateExact(packet,commitment,slot,userAta){
+   const attempts=[],encoded=Buffer.from(packet.serialize()).toString('base64');
+   try{
+     const {provider,value}=await acquireSnapshot({
+       providers:['helius','publicnode'],attempts,hedgeMs:12,retryDelays:[100,300,650],attemptTimeoutMs:2000,
+       read:async(provider,signal)=>{
+         const endpoint=provider==='helius'?url:pub,method='simulateTransaction';
+         check([url,pub].includes(endpoint)&&allowed.has(method),'RAW_RPC_GUARD');counts[method]=(counts[method]||0)+1;
+         const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params:[encoded,{encoding:'base64',sigVerify:true,replaceRecentBlockhash:false,commitment,minContextSlot:slot,accounts:{encoding:'base64',addresses:[userAta.toBase58()]}}]}),signal:AbortSignal.any([signal,AbortSignal.timeout(1900)])});
+         check(response.ok,'HTTP_'+response.status);
+         const d=await response.json();if(d.error)throw Error(d.error.code===-32016?'MIN_CONTEXT_SLOT':'RPC_'+String(d.error.code).replace('-','NEG_'));
+         check(d.id===1&&d.result,'SIMULATION_RESPONSE_INVALID');return d.result;
+       },
+       validate:r=>{check(Number.isSafeInteger(r.context?.slot)&&r.context.slot>=slot&&r.value&&Object.hasOwn(r.value,'err'),'SIMULATION_CONTEXT_MISMATCH');check(r.value.err!=='BlockhashNotFound','SIMULATION_BLOCKHASH_NOT_FOUND');}
+     });
+     return {commitment,provider,attempts,...value};
+   }catch(e){return {commitment,attempts,unavailable:safe(e)};}
+ }
  check(await a.getGenesisHash()===GENESIS&&await b.getGenesisHash()===GENESIS,'WRONG_MAINNET');
  balanceBefore=await a.getBalance(owner.publicKey,'confirmed');check(balanceBefore>=12000000,'TEST_BALANCE_TOO_LOW');
  check(typeof PUMP_SDK.getBuyExactQuoteInV3InstructionRaw==='function'&&typeof getBuyV3TokenAmountFromQuoteAmount==='function','SDK_V3_NOT_AVAILABLE');
@@ -79,11 +98,11 @@ async function main(){
      const packet=new VersionedTransaction(new TransactionMessage({payerKey:owner.publicKey,recentBlockhash:hash.blockhash,instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:400000}),createAssociatedTokenAccountIdempotentInstruction(owner.publicKey,userAta,owner.publicKey,mint,program),ix]}).compileToV0Message());
      check(packet.message.header.numRequiredSignatures===1&&packet.message.staticAccountKeys[0].equals(owner.publicKey),'WRONG_PACKET_SIGNER');
      packet.sign([owner]);check(packet.serialize().length<=1232,'PACKET_TOO_LARGE');row.signed=true;row.constructionIncludingBlockhashMs=performance.now()-t;
-     const cfg={sigVerify:true,replaceRecentBlockhash:false,minContextSlot:snap.context.slot,accounts:{encoding:'base64',addresses:[userAta.toBase58()]}};
-     const sims=await Promise.all([a.simulateTransaction(packet,{...cfg,commitment:'processed'}),b.simulateTransaction(packet,{...cfg,commitment:'confirmed'})]);
-     row.simulations=sims.map((r,i)=>{
+     const sims=await Promise.all(['processed','confirmed'].map(commitment=>simulateExact(packet,commitment,snap.context.slot,userAta)));
+     row.simulations=sims.map(r=>{
+       if(r.unavailable)return {commitment:r.commitment,unavailable:r.unavailable,attempts:r.attempts};
        check(r.context.slot>=snap.context.slot,'SIMULATION_CONTEXT_MISMATCH');
-       const v=r.value,entry={commitment:i?'confirmed':'processed',slot:r.context.slot,error:v.err,anchorCodes:(v.logs||[]).filter(x=>x.includes('Error Code:')).map(x=>x.match(/Error Code: ([A-Za-z0-9_]+)/)?.[1]).filter(Boolean)};
+       const v=r.value,entry={commitment:r.commitment,provider:r.provider,slot:r.context.slot,error:v.err,attempts:r.attempts,anchorCodes:(v.logs||[]).filter(x=>x.includes('Error Code:')).map(x=>x.match(/Error Code: ([A-Za-z0-9_]+)/)?.[1]).filter(Boolean)};
        if(v.err===null){
          const z=v.accounts?.[0];check(z&&z.owner===program.toBase58()&&z.data?.[1]==='base64','SIMULATION_OUTPUT_MISSING');
          const acct=unpackAccount(userAta,{...z,owner:new PublicKey(z.owner),data:Buffer.from(z.data[0],'base64')},program);
@@ -92,11 +111,11 @@ async function main(){
        }
        return entry;
      });
-     row.status=row.simulations.every(x=>x.error===null)?'BOTH_SIMULATIONS_PASS':'PROGRAM_REJECTION';
+     row.status=row.simulations.some(x=>x.unavailable)?'SIMULATION_UNAVAILABLE':row.simulations.every(x=>x.error===null)?'BOTH_SIMULATIONS_PASS':'PROGRAM_REJECTION';
    }catch(err){row.status='ERROR';row.error=safe(err);}
    finally{console.log('COMPATIBILITY_ROW='+JSON.stringify(row));}
    // Stop immediately for an unrecognized deployed instruction or local integration fault.
-   if(row.status==='ERROR'||row.simulations?.some(x=>JSON.stringify(x.error).includes('"Custom":101')))break;
+   if(row.status==='ERROR'||row.status==='SIMULATION_UNAVAILABLE'||row.simulations?.some(x=>JSON.stringify(x.error??null).includes('"Custom":101')))break;
  }
  balanceAfter=await a.getBalance(owner.publicKey,'confirmed');
  const passed=rows.filter(r=>r.status==='BOTH_SIMULATIONS_PASS').length;

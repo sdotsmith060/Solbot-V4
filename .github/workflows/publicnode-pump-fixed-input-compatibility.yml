@@ -41,6 +41,7 @@ jobs:
           python -m pip install 'grpcio>=1.70,<2'
           python -m py_compile qa-home/qa/publicnode-fixed-input-proof.py
           node --check qa-home/qa/publicnode-fixed-input-compatibility.cjs
+          node qa-home/qa/publicnode-snapshot-independent.test.cjs
           node qa-home/qa/publicnode-fixed-input-policy.test.cjs
           mkdir -p results
           git -C bot rev-parse HEAD > results/source-commit.txt
