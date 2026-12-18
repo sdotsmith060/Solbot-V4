@@ -19,11 +19,14 @@ jobs:
       SESSION_DIR: '/tmp/site-free-tools-readonly-test'
       SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
       SESSION_AUTH_SECRET: 'no-spend-free-tools-test'
+      OWNER_TOKEN: 'no-spend-owner-test-only-000000000000'
+      OWNER_CONSOLE_PATH: 'qa-free-tools-owner-test'
+      FREE_TOOLS_STATE_MODE: 'memory'
     steps:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: d3b887d563583e4482d6cf4af953e8c795130dbd
+          ref: 5e76a36873e72f42b1425a9a89b768ff91575cad
           fetch-depth: 120
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -32,16 +35,16 @@ jobs:
       - name: Verify pinned source and exact file safety boundary
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d3b887d563583e4482d6cf4af953e8c795130dbd
+          test "$(git rev-parse HEAD)" = 5e76a36873e72f42b1425a9a89b768ff91575cad
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test -z "$(printenv HELIUS_API_KEY || true)"
           git diff --name-only 6323c73cb77965b1939dec1fe2821148bbdef00d HEAD | tee /tmp/changed-files.txt
-          git diff --name-only 7c36e21378ea947f43c420b3085c267014504e0f HEAD | tee /tmp/brick2-files.txt
-          diff -u <(printf '%s\n' app/dashboard/create-pool/page.tsx app/dashboard/create-token/page.tsx app/dashboard/launch/page.tsx app/dashboard/layout.tsx app/dashboard/pumpfun/page.tsx app/pump-fun-graduation-checker/page.tsx app/solana-token-checker/page.tsx app/solana-token-cost-calculator/page.tsx app/solana-token-metadata-checker/page.tsx components/marketing/FreeToolPage.tsx components/marketing/GuidePage.tsx components/marketing/LaunchCostCalculator.tsx components/marketing/TokenLookupClient.tsx lib/marketing/free-tool-guide-links.ts lib/marketing/launch-budget.ts lib/marketing/public-tool-content.ts lib/marketing/seo-targets.ts tests/e2e/free-seo-tools-live.spec.ts tests/e2e/free-seo-tools.spec.ts tests/unit/free-seo-tools.test.ts) /tmp/brick2-files.txt
+          git diff --name-only d3b887d563583e4482d6cf4af953e8c795130dbd HEAD | tee /tmp/brick2-files.txt
+          diff -u <(printf '%s\n' .env.example app/admin-console/page.tsx app/api/admin/free-tools-analytics/route.ts app/api/free-tools/events/route.ts app/api/free-tools/token/route.ts components/marketing/Footer.tsx components/marketing/FreeToolsAnalyticsPanel.tsx components/marketing/MarketingTraffic.tsx components/marketing/Shell.tsx components/marketing/TokenLookupClient.tsx deploy/secrets.env.example docs/FREE_TOOLS_PRODUCTION_HANDOFF_2026-12-17.md lib/marketing/free-tools/circuit.ts lib/marketing/free-tools/limit.ts lib/marketing/free-tools/lookup.ts lib/marketing/free-tools/metrics-schema.ts lib/marketing/free-tools/metrics.ts lib/marketing/free-tools/shared-cache.ts lib/marketing/free-tools/state.ts render.yaml scripts/check-free-tools-readiness.cjs tests/e2e/free-seo-tools.spec.ts tests/e2e/free-tools-production.spec.ts tests/unit/free-tools-production.test.ts tests/unit/free-tools-shared-redis.test.ts) /tmp/brick2-files.txt
           node <<'JS'
           const fs=require('node:fs');
-          const expected=new Set(["app/api/free-tools/token/route.ts","app/dashboard/create-pool/page.tsx","app/dashboard/create-token/page.tsx","app/dashboard/launch/page.tsx","app/dashboard/layout.tsx","app/dashboard/pumpfun/page.tsx","app/layout.tsx","app/page.tsx","app/pump-fun-graduation-checker/page.tsx","app/robots.ts","app/sitemap.ts","app/solana-token-checker/page.tsx","app/solana-token-cost-calculator/page.tsx","app/solana-token-metadata-checker/page.tsx","app/tools/page.tsx","components/marketing/FreeToolPage.tsx","components/marketing/FreeToolsSpotlight.tsx","components/marketing/GuidePage.tsx","components/marketing/LaunchCostCalculator.tsx","components/marketing/TokenLookupClient.tsx","components/marketing/ToolCard.tsx","lib/marketing/free-tool-guide-links.ts","lib/marketing/free-tools/core.ts","lib/marketing/free-tools/limit.ts","lib/marketing/free-tools/lookup.ts","lib/marketing/launch-budget.ts","lib/marketing/metadata.ts","lib/marketing/public-categories.ts","lib/marketing/public-tool-content.ts","lib/marketing/publication.ts","lib/marketing/seo-targets.ts","tests/e2e/free-seo-tools-live.spec.ts","tests/e2e/free-seo-tools.spec.ts","tests/unit/free-seo-tools.test.ts"]);
+          const expected=new Set([".env.example","app/admin-console/page.tsx","app/api/admin/free-tools-analytics/route.ts","app/api/free-tools/events/route.ts","app/api/free-tools/token/route.ts","app/dashboard/create-pool/page.tsx","app/dashboard/create-token/page.tsx","app/dashboard/launch/page.tsx","app/dashboard/layout.tsx","app/dashboard/pumpfun/page.tsx","app/layout.tsx","app/page.tsx","app/pump-fun-graduation-checker/page.tsx","app/robots.ts","app/sitemap.ts","app/solana-token-checker/page.tsx","app/solana-token-cost-calculator/page.tsx","app/solana-token-metadata-checker/page.tsx","app/tools/page.tsx","components/marketing/Footer.tsx","components/marketing/FreeToolPage.tsx","components/marketing/FreeToolsAnalyticsPanel.tsx","components/marketing/FreeToolsSpotlight.tsx","components/marketing/GuidePage.tsx","components/marketing/LaunchCostCalculator.tsx","components/marketing/MarketingTraffic.tsx","components/marketing/Shell.tsx","components/marketing/TokenLookupClient.tsx","components/marketing/ToolCard.tsx","deploy/secrets.env.example","docs/FREE_TOOLS_PRODUCTION_HANDOFF_2026-12-17.md","lib/marketing/free-tool-guide-links.ts","lib/marketing/free-tools/circuit.ts","lib/marketing/free-tools/core.ts","lib/marketing/free-tools/limit.ts","lib/marketing/free-tools/lookup.ts","lib/marketing/free-tools/metrics-schema.ts","lib/marketing/free-tools/metrics.ts","lib/marketing/free-tools/shared-cache.ts","lib/marketing/free-tools/state.ts","lib/marketing/launch-budget.ts","lib/marketing/metadata.ts","lib/marketing/public-categories.ts","lib/marketing/public-tool-content.ts","lib/marketing/publication.ts","lib/marketing/seo-targets.ts","render.yaml","scripts/check-free-tools-readiness.cjs","tests/e2e/free-seo-tools-live.spec.ts","tests/e2e/free-seo-tools.spec.ts","tests/e2e/free-tools-production.spec.ts","tests/unit/free-seo-tools.test.ts","tests/unit/free-tools-production.test.ts","tests/unit/free-tools-shared-redis.test.ts"]);
           const found=fs.readFileSync('/tmp/changed-files.txt','utf8').trim().split('\n').filter(Boolean);
           if(found.length!==expected.size || found.some(x=>!expected.has(x))){
             console.error('Unexpected code changes. Expected', [...expected], 'actual', found);
@@ -50,14 +53,17 @@ jobs:
           if(fs.existsSync('lib/marketing/publication.ts'))throw Error('Obsolete publication switch still exists');
           const metadata=fs.readFileSync('lib/marketing/metadata.ts','utf8');
           if(metadata.includes('MARKETING_PUBLICATION_APPROVED'))throw Error('Obsolete indexing gate in marketing metadata');
-          console.log('PASS: exactly 34 scoped public/marketing/test/dashboard UI changes; no changes to trading engine, signer, fee definitions or transaction API');
+          console.log('PASS: 54 total scoped files; exact incremental scope excludes all trading/dashboard execution APIs, engine, signer and fee definitions');
           JS
       - name: Install + unit regression tests + TypeScript + Next production build
         run: |
           set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
-          ./node_modules/.bin/jest --config jest.config.js tests/unit/free-seo-tools.test.ts tests/unit/launch-pricing.test.ts --runInBand
+          if ! command -v redis-server >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y redis-server; fi
+          redis-server --bind 127.0.0.1 --port 6391 --save "" --appendonly no --daemonize yes
+          test "$(redis-cli -p 6391 ping)" = PONG
+          FREE_TOOL_REDIS_TEST=true ./node_modules/.bin/jest --config jest.config.js tests/unit/free-seo-tools.test.ts tests/unit/launch-pricing.test.ts tests/unit/free-tools-production.test.ts tests/unit/free-tools-shared-redis.test.ts --runInBand
           ./node_modules/.bin/tsc --noEmit
           ./node_modules/.bin/next build
       - name: Install Chromium
@@ -75,7 +81,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:3105/ >/dev/null
           export TEST_BASE_URL=http://127.0.0.1:3105
-          FREE_TOOL_ACCEPTANCE_ARTIFACTS=free-tool-proof ./node_modules/.bin/playwright test tests/e2e/free-seo-tools.spec.ts tests/e2e/free-seo-tools-live.spec.ts --project=chromium --workers=1
+          FREE_TOOL_ACCEPTANCE_ARTIFACTS=free-tool-proof ./node_modules/.bin/playwright test tests/e2e/free-seo-tools.spec.ts tests/e2e/free-seo-tools-live.spec.ts tests/e2e/free-tools-production.spec.ts --project=chromium --workers=1
           curl --fail --silent --show-error --max-time 35 "http://127.0.0.1:3105/api/free-tools/token?mint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" >free-tool-proof/live-usdc.json
           node <<'JS'
           const f=require('./free-tool-proof/live-usdc.json');
@@ -149,7 +155,7 @@ jobs:
                 await page.goto(start+p,{waitUntil:'domcontentloaded',timeout:20000});
                 await page.screenshot({path:'free-tool-proof/'+(p==='/'?'homepage':'tools-directory')+'-desktop.png',fullPage:true,animations:'disabled'});
               }
-              const out={pinnedRevision:'d3b887d563583e4482d6cf4af953e8c795130dbd',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
+              const out={pinnedRevision:'5e76a36873e72f42b1425a9a89b768ff91575cad',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
               fs.writeFileSync('free-tool-proof/page-audit.json',JSON.stringify(out,null,2));
               console.log(JSON.stringify(out));
               if(issues.length)process.exitCode=1;
@@ -157,6 +163,70 @@ jobs:
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
           node free-tool-proof/verify-public-pages.cjs
+
+      - name: Two-instance shared state and bounded tool-only load test
+        run: |
+          set -euo pipefail
+          mkdir -p free-tool-proof
+          redis-cli -p 6391 FLUSHDB >/dev/null
+          mkdir -p /tmp/free-tool-redis-proxy
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout /tmp/free-tool-redis-proxy/key.pem -out /tmp/free-tool-redis-proxy/cert.pem -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' >/dev/null 2>&1
+          cat > /tmp/free-tool-redis-proxy/server.cjs <<'JS'
+          const https=require('node:https'),fs=require('node:fs'),{execFile}=require('node:child_process');
+          https.createServer({key:fs.readFileSync('/tmp/free-tool-redis-proxy/key.pem'),cert:fs.readFileSync('/tmp/free-tool-redis-proxy/cert.pem')},(req,res)=>{
+            const reply=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value))};
+            if(req.method!=='POST'||req.headers.authorization!=='Bearer qa-free-tools-state-only')return reply(403,{error:'denied'});
+            let body='';req.on('data',d=>{body+=d;if(body.length>200000)req.destroy()});
+            req.on('end',()=>{let args;try{args=JSON.parse(body);if(!Array.isArray(args)||!args.every(v=>['string','number'].includes(typeof v)))throw Error()}catch{return reply(400,{error:'invalid'})}
+              execFile('redis-cli',['-h','127.0.0.1','-p','6391','--json',...args.map(String)],{timeout:3000},(err,out)=>{if(err)return reply(503,{error:'test state unavailable'});try{reply(200,{result:JSON.parse(out.trim())})}catch{reply(503,{error:'test state unavailable'})}});
+            });
+          }).listen(6392,'127.0.0.1');
+          JS
+          node /tmp/free-tool-redis-proxy/server.cjs >free-tool-proof/shared-state-proxy.log 2>&1 &
+          proxy=$!
+          export NODE_EXTRA_CA_CERTS=/tmp/free-tool-redis-proxy/cert.pem
+          export FREE_TOOLS_STATE_MODE=shared
+          export FREE_TOOLS_STATE_REST_URL=https://127.0.0.1:6392
+          export FREE_TOOLS_STATE_REST_TOKEN=qa-free-tools-state-only
+          export FREE_TOOLS_RATE_LIMIT_SALT=qa-free-tools-salt-not-a-production-secret-00001
+          export FREE_TOOLS_REQUIRE_DEDICATED_RPC=true
+          ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3115 >free-tool-proof/shared-server-a.log 2>&1 &
+          a=$!
+          ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3116 >free-tool-proof/shared-server-b.log 2>&1 &
+          b=$!
+          trap 'kill "$proxy" "$a" "$b" 2>/dev/null || true' EXIT
+          for port in 3115 3116; do
+            for attempt in $(seq 1 30); do
+              if curl -fsS "http://127.0.0.1:$port/" >/dev/null; then break; fi
+              sleep 1
+            done
+            curl -fsS "http://127.0.0.1:$port/" >/dev/null
+          done
+          node <<'JS'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const a='http://127.0.0.1:3115',b='http://127.0.0.1:3116',mint='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',route='/api/free-tools/token?mint='+mint;
+          (async()=>{
+            const request=async(base)=>{const start=Date.now(),res=await fetch(base+route,{signal:AbortSignal.timeout(45000)});return {status:res.status,milliseconds:Date.now()-start,retryAfter:res.headers.get('retry-after'),body:await res.json()}};
+            const first=await request(a),second=await request(b);
+            assert.equal(first.status,200,JSON.stringify(first));assert.equal(second.status,200,JSON.stringify(second));assert.equal(first.body.mint,mint);assert.equal(second.body.checkedAt,first.body.checkedAt,'shared cache must preserve the original check time');
+            const cached=await Promise.all(Array.from({length:32},(_,i)=>request(i%2?a:b)));
+            assert.ok(cached.every(x=>x.status===200||x.status===429),JSON.stringify(cached.map(x=>x.status)));
+            const quota=[];
+            for(let i=0;i<26;i++){const x=await request(i%2?a:b);quota.push(x);if(x.status===429&&Number(x.retryAfter)>60)break}
+            assert.ok(quota.some(x=>x.status===429&&Number(x.retryAfter)>60),'shared per-client cap');
+            const pages=['/','/tools','/solana-token-cost-calculator','/dashboard/create-token','/dashboard/pumpfun','/dashboard/launchlab','/dashboard/create-pool?mode=pool','/dashboard/pumpswap'];
+            const statuses=await Promise.all(pages.map(async p=>({path:p,status:(await fetch(b+p,{signal:AbortSignal.timeout(20000)})).status})));
+            assert.ok(statuses.every(x=>x.status===200),JSON.stringify(statuses));
+            const proof={pinnedRevision:'5e76a36873e72f42b1425a9a89b768ff91575cad',sharedCacheTimestamp:first.body.checkedAt,coldMs:first.milliseconds,sharedHitMs:second.milliseconds,burst:cached.map(x=>x.status),quota:quota.map(x=>({status:x.status,retryAfter:x.retryAfter})),pages:statuses};
+            fs.writeFileSync('free-tool-proof/shared-load.json',JSON.stringify(proof,null,2));console.log(JSON.stringify(proof));
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+          kill "$proxy"
+          code=$(curl -sS -o free-tool-proof/shared-state-outage.json -w '%{http_code}' --max-time 12 "http://127.0.0.1:3115/api/free-tools/token?mint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")
+          test "$code" = 503
+          curl -fsS --max-time 12 http://127.0.0.1:3115/solana-token-cost-calculator >/dev/null
+          curl -fsS --max-time 12 http://127.0.0.1:3115/dashboard/pumpfun >/dev/null
+          echo 'PASS: shared state outage affects only public lookup admission; calculator and dashboard GET remain available. No trading requests submitted.'
       - name: Upload real browser + onchain evidence
         if: always()
         uses: actions/upload-artifact@v4
