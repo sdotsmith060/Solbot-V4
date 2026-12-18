@@ -1,0 +1,52 @@
+name: Raydium historical original creation and first-buyer audit - 115s no send
+on:
+  push:
+    branches: [qa/raydium-first-buy-profit-2026-12-18]
+    paths:
+      - '.github/workflows/raydium-historical-buyer-2026-12-18.yml'
+      - 'qa/raydium-historical-buyer-2026-12-18.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raydium-historical-first-buyer-qa
+  cancel-in-progress: true
+jobs:
+  historical-readonly:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      JITO_ENABLED: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify decoder arithmetic and actual Raydium ABI fixtures
+        run: |
+          set -euo pipefail
+          python -m pip install 'grpcio>=1.70,<2'
+          python -m py_compile qa-home/qa/raydium-first-buy-live-2026-12-18.py qa-home/qa/raydium-historical-buyer-2026-12-18.py
+          PUBLICNODE_TOKEN=offlinecheck python qa-home/qa/raydium-historical-buyer-2026-12-18.py --self-test
+          mkdir -p results
+          git -C qa-home rev-parse HEAD > results/qa-commit.txt
+      - name: Backfill real Raydium CPMM and AMM V4 creation and early swaps - bounded RPC
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          python -u qa-home/qa/raydium-historical-buyer-2026-12-18.py | tee results/historical-run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-historical-first-buyer-proof-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
