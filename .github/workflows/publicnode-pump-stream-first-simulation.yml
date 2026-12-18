@@ -2,7 +2,7 @@ name: PublicNode consolidated 100-event acceptance - no send
 on:
   workflow_dispatch:
   push:
-    branches: [qa/stream-consolidated-acceptance]
+    branches: [qa/stream-baseline-restored]
     paths:
       - '.github/workflows/publicnode-pump-stream-first-simulation.yml'
 permissions:
@@ -14,7 +14,7 @@ jobs:
   measure:
     environment: Test
     runs-on: ubuntu-24.04
-    timeout-minutes: 13
+    timeout-minutes: 18
     env:
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
@@ -49,16 +49,17 @@ jobs:
           node qa-home/qa/publicnode-snapshot-independent.test.cjs
           node qa-home/qa/publicnode-pump-stream-state.test.cjs
           node qa-home/qa/publicnode-pump-recovery-policy.test.cjs
+          node qa-home/qa/publicnode-processed-retry.test.cjs
           node qa-home/qa/publicnode-pump-acceptance.test.cjs
           node qa-home/qa/publicnode-pump-builder-patch.test.cjs bot/src/pumpCurveDirect.ts
           mkdir -p results
           git -C bot rev-parse HEAD > results/source-commit.txt
-      - name: One consolidated acceptance run (100 events; 8-minute collection ceiling)
+      - name: One consolidated acceptance run (two 50-event sessions; 12-minute collection ceiling)
         env:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
-        run: timeout --signal=TERM --kill-after=5s 600s node qa-home/qa/publicnode-pump-execution-pilot.cjs
+        run: timeout --signal=TERM --kill-after=5s 840s node qa-home/qa/publicnode-pump-execution-pilot.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

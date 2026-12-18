@@ -5,6 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('n
 const {spawn}=require('node:child_process'),readline=require('node:readline');
 const {performance}=require('node:perf_hooks');
 const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
+const {retryMissingProcessed}=require('./publicnode-processed-retry.cjs');
 const {readBounds,sameBounds,checkQuote,rejectionType,recoveryTrigger,refreshWithBackup}=require('./publicnode-pump-recovery-policy.cjs');
 const {streamEvidence,confirmedProof,confirmedCurveWriteProof}=require('./publicnode-pump-stream-state.cjs');
 const {evaluate,createWorkPool}=require('./publicnode-pump-acceptance.cjs');
@@ -27,7 +28,9 @@ const curveTag=crypto.createHash('sha256').update('account:BondingCurve').digest
 const pumpProgram=new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P');
 const mode='optimized';
 const limit=50;
-const collectionSeconds=480;
+const sessions=2,sessionLimit=25,collectionSeconds=360;
+checkSamplePolicy();
+function checkSamplePolicy(){if(sessions*sessionLimit!==limit)throw Error('INVALID_SAMPLE_POLICY');}
 const maxInFlight=4;
 const resultPath='results/pump-consolidated-acceptance.json';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -153,7 +156,7 @@ async function main(){
    check(tx.signatures[0]?.some(x=>x!==0),'SIGNATURE_MISSING');
    const bytes=tx.serialize();r.packetBytes=bytes.length;check(bytes.length<=1232,'PACKET_TOO_LARGE');return bytes;
  }
- async function simulate(bytes,commitment,slot,tag){
+ async function simulate(bytes,commitment,slot,tag,retryDelays=[50,150,350]){
    const packet=Buffer.from(bytes).toString('base64');
    const cfg={encoding:'base64',commitment,sigVerify:true,replaceRecentBlockhash:false,minContextSlot:slot};
    const attempts=[],start=performance.now();let result=null,provider=null;
@@ -162,7 +165,7 @@ async function main(){
    // Never choose a provider based on whether the trade passed.
    try{
      const winner=await acquireSnapshot({
-       providers:['helius','publicnode'],attempts,hedgeMs:12,retryDelays:[50,150,350],
+       providers:['helius','publicnode'],attempts,hedgeMs:12,retryDelays,
        read:async(p,signal)=>{
          const endpoint=p==='helius'?url:pub,method='simulateTransaction';
          check([url,pub].includes(endpoint)&&allowed.has(method),'RAW_RPC_GUARD');
@@ -341,6 +344,8 @@ async function main(){
          if(c.ok){target.confirmedSimulation=await simulate(packet,'confirmed',slot,tag+'_confirmed');target.arrivalToConfirmedSimulationMs=Date.now()-e.arrival_wall_ms;}
        });
        await Promise.all([processed,confirmedWork]);
+       await retryMissingProcessed(target,slot,()=>simulate(packet,'processed',slot,tag+'_processed_after_confirmed',[]));
+       if(target.processedSimulationRetry)target.arrivalToProcessedSimulationMs=Date.now()-e.arrival_wall_ms;
      }
      await both(bytes,Math.max(e.slot,r.snapshotSlot),'initial',r);
      if(auditPromise)await auditPromise;
@@ -381,47 +386,60 @@ async function main(){
    }catch(err){r.error=safe(err);}
    return r;
  }
- const child=spawn('python',['-u','qa-home/qa/publicnode-pump-execution-collector.py'],{cwd:root,env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,QA_SAMPLE_LIMIT:String(limit),QA_COLLECTION_SECONDS:String(collectionSeconds)},stdio:['pipe','pipe','pipe']});
- collectorInput=child.stdin;collectorInput.on('error',err=>fail('watermark',safe(err)));if(cache)publishWatermark(cache.slot);
- const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});
- child.stderr.on('data',()=>{});
- const pool=createWorkPool(maxInFlight);
- let collector=null,peakInFlight=0;
- try{
-   for await(const line of readline.createInterface({input:child.stdout,crlfDelay:Infinity})){
-     const e=JSON.parse(line);
-     if(e.kind==='collector_summary'){collector=e;continue;}
-     const {stream_curve,stream_newer_curve,...publicEvent}=e;
-     const row={event:publicEvent,queueMs:Date.now()-e.arrival_wall_ms,curveMatched:!!stream_curve};
-     rows.push(row);
-     const started=pool.start(async()=>{
-       try{
-         check(['launch','buy'].includes(e.kind)&&Number.isSafeInteger(e.slot)&&e.slot>0,'INVALID_EVENT');
-         check(new PublicKey(e.mint).toBase58()===e.mint,'INVALID_MINT');
-         if(row.queueMs>5000){row.skip='STALE_QUEUE';return;}
-         const confirmation=sourceConfirmed(e).catch(()=>({ok:false,ms:null}));
-         row.optimized=await optimized(e,confirmation);
-         row.source=await verify(row.event);
-         if(row.optimized?.path==='stream'&&!row.source?.mintProofVerified){
-           row.optimized.status='SOURCE_PROOF_REJECTED';row.optimized.error='CONFIRMED_MINT_PROOF_MISMATCH';
-         }else if(row.optimized?.path==='stream'&&row.optimized.streamStateKind==='same_bank_latest'){
-           const verifiedWrite=await verify(row.optimized.stateWrite,(w,tx)=>confirmedCurveWriteProof(w,tx,pumpProgram.toBase58()));
-           row.source.newerStateVerified=verifiedWrite.ok&&verifiedWrite.mintProofVerified;
-           if(!row.source.newerStateVerified){
-             row.optimized.status='NEWER_WRITE_PROOF_REJECTED';row.optimized.error='CONFIRMED_NEWER_CURVE_WRITE_MISMATCH';
+ let peakInFlight=0;
+ async function collectSession(session){
+   const child=spawn('python',['-u','qa-home/qa/publicnode-pump-execution-collector.py'],{cwd:root,env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,QA_SAMPLE_LIMIT:String(sessionLimit),QA_COLLECTION_SECONDS:String(collectionSeconds)},stdio:['pipe','pipe','pipe']});
+   collectorInput=child.stdin;collectorInput.on('error',err=>fail('watermark',safe(err)));if(cache)publishWatermark(cache.slot);
+   const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});
+   child.stderr.on('data',()=>{});
+   let collector=null;
+   const pool=createWorkPool(maxInFlight);
+   try{
+     for await(const line of readline.createInterface({input:child.stdout,crlfDelay:Infinity})){
+       const e=JSON.parse(line);
+       if(e.kind==='collector_summary'){collector=e;continue;}
+       const {stream_curve,stream_newer_curve,...publicEvent}=e;
+       const row={event:publicEvent,session,queueMs:Date.now()-e.arrival_wall_ms,curveMatched:!!stream_curve};
+       rows.push(row);
+       const started=pool.start(async()=>{
+         try{
+           check(['launch','buy'].includes(e.kind)&&Number.isSafeInteger(e.slot)&&e.slot>0,'INVALID_EVENT');
+           check(new PublicKey(e.mint).toBase58()===e.mint,'INVALID_MINT');
+           if(row.queueMs>5000){row.skip='STALE_QUEUE';return;}
+           const confirmation=sourceConfirmed(e).catch(()=>({ok:false,ms:null}));
+           row.optimized=await optimized(e,confirmation);
+           row.source=await verify(row.event);
+           if(row.optimized?.path==='stream'&&!row.source?.mintProofVerified){
+             row.optimized.status='SOURCE_PROOF_REJECTED';row.optimized.error='CONFIRMED_MINT_PROOF_MISMATCH';
+           }else if(row.optimized?.path==='stream'&&row.optimized.streamStateKind==='same_bank_latest'){
+             const verifiedWrite=await verify(row.optimized.stateWrite,(w,tx)=>confirmedCurveWriteProof(w,tx,pumpProgram.toBase58()));
+             row.source.newerStateVerified=verifiedWrite.ok&&verifiedWrite.mintProofVerified;
+             if(!row.source.newerStateVerified){
+               row.optimized.status='NEWER_WRITE_PROOF_REJECTED';row.optimized.error='CONFIRMED_NEWER_CURVE_WRITE_MISMATCH';
+             }
            }
-         }
-       }catch(err){row.error=safe(err);}
-       finally{console.log(JSON.stringify(row));}
-     },err=>{row.error=safe(err);console.log(JSON.stringify(row));});
-     if(!started){row.skip='QA_IN_FLIGHT_LIMIT';console.log(JSON.stringify(row));}
-     peakInFlight=Math.max(peakInFlight,pool.active);
+         }catch(err){row.error=safe(err);}
+         finally{console.log(JSON.stringify(row));}
+       },err=>{row.error=safe(err);console.log(JSON.stringify(row));});
+       if(!started){row.skip='QA_IN_FLIGHT_LIMIT';console.log(JSON.stringify(row));}
+       peakInFlight=Math.max(peakInFlight,pool.active);
+     }
+   }finally{
+     await pool.drain();
+     collectorInput=null;
    }
- }finally{
-   await pool.drain();
-   clearInterval(timer);
+   const code=await exit;
+   return {session,collector,code};
  }
- const code=await exit;
+ const sessionEvidence=[];
+ try{
+   for(let session=1;session<=sessions;session++){
+     const proof=await collectSession(session);
+     sessionEvidence.push(proof);console.log('COLLECTION_SESSION='+JSON.stringify(proof));
+   }
+ }finally{clearInterval(timer);}
+ const code=sessionEvidence.length===sessions&&sessionEvidence.every(s=>s.code===0)?0:1;
+ const collector={completed:sessionEvidence.length===sessions&&sessionEvidence.every(s=>s.collector?.completed===true),sessions:sessionEvidence};
  let balanceAfter=null;
  for(let i=0;i<3&&balanceAfter===null;i++){
    try{balanceAfter=await shared.getBalance(owner.publicKey,'confirmed');}
@@ -429,7 +447,7 @@ async function main(){
  }
  const gate=evaluate(rows,{limit,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0});
  const summary={...gate,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0,peakInFlight,cacheErrors,rpcCounts,rpcFailures,
-  notes:'100 sampled unique launch/buy events; no broadcasts. Initial signing and signing of the eventually executable packet are reported separately. Economic refusals are not executions; technical reliability does not override the original combined gate.'};
+  notes:'100 sampled unique launch/buy events across two independent watchlist sessions; no broadcasts. Initial signing and signing of the eventually executable packet are reported separately. Economic refusals are not executions; technical reliability does not override the original combined gate.'};
  save(summary);console.log('CONSOLIDATED_ACCEPTANCE='+JSON.stringify(summary));
  if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
   '## Consolidated no-send acceptance\n\nInitial signing: '+(gate.initialSpeedPassed?'PASS':'FAIL')+' · Technical: '+(gate.technicalPassed?'PASS':'FAIL')+' · Execution: '+(gate.executionPassed?'PASS':'FAIL')+' · Combined: '+(gate.combinedPassed?'PASS':'FAIL')+'\n\n'+

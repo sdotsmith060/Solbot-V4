@@ -1,0 +1,23 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {retryMissingProcessed}=require('./publicnode-processed-retry.cjs');
+(async()=>{
+ const lag={ok:false,slot:null,attempts:[{status:'rejected',reason:'MIN_CONTEXT_SLOT'}]};
+ const confirm={ok:true,slot:100};
+ const pass={ok:true,slot:101};
+ let n=0;
+ const retry=async()=>{n++;return pass};
+ const a={processedSimulation:lag,confirmedSimulation:confirm};
+ assert.equal(await retryMissingProcessed(a,100,retry),true);
+ assert.equal(a.processedSimulation,pass);assert.equal(a.processedSimulationBeforeRetry,lag);
+ const cases=[{processedSimulation:{ok:false,slot:100},confirmedSimulation:confirm},{processedSimulation:lag,confirmedSimulation:{slot:99}},{processedSimulation:{...lag,attempts:[{status:'rejected',reason:'TIMEOUT'}]},confirmedSimulation:confirm},{processedSimulation:lag,confirmedSimulation:null}];
+ for(const target of cases)assert.equal(await retryMissingProcessed(target,100,retry),false);
+ const b={processedSimulation:lag,confirmedSimulation:confirm};
+ assert.equal(await retryMissingProcessed(b,100,async()=>({ok:false,slot:null})),true);
+ assert.equal(b.processedSimulation,lag);assert.equal(n,1);
+ const rejected={ok:false,slot:100,error:{InstructionError:[1,{Custom:6002}]}};
+ const d={processedSimulation:lag,confirmedSimulation:confirm};
+ assert.equal(await retryMissingProcessed(d,100,async()=>rejected),true);
+ assert.equal(d.processedSimulation,rejected);
+ console.log('PASS: retry missing processed only, preserve in-context refusal, original attempts and min slot');
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -177,7 +177,7 @@ def newer_same_bank(exact,newest):
 
 async def main():
     limit=int(os.environ.get("QA_SAMPLE_LIMIT","50"));duration=int(os.environ.get("QA_COLLECTION_SECONDS","480"));spacing=3.0;wait_ns=100_000_000
-    if limit!=50 or duration!=480:raise SystemExit("Invalid consolidated acceptance sample policy")
+    if (limit,duration)!=(25,360):raise SystemExit("Invalid two-session acceptance sample policy")
     seen=set(); buyers=Counter(); watched=set(); counts=Counter(); chosen=set()
     watermark=Watermark();threading.Thread(target=update_watermark,args=(watermark,),daemon=True).start()
     writes=OrderedDict();latest=OrderedDict();pending={};cadence=CohortSpacing(spacing);started=time.monotonic();epoch=0
