@@ -6,7 +6,8 @@ import asyncio, datetime, json, os, pathlib, sys, time, urllib.request, urllib.e
 from collections import Counter
 
 PROGRAM={"CPMM":"CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C",
-         "AMM_V4":"675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"}
+         "AMM_V4":"675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
+         "LAUNCHLAB":"LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"}
 SOL="So11111111111111111111111111111111111111112"
 ALPHABET="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 OUT=pathlib.Path("results");OUT.mkdir(exist_ok=True)
@@ -83,6 +84,17 @@ def find_creation(tx,pool):
                 return {"status":"VERIFIED","venue":v,"baseMint":(token0,token1)[1-i],
                         "baseVault":(vault0,vault1)[1-i],"solVault":(vault0,vault1)[i]}
             except (IndexError,TypeError):continue
+        if v=="LAUNCHLAB" and raw[:8] in (bytes([175,175,109,31,13,152,155,237]),bytes([67,153,175,39,218,16,38,32]),bytes([37,190,126,222,44,154,171,17])):
+            try:
+                if keys[ac[5]]!=pool:continue
+                token0,token1=keys[ac[6]],keys[ac[7]]
+                vault0,vault1=keys[ac[8]],keys[ac[9]]
+                if SOL not in (token0,token1):return {"status":"NON_SOL"}
+                i=0 if token0==SOL else 1
+                return {"status":"VERIFIED","venue":"LAUNCHLAB","baseMint":(token0,token1)[1-i],
+                        "baseVault":(vault0,vault1)[1-i],"solVault":(vault0,vault1)[i],
+                        "creationVariant":raw[:8].hex()}
+            except (IndexError,TypeError):continue
     return {"status":"NOT_CREATION"}
 def vault_balances(tx,base_vault,sol_vault):
     keys,_=keys_and_ix(tx)
@@ -141,7 +153,7 @@ def main():
         ordered=list(reversed([x for x in signatures if x.get("err") is None]))
         e["historySize"]=len(ordered);e["historyTruncatedPotentially"]=len(signatures)>=250
         candidate=ordered[0]
-        older=rpc("getTransaction",[candidate["signature"],{"encoding":"json","commitment":"confirmed","maxSupportedTransactionVersion":0}])
+        older=rpc("getTransaction",[candidate["signature"],{"encoding":"json","commitment":"confirmed","maxSupportedTransactionVersion":1}])
         if not isinstance(older,dict):
             COUNT["earliest_tx_not_readable"]+=1;record("UNREADABLE_CREATION_CANDIDATE",{"pool":pool,"sig":candidate["signature"],"slot":candidate.get("slot")});evidence.append(e);continue
         lay=find_creation(older,pool)
@@ -156,7 +168,7 @@ def main():
         first=[]
         for s in ordered[1:8]:
             if elapsed()>CUTOFF or RPCCALLS>=MAX_RPC:break
-            full=rpc("getTransaction",[s["signature"],{"encoding":"json","commitment":"confirmed","maxSupportedTransactionVersion":0}])
+            full=rpc("getTransaction",[s["signature"],{"encoding":"json","commitment":"confirmed","maxSupportedTransactionVersion":1}])
             if not isinstance(full,dict):
                 COUNT["unreadable_following_tx"]+=1
                 continue
@@ -174,7 +186,7 @@ def main():
              "verifiedCreation":COUNT["pool_creations_verified"],"rpcRequests":RPCCALLS,
              "counts":dict(COUNT),"signed":False,"broadcast":False,"solSpent":0,
              "realizedProfitProven":False,"actualFirstBuyRankProven":False,
-             "note":"DEX index is an external candidate finder, not onchain proof; only transactions verified against Raydium CPMM IDL count as verified. Historical signature reverse order not transaction position; explicit missing evidence."}
+             "note":"DEX index is candidate discovery, not proof; CPMM and LaunchLab onchain creation instructions are checked against their distinct official IDLs. AMM V4 not claimed verified until its own decoder passes. History reverse order does not prove same-slot buyer rank. Missing evidence explicit."}
     report={"summary":summary,"pools":evidence}
     (OUT/"raydium-indexed-first-buyer.json").write_text(json.dumps(report,indent=2))
     record("FINAL_REPORT",summary)
