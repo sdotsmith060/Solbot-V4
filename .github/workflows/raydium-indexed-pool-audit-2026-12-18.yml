@@ -1,0 +1,51 @@
+name: Raydium recent indexed pools - verify chain creation and earliest swaps - 70s
+on:
+  push:
+    branches: [qa/raydium-first-buy-profit-2026-12-18]
+    paths:
+      - '.github/workflows/raydium-indexed-pool-audit-2026-12-18.yml'
+      - 'qa/raydium-indexed-pool-audit-2026-12-18.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raydium-indexed-onchain-70s
+  cancel-in-progress: true
+jobs:
+  read-only-index-and-chain:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      JITO_ENABLED: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static compilation and onchain layout check
+        run: |
+          set -euo pipefail
+          python -m py_compile qa-home/qa/raydium-indexed-pool-audit-2026-12-18.py
+          PUBLICNODE_TOKEN=offlinecheck python qa-home/qa/raydium-indexed-pool-audit-2026-12-18.py --self-test
+          mkdir -p results
+          git -C qa-home rev-parse HEAD > results/qa-commit.txt
+      - name: Verify indexed latest Raydium pool creations and earliest trades with public chain RPC - no spend
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          python -u qa-home/qa/raydium-indexed-pool-audit-2026-12-18.py | tee results/chain-audit.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-indexed-pool-chain-proof-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
