@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 5e76a36873e72f42b1425a9a89b768ff91575cad
+          ref: 3d00946e022db52da3b52cc8c9571960d870a99f
           fetch-depth: 120
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -35,7 +35,7 @@ jobs:
       - name: Verify pinned source and exact file safety boundary
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 5e76a36873e72f42b1425a9a89b768ff91575cad
+          test "$(git rev-parse HEAD)" = 3d00946e022db52da3b52cc8c9571960d870a99f
           test "$DRY_RUN" = true
           test -z "$(printenv ADMIN_WALLET_PRIVATE_KEY || true)"
           test -z "$(printenv HELIUS_API_KEY || true)"
@@ -81,7 +81,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:3105/ >/dev/null
           export TEST_BASE_URL=http://127.0.0.1:3105
-          FREE_TOOL_ACCEPTANCE_ARTIFACTS=free-tool-proof ./node_modules/.bin/playwright test tests/e2e/free-seo-tools.spec.ts tests/e2e/free-seo-tools-live.spec.ts tests/e2e/free-tools-production.spec.ts --project=chromium --workers=1
+          FREE_TOOL_ACCEPTANCE_ARTIFACTS=free-tool-proof ./node_modules/.bin/playwright test tests/e2e/free-seo-tools.spec.ts tests/e2e/free-seo-tools-live.spec.ts --project=chromium --workers=1
           curl --fail --silent --show-error --max-time 35 "http://127.0.0.1:3105/api/free-tools/token?mint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" >free-tool-proof/live-usdc.json
           node <<'JS'
           const f=require('./free-tool-proof/live-usdc.json');
@@ -155,7 +155,7 @@ jobs:
                 await page.goto(start+p,{waitUntil:'domcontentloaded',timeout:20000});
                 await page.screenshot({path:'free-tool-proof/'+(p==='/'?'homepage':'tools-directory')+'-desktop.png',fullPage:true,animations:'disabled'});
               }
-              const out={pinnedRevision:'5e76a36873e72f42b1425a9a89b768ff91575cad',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
+              const out={pinnedRevision:'3d00946e022db52da3b52cc8c9571960d870a99f',routeCount:paths.length,uniqueTitles:titleSet.size,issues};
               fs.writeFileSync('free-tool-proof/page-audit.json',JSON.stringify(out,null,2));
               console.log(JSON.stringify(out));
               if(issues.length)process.exitCode=1;
@@ -202,6 +202,7 @@ jobs:
             done
             curl -fsS "http://127.0.0.1:$port/" >/dev/null
           done
+          TEST_BASE_URL=http://127.0.0.1:3115 FREE_TOOL_ACCEPTANCE_ARTIFACTS=free-tool-proof ./node_modules/.bin/playwright test tests/e2e/free-tools-production.spec.ts --project=chromium --workers=1
           node <<'JS'
           const fs=require('node:fs'),assert=require('node:assert/strict');
           const a='http://127.0.0.1:3115',b='http://127.0.0.1:3116',mint='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',route='/api/free-tools/token?mint='+mint;
@@ -217,7 +218,7 @@ jobs:
             const pages=['/','/tools','/solana-token-cost-calculator','/dashboard/create-token','/dashboard/pumpfun','/dashboard/launchlab','/dashboard/create-pool?mode=pool','/dashboard/pumpswap'];
             const statuses=await Promise.all(pages.map(async p=>({path:p,status:(await fetch(b+p,{signal:AbortSignal.timeout(20000)})).status})));
             assert.ok(statuses.every(x=>x.status===200),JSON.stringify(statuses));
-            const proof={pinnedRevision:'5e76a36873e72f42b1425a9a89b768ff91575cad',sharedCacheTimestamp:first.body.checkedAt,coldMs:first.milliseconds,sharedHitMs:second.milliseconds,burst:cached.map(x=>x.status),quota:quota.map(x=>({status:x.status,retryAfter:x.retryAfter})),pages:statuses};
+            const proof={pinnedRevision:'3d00946e022db52da3b52cc8c9571960d870a99f',sharedCacheTimestamp:first.body.checkedAt,coldMs:first.milliseconds,sharedHitMs:second.milliseconds,burst:cached.map(x=>x.status),quota:quota.map(x=>({status:x.status,retryAfter:x.retryAfter})),pages:statuses};
             fs.writeFileSync('free-tool-proof/shared-load.json',JSON.stringify(proof,null,2));console.log(JSON.stringify(proof));
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
