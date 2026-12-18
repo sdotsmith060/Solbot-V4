@@ -1,0 +1,22 @@
+name: Cancel overlong PumpSwap test 50378885147
+on:
+  push:
+    branches: [qa/pumpswap-50-market-paper-2026-12-18]
+    paths:
+      - '.github/workflows/cancel-overlong-pumpswap-2026-12-18.yml'
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cancel-overlong-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Cancel only the overlong read-only run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "/repos/$GH_REPO/actions/runs/50378885147/cancel"
+          echo "Requested cancellation of GitHub Actions run 50378885147"
