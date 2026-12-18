@@ -1,0 +1,43 @@
+name: Helius vs PublicNode - bounded early feed comparison (read only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [qa/early-feed-comparison]
+    paths:
+      - '.github/workflows/helius-publicnode-feed-comparison.yml'
+permissions:
+  contents: read
+concurrency:
+  group: early-feed-comparison
+  cancel-in-progress: false
+jobs:
+  compare:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline test and dependencies
+        run: |
+          set -euo pipefail
+          python qa/helius-publicnode-feed-comparison-test.py
+          python -m pip install 'grpcio>=1.70,<2' 'websockets>=14,<17'
+      - name: Compare live mainnet feeds for at most 30 seconds
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: timeout 40s python -u qa/helius-publicnode-feed-comparison.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: helius-publicnode-feed-comparison
+          path: results/
+          retention-days: 7
