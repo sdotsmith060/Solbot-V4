@@ -1,0 +1,52 @@
+name: PumpSwap 50 genuinely new pools extended evidence - no send
+on:
+  push:
+    branches: [qa/pumpswap-50-market-paper-2026-12-18]
+    paths:
+      - '.github/workflows/pumpswap-new-pool-extended-2026-12-18.yml'
+      - 'qa/pumpswap-new-pool-extended-2026-12-18.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pumpswap-new-pool-extended-dec18
+  cancel-in-progress: false
+jobs:
+  extended-real-launch-observation:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 190
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      JITO_ENABLED: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate source and sample policy offline
+        run: |
+          set -euo pipefail
+          python -m pip install 'grpcio>=1.70,<2'
+          python -m py_compile qa-home/qa/pumpswap-50-market-paper-2026-12-18.py qa-home/qa/pumpswap-new-pool-extended-2026-12-18.py
+          PUBLICNODE_TOKEN=offlinecheck python qa-home/qa/pumpswap-new-pool-extended-2026-12-18.py --self-test
+          mkdir -p results
+          git -C qa-home rev-parse HEAD > results/qa-commit.txt
+      - name: Collect 50 genuinely new non-Mayhem PumpSwap pools - READ ONLY
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          python -u qa-home/qa/pumpswap-new-pool-extended-2026-12-18.py | tee results/extended-run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pumpswap-extended-new-50-evidence-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
