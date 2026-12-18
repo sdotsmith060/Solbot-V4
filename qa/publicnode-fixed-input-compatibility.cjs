@@ -32,6 +32,27 @@ async function main(){
   }});
  }
  const a=connection(url),b=connection(pub);
+ async function confirmedSource(e){
+   const attempts=[];
+   for(let round=0;round<4;round++){
+     const responses=await Promise.all([['helius',url],['publicnode',pub]].map(async([provider,endpoint])=>{
+       try{
+         check([url,pub].includes(endpoint)&&allowed.has('getTransaction'),'RAW_RPC_GUARD');
+         counts.getTransaction=(counts.getTransaction||0)+1;
+         const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTransaction',params:[e.signature,{commitment:'confirmed',encoding:'json',maxSupportedTransactionVersion:1}]}),signal:AbortSignal.timeout(2000)});
+         check(response.ok,'HTTP_'+response.status);
+         const d=await response.json();if(d.error)throw Error('RPC_'+String(d.error.code).replace('-','NEG_'));
+         const tx=d.result;
+         if(!tx){attempts.push({provider,round,status:'NOT_VISIBLE'});return null;}
+         if(tx.slot!==e.slot||tx.meta?.err!==null||!tx.transaction?.signatures?.includes(e.signature)){attempts.push({provider,round,status:'SOURCE_MISMATCH'});return null;}
+         attempts.push({provider,round,status:'CONFIRMED'});return {provider,tx};
+       }catch(err){attempts.push({provider,round,status:safe(err)});return null;}
+     }));
+     const winner=responses.find(Boolean);if(winner)return {...winner,attempts};
+     if(round<3)await sleep([300,500,1000][round]);
+   }
+   return {attempts};
+ }
  async function simulateExact(packet,commitment,slot,userAta){
    const attempts=[],encoded=Buffer.from(packet.serialize()).toString('base64');
    try{
@@ -63,13 +84,12 @@ async function main(){
  for(const e of events){
    const row={source:e,sourceVerified:false};rows.push(row);
    try{
-     let source=null;
-     for(let i=0;i<3&&!source;i++){try{source=await b.getTransaction(e.signature,{commitment:'confirmed',maxSupportedTransactionVersion:0});}catch{}if(!source)await sleep(250*(i+1));}
-     check(source&&source.slot===e.slot&&source.meta?.err===null,'SOURCE_NOT_CONFIRMED');
-     const msg=source.transaction.message,keys=msg.getAccountKeys({accountKeysFromLookups:source.meta.loadedAddresses});
-     const sourceMatch=msg.compiledInstructions.find(ix=>{
-       const d=Buffer.from(ix.data),k=ix.accountKeyIndexes;
-       return keys.get(ix.programIdIndex)?.equals(PUMP)&&d.subarray(0,8).toString('hex')===TAG&&k.length>=17&&keys.get(k[1])?.toBase58()===e.mint&&keys.get(k[2])?.equals(SOL)&&keys.get(k[5])?.toBase58()===e.curve&&keys.get(k[3])?.toBase58()===e.token_program&&keys.get(k[13])?.toBase58()===e.buyback&&d.readBigUInt64LE(8).toString()===e.source_spend&&d.readBigUInt64LE(16).toString()===e.source_min_out;
+     const source=await confirmedSource(e);row.sourceAttempts=source.attempts;row.sourceProvider=source.provider;
+     if(!source.tx){row.status='SOURCE_NOT_CONFIRMED';continue;}
+     const tx=source.tx,msg=tx.transaction.message,keys=[...msg.accountKeys,...(tx.meta.loadedAddresses?.writable||[]),...(tx.meta.loadedAddresses?.readonly||[])];
+     const sourceMatch=msg.instructions.find(ix=>{
+       const d=Buffer.from(bs58.decode(ix.data)),k=ix.accounts;
+       return keys[ix.programIdIndex]===PUMP.toBase58()&&d.length>=24&&d.subarray(0,8).toString('hex')===TAG&&k.length>=17&&keys[k[1]]===e.mint&&keys[k[2]]===SOL.toBase58()&&keys[k[5]]===e.curve&&keys[k[3]]===e.token_program&&keys[k[13]]===e.buyback&&d.readBigUInt64LE(8).toString()===e.source_spend&&d.readBigUInt64LE(16).toString()===e.source_min_out;
      });
      check(sourceMatch,'SOURCE_INSTRUCTION_MISMATCH');row.sourceVerified=true;
      const mint=new PublicKey(e.mint),curve=bondingCurvePda(mint),program=new PublicKey(e.token_program);
