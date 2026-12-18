@@ -1,0 +1,44 @@
+name: Raydium CPMM real first-buyer block-order and entry-cost audit - 30s
+on:
+  push:
+    branches: [qa/raydium-first-buy-profit-2026-12-18]
+    paths:
+      - '.github/workflows/raydium-cpmm-first-buyer-case-2026-12-18.yml'
+      - 'qa/raydium-cpmm-first-buyer-case-2026-12-18.py'
+permissions:
+  contents: read
+jobs:
+  finalized-case:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile read-only targeted trade case
+        run: |
+          set -euo pipefail
+          python -m py_compile qa-home/qa/raydium-cpmm-first-buyer-case-2026-12-18.py
+          mkdir -p results
+      - name: Fetch real Raydium pool creation and seven earliest swaps by transaction signature
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          python -u qa-home/qa/raydium-cpmm-first-buyer-case-2026-12-18.py | tee results/cpmm-case.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-cpmm-real-first-buyer-case-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
