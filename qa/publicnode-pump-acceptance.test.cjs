@@ -41,3 +41,12 @@ assert.equal(outcome(latest).verified,false);
 latest.source.newerStateVerified=true;assert.equal(outcome(latest).verified,true);
 latest.source.mintProofVerified=false;assert.equal(outcome(latest).verified,false);
 console.log('PASS newer write proof is mandatory in addition to original mint proof');
+
+const fixedInput=sample(0);fixedInput.optimized.initialQuotedTokens='10001';
+fixedInput.optimized.signedBudget={tag:'38fc74089edfc95f',cap:'1000000',tokens:'9901',kind:'fixed_input'};
+fixedInput.optimized.budgetIntent={...fixedInput.optimized.signedBudget};
+assert.equal(outcome(fixedInput,true).verified,true);
+assert.equal(outcome(sample(0),true).verified,false);
+fixedInput.optimized.signedBudget.tokens='9900';assert.equal(outcome(fixedInput,true).verified,false);
+fixedInput.optimized.signedBudget.tokens='9901';fixedInput.optimized.signedBudget.cap='1000001';assert.equal(outcome(fixedInput,true).verified,false);
+console.log('PASS fixed-budget gate requires exact compiled spend and ceil-rounded original output floor');

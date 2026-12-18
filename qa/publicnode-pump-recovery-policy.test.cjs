@@ -13,7 +13,7 @@ const price=sim(6002,'TooMuchSolRequired'),creator=sim(2006,'ConstraintSeeds','c
  for(const q of [1142287n,1495844n,1041344n,2072764n])assert.throws(()=>checkQuote(bounds,q),/RECOVERY_PRICE_CAP_EXCEEDED/);console.log('PASS all four previous over-cap quote observations would be refused');
  checkQuote(bounds,1009998n);checkQuote(bounds,999999n);assert.throws(()=>checkQuote(bounds,0n));console.log('PASS accepts only positive quotes within original cap');
  assert.throws(()=>readBounds(data(1n,1n,'38fc74089edfc95f')),/RECOVERY_UNSUPPORTED_TRADE/);console.log('PASS refuses interpreting exact-input instruction as exact-token buy');
- assert.equal(recoveryTrigger(price,pass),'price_cap');assert.equal(recoveryTrigger(creator,price),'creator_change');console.log('PASS specific recoverable rejection classification');
+ assert.equal(recoveryTrigger(price,pass),'price_cap');assert.equal(recoveryTrigger(sim(6042,'BuySlippageBelowMinTokensOut'),pass),'min_output');assert.equal(recoveryTrigger(sim(6042,'WrongError'),pass),null);assert.equal(recoveryTrigger(creator,price),'creator_change');console.log('PASS specific recoverable rejection classification');
  assert.equal(recoveryTrigger(unavailable,pass),null);assert.equal(recoveryTrigger(other,price),null);assert.equal(recoveryTrigger(pass,pass),null);assert.equal(rejectionType(unavailable),'unavailable');console.log('PASS no economic retry for RPC-only or unrelated errors');
  const errors=[],record=(p,e)=>errors.push(p+':'+e.message);
  const good=await refreshWithBackup(async()=>{throw Error('CACHE_BLOCKHASH_INVALID')},async()=>({slot:123}),record);assert.deepEqual(good,{slot:123});assert.deepEqual(errors,['primary:CACHE_BLOCKHASH_INVALID']);console.log('PASS validated cache failover');

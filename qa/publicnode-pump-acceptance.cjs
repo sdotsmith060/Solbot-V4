@@ -7,11 +7,18 @@ function dist(values) {
   const q=p=>a[Math.ceil(a.length*p)-1];
   return {n:a.length,min:a[0],p50:q(.5),p95:q(.95),p99:q(.99),max:a.at(-1)};
 }
+const {minOutput,SPEND,EXACT}=require('./publicnode-pump-fixed-budget.cjs');
 const timely=(v,ms)=>Number.isFinite(v)&&v>=0&&v<ms;
-function outcome(row){
+function outcome(row,requireFixedInput=false){
   const o=row.optimized||{}, source=row.source||{};
   const signed=timely(o.arrivalToSignedMs,Infinity);
-  const verified=signed&&source.ok===true&&o.snapshotValidated===true&&(
+  let fixedIntentVerified=!requireFixedInput;
+  if(requireFixedInput){
+    try{const b=o.signedBudget,expected=o.budgetIntent;
+      fixedIntentVerified=b?.kind==='fixed_input'&&b.tag===EXACT&&BigInt(b.cap)===SPEND&&BigInt(b.tokens)===minOutput(o.initialQuotedTokens)&&b.tag===expected?.tag&&b.cap===expected?.cap&&b.tokens===expected?.tokens;
+    }catch{fixedIntentVerified=false}
+  }
+  const verified=signed&&fixedIntentVerified&&source.ok===true&&o.snapshotValidated===true&&(
     o.path==='rpc_fallback'||(o.path==='stream'&&source.mintProofVerified===true&&o.mintDescriptorAudited===true&&o.idempotentAtaVerified===true&&(o.streamStateKind!=='same_bank_latest'||source.newerStateVerified===true)));
   const first=verified&&o.status==='SIMULATION_PASS'&&o.initialStatus==='SIMULATION_PASS'&&o.processedSimulation?.ok===true&&o.confirmedSimulation?.ok===true;
   const r=o.recovery;
@@ -20,13 +27,13 @@ function outcome(row){
   const recovered=verified&&o.status==='SIMULATION_PASS'&&o.initialStatus!=='SIMULATION_PASS'&&r?.status==='SIMULATION_PASS'&&fixed&&r.processedSimulation?.ok===true&&r.confirmedSimulation?.ok===true&&timely(r.signedAtMs,Infinity)&&r.signedAtMs>=o.arrivalToSignedMs;
   let price=false;
   if(verified&&!first&&!recovered&&r?.status==='SAFE_PRICE_REFUSAL'&&r.error==='RECOVERY_PRICE_CAP_EXCEEDED'&&o.processedSimulation?.slot!=null&&o.confirmedSimulation?.slot!=null&&bounds){
-    try{price=BigInt(bounds.cap)>0n&&BigInt(bounds.tokens)>0n&&BigInt(r.freshQuoteLamports)>BigInt(bounds.cap)&&Number.isSafeInteger(r.auditSlot)&&r.auditSlot>=row.event.slot}catch{}
+    try{price=BigInt(bounds.cap)>0n&&BigInt(bounds.tokens)>0n&&BigInt(r.freshQuoteLamports)>BigInt(bounds.cap)&&(!requireFixedInput||(bounds.kind==='fixed_input'&&BigInt(r.freshQuoteTokens)<BigInt(bounds.tokens)))&&Number.isSafeInteger(r.auditSlot)&&r.auditSlot>=row.event.slot}catch{}
   }
   const executable=Boolean(first||recovered);
   return {signed,verified,first:Boolean(first),recovered:Boolean(recovered),executable,price,technical:Boolean(executable||price),initialMs:signed?o.arrivalToSignedMs:null,executableMs:first?o.arrivalToSignedMs:recovered?r.signedAtMs:null};
 }
-function evaluate(rows,{limit=50,collector,collectorExitCode,balanceBefore,balanceAfter,broadcasts}={}){
-  const all=rows.map(row=>({row,...outcome(row)}));
+function evaluate(rows,{limit=50,collector,collectorExitCode,balanceBefore,balanceAfter,broadcasts,requireFixedInput=false}={}){
+  const all=rows.map(row=>({row,...outcome(row,requireFixedInput)}));
   const count=2*limit,required=Math.ceil(count*.99);
   const unique=new Set(rows.map(r=>JSON.stringify([r.event.signature,r.event.curve,r.event.slot]))).size;
   const reports={};

@@ -1,4 +1,4 @@
-name: PublicNode consolidated 100-event acceptance - no send
+name: PublicNode fixed-budget 100-event acceptance - no send
 on:
   workflow_dispatch:
   push:
@@ -50,10 +50,11 @@ jobs:
           node qa-home/qa/publicnode-pump-stream-state.test.cjs
           node qa-home/qa/publicnode-pump-recovery-policy.test.cjs
           node qa-home/qa/publicnode-pump-acceptance.test.cjs
+          node qa-home/qa/publicnode-pump-fixed-budget.test.cjs
           node qa-home/qa/publicnode-pump-builder-patch.test.cjs bot/src/pumpCurveDirect.ts
           mkdir -p results
           git -C bot rev-parse HEAD > results/source-commit.txt
-      - name: Corrected cohort and same-bank acceptance (100 events; 8-minute collection ceiling)
+      - name: Fixed-budget minimum-output acceptance (100 events; 8-minute collection ceiling)
         env:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}

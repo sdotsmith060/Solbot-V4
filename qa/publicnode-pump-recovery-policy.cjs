@@ -22,6 +22,7 @@ function rejectionType(sim){
  if(!sim||sim.slot==null)return 'unavailable';
  const code=sim.error?.InstructionError?.[1]?.Custom;
  if(code===6002&&sim.anchorErrors?.some(x=>x.number===6002&&x.code==='TooMuchSolRequired'))return 'price_cap';
+ if(code===6042&&sim.anchorErrors?.some(x=>x.number===6042&&x.code==='BuySlippageBelowMinTokensOut'))return 'min_output';
  if(code===2006&&sim.anchorErrors?.some(x=>x.number===2006&&x.account==='creator_vault'&&x.code==='ConstraintSeeds'))return 'creator_change';
  return 'other';
 }
@@ -29,6 +30,7 @@ function recoveryTrigger(processed,confirmed){
  const types=[rejectionType(processed),rejectionType(confirmed)];
  if(types.includes('other'))return null;
  if(types.includes('creator_change'))return 'creator_change';
+ if(types.includes('min_output'))return 'min_output';
  if(types.includes('price_cap'))return 'price_cap';
  return null;
 }

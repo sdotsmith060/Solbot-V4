@@ -5,7 +5,8 @@ const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('n
 const {spawn}=require('node:child_process'),readline=require('node:readline');
 const {performance}=require('node:perf_hooks');
 const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
-const {readBounds,sameBounds,checkQuote,rejectionType,recoveryTrigger,refreshWithBackup}=require('./publicnode-pump-recovery-policy.cjs');
+const {sameBounds,rejectionType,recoveryTrigger,refreshWithBackup}=require('./publicnode-pump-recovery-policy.cjs');
+const {rewriteLegacyBuy,readFixedBudgetBounds}=require('./publicnode-pump-fixed-budget.cjs');
 const {streamEvidence,confirmedProof,confirmedCurveWriteProof}=require('./publicnode-pump-stream-state.cjs');
 const {evaluate,createWorkPool}=require('./publicnode-pump-acceptance.cjs');
 const {patchStreamBuilder}=require('./publicnode-pump-builder-patch.cjs');
@@ -15,7 +16,7 @@ process.env.TS_NODE_PROJECT=path.join(src,'tsconfig.json');
 req('ts-node/register/transpile-only');
 const {Connection,Keypair,PublicKey}=req('@solana/web3.js');
 const {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,ASSOCIATED_TOKEN_PROGRAM_ID,getAssociatedTokenAddressSync,unpackMint,unpackAccount}=req('@solana/spl-token');
-const {OnlinePumpSdk,PUMP_SDK,bondingCurvePda,getBuySolAmountFromTokenAmount}=req('@pump-fun/pump-sdk');
+const {OnlinePumpSdk,PUMP_SDK,bondingCurvePda,getBuySolAmountFromTokenAmount,getBuyTokenAmountFromSolAmount}=req('@pump-fun/pump-sdk');
 const BN=req('bn.js');
 const SOL_MINT=new PublicKey('So11111111111111111111111111111111111111112');
 const EXPECTED='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
@@ -147,6 +148,21 @@ async function main(){
  if(mode!=='baseline'){await refresh();check(cache,'CACHE_WARMUP_FAILED');}
  const timer=mode==='baseline'?null:setInterval(()=>{void refresh()},3000);
  const intent=e=>({direction:'buy',amount:0.001,mint:e.mint,user:owner.publicKey,slippageFraction:0.01,priorityFeeSol:0});
+ function fixedInputRewrite(target,prior=null){
+   return (ix,budget,tokens)=>{
+     const rewritten=rewriteLegacyBuy(ix,budget,tokens,prior);
+     target.budgetIntent=rewritten.bounds;target.initialQuotedTokens=rewritten.quotedTokens;
+     return rewritten.data;
+   };
+ }
+ function encodedBudget(tx,target){
+   const trades=tx.message.compiledInstructions.filter(i=>tx.message.staticAccountKeys[i.programIdIndex].equals(pumpProgram));
+   check(trades.length===1,'FIXED_BUDGET_TRADE_COUNT');
+   const bounds=readFixedBudgetBounds(trades[0].data);
+   sameBounds(bounds,target.budgetIntent);
+   target.signedBudget=bounds;
+   return bounds;
+ }
  function sign(tx,r){
    check(tx.message.header.numRequiredSignatures===1&&tx.message.staticAccountKeys[0].equals(owner.publicKey),'SIGNER_POLICY');
    const t=performance.now();tx.sign([owner]);r.signMs=elapsed(t);
@@ -282,7 +298,7 @@ async function main(){
      if(evidence){
        const program=new PublicKey(evidence.proof.program);
        const userAta=getAssociatedTokenAddressSync(mint,owner.publicKey,false,program);
-       snap={mintDescriptor:{program,decimals:evidence.proof.decimals},curveInfo:{owner:pumpProgram,lamports:evidence.lamports,executable:false,data:evidence.data},userAta,associatedUserAccountInfo:null,global:w.global,feeConfig:w.feeConfig,blockhash:w.blockhash};
+       snap={mintDescriptor:{program,decimals:evidence.proof.decimals},curveInfo:{owner:pumpProgram,lamports:evidence.lamports,executable:false,data:evidence.data},userAta,associatedUserAccountInfo:null,global:w.global,feeConfig:w.feeConfig,blockhash:w.blockhash,fixedInputRewrite:fixedInputRewrite(r)};
        // Null is only an instruction-generation hint; the explicit idempotent
        // create below is required regardless of actual account existence.
        try{
@@ -302,11 +318,11 @@ async function main(){
        r.path='rpc_fallback';
        const stateStarted=performance.now(),b=await audit();
        r.stateFetchMs=elapsed(stateStarted);r.snapshotSlot=b.slot;r.snapshotValidated=true;
-       snap={...b,global:w.global,feeConfig:w.feeConfig,blockhash:w.blockhash};
+       snap={...b,global:w.global,feeConfig:w.feeConfig,blockhash:w.blockhash,fixedInputRewrite:fixedInputRewrite(r)};
        buildStarted=performance.now();tx=await fastBuilder(noRpc,intent(e),snap);
      }
      r.localBuildMs=elapsed(buildStarted);
-     const bytes=sign(tx,r);r.localBuildAndSignMs=elapsed(buildStarted);
+     const budgetBounds=encodedBudget(tx,r);const bytes=sign(tx,r);r.localBuildAndSignMs=elapsed(buildStarted);
      r.pathToSignedMs=elapsed(t);r.arrivalToSignedMs=Date.now()-e.arrival_wall_ms;
      // Do not time the asynchronous audit as local signing. A stream candidate
      // never counts as successful without this independent audit and exact
@@ -322,14 +338,9 @@ async function main(){
            const before=PUMP_SDK.decodeBondingCurve(snap.curveInfo),after=PUMP_SDK.decodeBondingCurve(b.curveInfo);
            const fields=['virtualTokenReserves','virtualSolReserves','virtualQuoteReserves','realTokenReserves','tokenTotalSupply'];
            r.curveAudit={creatorChanged:before.creator?.toBase58()!==after.creator?.toBase58(),completeChanged:before.complete!==after.complete,changedFields:fields.filter(k=>String(before[k])!==String(after[k]))};
-           const ix=tx.message.compiledInstructions.find(i=>tx.message.staticAccountKeys[i.programIdIndex].equals(pumpProgram));
-           const data=Buffer.from(ix.data),tag=data.subarray(0,8).toString('hex');
-           if(['66063d1201daebea','b817ee6167c5d33d','07051dc4f5176550'].includes(tag)&&data.length>=24){
-             const tokens=data.readBigUInt64LE(8),cap=data.readBigUInt64LE(16);
-             const quote=getBuySolAmountFromTokenAmount({global:w.global,feeConfig:w.feeConfig,mintSupply:after.tokenTotalSupply,bondingCurve:after,quoteMint:SOL_MINT,amount:new BN(tokens.toString())});
-             const atAudit=BigInt(quote.toString());
-             r.signedQuoteAudit={instructionTag:tag,requestedTokens:tokens.toString(),maxSpendLamports:cap.toString(),auditQuoteLamports:atAudit.toString(),auditQuoteExceedsCap:atAudit>cap};
-           }else r.signedQuoteAudit={instructionTag:tag,quoteComparison:'UNSUPPORTED_TAG'};
+           const quote=getBuySolAmountFromTokenAmount({global:w.global,feeConfig:w.feeConfig,mintSupply:after.tokenTotalSupply,bondingCurve:after,quoteMint:SOL_MINT,amount:new BN(budgetBounds.tokens)});
+           const output=getBuyTokenAmountFromSolAmount({global:w.global,feeConfig:w.feeConfig,mintSupply:after.tokenTotalSupply,bondingCurve:after,quoteMint:SOL_MINT,amount:new BN(budgetBounds.cap)});
+           r.signedQuoteAudit={instructionTag:budgetBounds.tag,minTokensOut:budgetBounds.tokens,spendLamports:budgetBounds.cap,auditQuoteLamports:quote.toString(),auditQuoteTokens:output.toString(),auditQuoteBelowMin:BigInt(output.toString())<BigInt(budgetBounds.tokens)};
          }catch(err){r.quoteAuditError=safe(err);}
          return true;
        }).catch(err=>{r.auditError=safe(err);return false;});
@@ -349,13 +360,13 @@ async function main(){
      r.initialOutcomes={processed:rejectionType(r.processedSimulation),confirmed:rejectionType(r.confirmedSimulation)};
      const trigger=recoveryTrigger(r.processedSimulation,r.confirmedSimulation);
      // One fresh-state recovery, never an RPC retry that shops for a successful
-     // execution. Exact original token amount AND cap remain unchanged.
+     // execution. Exact original minimum output AND spend remain unchanged.
      if(r.status!=='SIMULATION_PASS'&&trigger&&r.snapshotValidated&&(r.path!=='stream'||r.mintDescriptorAudited)){
        const recovery=r.recovery={trigger,status:'FAILED'};
        try{
          check(Date.now()-e.arrival_wall_ms<=2000,'RECOVERY_SIGNAL_EXPIRED');
          const ix=tx.message.compiledInstructions.find(i=>tx.message.staticAccountKeys[i.programIdIndex].equals(pumpProgram));
-         const bounds=readBounds(ix.data);recovery.originalBounds=bounds;
+         const bounds=readFixedBudgetBounds(ix.data);sameBounds(bounds,budgetBounds);recovery.originalBounds=bounds;
          const minSlot=Math.max(e.slot,r.auditSlot||0,r.snapshotSlot||0,r.processedSimulation?.slot||0,r.confirmedSimulation?.slot||0);
          const b=await audit(minSlot,recovery);
          const freshCache=cache;
@@ -366,11 +377,17 @@ async function main(){
          const fresh=PUMP_SDK.decodeBondingCurve(b.curveInfo);
          check(!fresh.complete,'RECOVERY_CURVE_COMPLETE');
          const quote=getBuySolAmountFromTokenAmount({global:freshCache.global,feeConfig:freshCache.feeConfig,mintSupply:fresh.tokenTotalSupply,bondingCurve:fresh,quoteMint:SOL_MINT,amount:new BN(bounds.tokens)});
-         recovery.freshQuoteLamports=quote.toString();checkQuote(bounds,quote.toString());
+         const output=getBuyTokenAmountFromSolAmount({global:freshCache.global,feeConfig:freshCache.feeConfig,mintSupply:fresh.tokenTotalSupply,bondingCurve:fresh,quoteMint:SOL_MINT,amount:new BN(bounds.cap)});
+         recovery.freshQuoteLamports=quote.toString();recovery.freshQuoteTokens=output.toString();
+         if(BigInt(output.toString())<BigInt(bounds.tokens)){
+           // Count a protected refusal only when both SDK quote directions agree.
+           check(BigInt(quote.toString())>BigInt(bounds.cap),'RECOVERY_QUOTE_ROUNDING_MISMATCH');
+           throw Error('RECOVERY_PRICE_CAP_EXCEEDED');
+         }
+         check(BigInt(quote.toString())<=BigInt(bounds.cap),'RECOVERY_QUOTE_ROUNDING_MISMATCH');
          check(Date.now()-e.arrival_wall_ms<=2000,'RECOVERY_SIGNAL_EXPIRED');
-         const recovered=await fastBuilder(noRpc,intent(e),{...b,global:freshCache.global,feeConfig:freshCache.feeConfig,blockhash:freshCache.blockhash,fixedBuy:bounds});
-         const trade=recovered.message.compiledInstructions.find(i=>recovered.message.staticAccountKeys[i.programIdIndex].equals(pumpProgram));
-         const recoveredBounds=readBounds(trade.data);sameBounds(bounds,recoveredBounds);recovery.recoveredBounds=recoveredBounds;
+         const recovered=await fastBuilder(noRpc,intent(e),{...b,global:freshCache.global,feeConfig:freshCache.feeConfig,blockhash:freshCache.blockhash,fixedInputRewrite:fixedInputRewrite(recovery,bounds),fixedInputRecovery:true});
+         const recoveredBounds=encodedBudget(recovered,recovery);sameBounds(bounds,recoveredBounds);recovery.recoveredBounds=recoveredBounds;
          check(Date.now()-e.arrival_wall_ms<=2000,'RECOVERY_SIGNAL_EXPIRED');
          const packet=sign(recovered,recovery);recovery.signedAtMs=Date.now()-e.arrival_wall_ms;
          await both(packet,b.slot,'recovery',recovery);
@@ -427,9 +444,10 @@ async function main(){
    try{balanceAfter=await shared.getBalance(owner.publicKey,'confirmed');}
    catch(err){fail('balance_after',safe(err));await sleep(300*(i+1));}
  }
- const gate=evaluate(rows,{limit,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0});
+ const gate=evaluate(rows,{limit,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0,requireFixedInput:true});
  const summary={...gate,collector,collectorExitCode:code,balanceBefore,balanceAfter,broadcasts:0,peakInFlight,cacheErrors,rpcCounts,rpcFailures,
-  notes:'100 sampled unique launch/buy events; no broadcasts. Initial signing and signing of the eventually executable packet are reported separately. Economic refusals are not executions; technical reliability does not override the original combined gate.'};
+  intentPolicy:{mode:'fixed_input',spendLamports:1000000,minOutputSlippageBps:100},
+  notes:'100 sampled unique launch/buy events; fixed-input exact signed simulations; no broadcasts. Initial signing and signing of the eventually executable packet are reported separately. Economic refusals are not executions; technical reliability does not override the original combined gate.'};
  save(summary);console.log('CONSOLIDATED_ACCEPTANCE='+JSON.stringify(summary));
  if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
   '## Consolidated no-send acceptance\n\nInitial signing: '+(gate.initialSpeedPassed?'PASS':'FAIL')+' · Technical: '+(gate.technicalPassed?'PASS':'FAIL')+' · Execution: '+(gate.executionPassed?'PASS':'FAIL')+' · Combined: '+(gate.combinedPassed?'PASS':'FAIL')+'\n\n'+
