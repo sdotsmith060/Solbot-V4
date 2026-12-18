@@ -1,4 +1,4 @@
-name: Helius vs PublicNode - bounded early feed comparison (read only)
+name: Helius standard logs vs PublicNode - bounded fallback comparison (read only)
 on:
   workflow_dispatch:
   push:
@@ -32,12 +32,13 @@ jobs:
           python -m pip install 'grpcio>=1.70,<2' 'websockets>=14,<17'
       - name: Compare live mainnet feeds for at most 30 seconds
         env:
+          HEL_FEED_MODE: logs
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
         run: timeout 40s python -u qa/helius-publicnode-feed-comparison.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: helius-publicnode-feed-comparison
+          name: helius-publicnode-processed-fallback
           path: results/
           retention-days: 7

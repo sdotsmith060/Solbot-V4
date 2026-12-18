@@ -4,6 +4,7 @@ s=importlib.util.spec_from_file_location("test_target",p);m=importlib.util.modul
 class Tests(unittest.TestCase):
     def test_url(self):
         self.assertEqual(m.helius_ws_url("https://mainnet.helius-rpc.com/?api-key=mock"),"wss://beta.helius-rpc.com/?api-key=mock")
+        self.assertEqual(m.helius_ws_url("https://mainnet.helius-rpc.com/?api-key=mock","logs"),"wss://mainnet.helius-rpc.com/?api-key=mock")
         for x in ["https://evil.test/?api-key=mock","http://mainnet.helius-rpc.com/?api-key=mock","https://mainnet.helius-rpc.com/?api-key=a&api-key=b"]:
             with self.assertRaises(ValueError):m.helius_ws_url(x)
     def test_prefix(self):

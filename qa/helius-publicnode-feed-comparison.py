@@ -13,14 +13,15 @@ MESSAGE_CAP=5000
 MIN_LAUNCHES=8
 PROGRAM="6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 
-def helius_ws_url(rpc):
+def helius_ws_url(rpc,mode="preprocessed"):
     parsed=urllib.parse.urlsplit(rpc)
     if parsed.scheme!="https" or parsed.hostname!="mainnet.helius-rpc.com" or parsed.username or parsed.password:
         raise ValueError("Existing Helius mainnet URL required")
     key=urllib.parse.parse_qs(parsed.query).get("api-key",[])
     if len(key)!=1 or not key[0]:
         raise ValueError("Existing Helius API key required")
-    return "wss://beta.helius-rpc.com/?"+urllib.parse.urlencode({"api-key":key[0]})
+    host="beta.helius-rpc.com" if mode=="preprocessed" else "mainnet.helius-rpc.com"
+    return "wss://"+host+"/?"+urllib.parse.urlencode({"api-key":key[0]})
 
 def prefix(raw):
     if not isinstance(raw,bytes) or len(raw)<=73 or raw[0]!=1:
@@ -31,7 +32,7 @@ def prefix(raw):
         return None
     return (signature,slot)
 
-def combine(early,launches,ready,ended,status,counts,b58):
+def combine(early,launches,ready,ended,status,counts,b58,mode="preprocessed",helius_bytes=0):
     # Common observation interval only. Trim boundaries to reduce cross-feed
     # handshake or disconnect artifacts. No clock sync between providers needed.
     start=max(ready.values())+0.5 if len(ready)==2 else float("inf")
@@ -55,16 +56,16 @@ def combine(early,launches,ready,ended,status,counts,b58):
     elif coverage>=.9 and median>=5 and sum(v>0 for v in lead)/len(lead)>=.8:
         verdict="EARLIER_SIGNAL_OBSERVED"
     else:verdict="NO_CLEAR_EARLIER_SIGNAL"
-    return {"summary":{"verdict":verdict,"durationCapSeconds":DURATION,
+    return {"summary":{"verdict":verdict,"heliusMode":mode,"durationCapSeconds":DURATION,
             "clientMessageCap":MESSAGE_CAP,"commonObservationSeconds":round(max(0,end-start),3) if len(ready)==2 and len(ended)==2 else 0,
             "streamStatus":status,"messageCounts":counts,"processedLaunches":len(rows),
             "matchedLaunches":len(lead),"coveragePct":round(100*coverage,2) if coverage is not None else None,
             "heliusEarlier":sum(v>0 for v in lead),"publicnodeEarlier":sum(v<0 for v in lead),
             "ties":sum(v==0 for v in lead),"medianHeliusLeadMs":round(median,3) if median is not None else None,
             "minHeliusLeadMs":min(lead) if lead else None,"maxHeliusLeadMs":max(lead) if lead else None,
-            "estimatedHeliusCreditsForClientReceivedFrames":round(counts.get("helius",0)*.1,1),
+            "heliusReceivedPayloadBytes":helius_bytes,"estimatedHeliusCreditsForClientReceivedFrames":round(counts.get("helius",0)*.1,1) if mode=="preprocessed" else round(helius_bytes/1e6*20,1),
             "actualBotRankProven":False,"broadcasts":0,
-            "note":"Same 64-byte transaction signature and slot, successful Pump create_v2 in the processed feed, same runner monotonic clock. Pre-execution frames contain no execution result. Client frame estimate excludes possible provider buffering/billing differences. No signer, wallet, or swap."},"rows":rows}
+            "note":"Same 64-byte transaction signature and slot, successful Pump create_v2 in the PublicNode processed feed, same runner monotonic clock. "+("Pre-execution frames contain no execution result." if mode=="preprocessed" else "Helius standard processed logs supply signature and execution status, not full transaction/account data; faster log arrival is not proof of usable launch readiness.")+" Client estimate excludes possible provider buffering/billing differences. No signer, wallet, or swap."},"rows":rows}
 
 async def run():
     import grpc
@@ -73,15 +74,19 @@ async def run():
     cpath=pathlib.Path(__file__).with_name("publicnode-launch-adaptive-collector.py")
     spec=importlib.util.spec_from_file_location("collector",cpath)
     c=importlib.util.module_from_spec(spec);spec.loader.exec_module(c)
-    url=helius_ws_url(os.environ.get("RPC_URL_2",""))
+    mode=os.environ.get("HEL_FEED_MODE","preprocessed")
+    if mode not in ("logs","preprocessed"):raise ValueError("Unsupported mode")
+    url=helius_ws_url(os.environ.get("RPC_URL_2",""),mode)
+    received_bytes=0
     ready={};ended={};status={};counts={"helius":0,"publicnode":0}
     early={};launches={};stop=asyncio.Event()
-    loop=asyncio.get_running_loop()
     def now():return time.monotonic()
     async def helius():
+        nonlocal received_bytes
         try:
             async with connect(url,open_timeout=7,close_timeout=1,ping_interval=None,max_size=1024*1024,max_queue=16) as ws:
-                await ws.send(json.dumps({"jsonrpc":"2.0","id":1,"method":"preprocessedSubscribe","params":{"accountInclude":[PROGRAM]}}))
+                request={"jsonrpc":"2.0","id":1,"method":"preprocessedSubscribe","params":{"accountInclude":[PROGRAM]}} if mode=="preprocessed" else {"jsonrpc":"2.0","id":1,"method":"logsSubscribe","params":[{"mentions":[PROGRAM]},{"commitment":"processed"}]}
+                await ws.send(json.dumps(request))
                 async with asyncio.timeout(6):
                     while "helius" not in ready:
                         msg=await ws.recv()
@@ -97,13 +102,23 @@ async def run():
                         else:
                             counts["helius"]+=1
                             if counts["helius"]>=MESSAGE_CAP:return
-                while counts["helius"]<MESSAGE_CAP:
+                while counts["helius"]<MESSAGE_CAP and received_bytes<12_000_000:
                     msg=await ws.recv();t=now()
-                    if isinstance(msg,bytes):
+                    received_bytes+=len(msg) if isinstance(msg,bytes) else len(msg.encode())
+                    if mode=="preprocessed" and isinstance(msg,bytes):
                         counts["helius"]+=1
                         key=prefix(msg)
                         if key:early.setdefault(key,t)
-                status["helius"]={"status":"message_cap"}
+                    elif mode=="logs" and isinstance(msg,str):
+                        d=json.loads(msg)
+                        if d.get("method")!="logsNotification":continue
+                        counts["helius"]+=1
+                        result=d.get("params",{}).get("result",{})
+                        value=result.get("value",{});slot=result.get("context",{}).get("slot")
+                        if value.get("err","unknown") is not None or not isinstance(slot,int):continue
+                        sig=c.b58decode(value["signature"])
+                        if len(sig)==64:early.setdefault((sig,slot),t)
+                status["helius"]={"status":"message_or_byte_cap"}
         except InvalidStatus as e:status["helius"]={"status":"http_rejected","httpCode":getattr(e.response,"status_code",None)}
         except ConnectionClosed as e:status["helius"]={"status":"closed","closeCode":getattr(e.rcvd,"code",None)}
         except asyncio.CancelledError:status.setdefault("helius",{"status":"window_ended"});raise
@@ -142,7 +157,7 @@ async def run():
         for t in tasks:
             if not t.done():t.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
-    out=combine(early,launches,ready,ended,status,counts,c.b58)
+    out=combine(early,launches,ready,ended,status,counts,c.b58,mode,received_bytes)
     pathlib.Path("results").mkdir(exist_ok=True)
     pathlib.Path("results/helius-publicnode-feed-comparison.json").write_text(json.dumps(out,indent=2))
     print("FEED_COMPARISON="+json.dumps(out["summary"]))
