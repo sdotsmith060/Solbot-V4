@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/raydium-cpmm-detector-short-smoke.yml'
+      - 'qa/raydium-cpmm-live-signal-2026-12-18.py'
+      - 'qa/publicnode-launch-adaptive-collector.py'
   workflow_dispatch:
 permissions:
   contents: read
