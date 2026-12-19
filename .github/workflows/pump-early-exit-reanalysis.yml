@@ -1,0 +1,34 @@
+name: Read-only Pump early-exit reanalysis
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths: ['.github/workflows/pump-early-exit-reanalysis.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse the completed 25-launch cohort
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p results
+          gh run download 50520933778 -R sdotsmith060/Solbot-V4 -n pump-profitability-cohort -D results
+          test -s results/launches.ndjson
+      - name: Price early exit and published fees from finalized trades
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: |
+          python -m py_compile qa/pump-profit-cohort.py
+          PYTHONUNBUFFERED=1 python qa/pump-profit-cohort.py results/launches.ndjson
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pump-early-exit-cohort
+          path: results/pump-profit-cohort.json
+          retention-days: 7
