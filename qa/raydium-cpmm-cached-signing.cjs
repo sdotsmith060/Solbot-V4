@@ -31,7 +31,7 @@ check(signer.publicKey.toBase58()==='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ib
 const OWNER=signer.publicKey, PROGRAM=new PublicKey('CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C');
 const AUTH=getPdaPoolAuthority(PROGRAM).publicKey;
 const WSOL=getAssociatedTokenAddressSync(NATIVE_MINT,OWNER,false,TOKEN_PROGRAM_ID);
-const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 let blocked=0,seq=0;const counts={},attempts=[];
 const allow=new Set(['getGenesisHash','getMultipleAccounts','getLatestBlockhash','isBlockhashValid','simulateTransaction','getFeeForMessage']);
 const deny=()=>{blocked++;throw Error('QA_NO_BROADCAST_GUARD')};
