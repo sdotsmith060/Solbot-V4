@@ -1,0 +1,86 @@
+name: Read-only Pump trade postmortem
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths: ['.github/workflows/pump-postmortem-50516296053.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 4
+    steps:
+      - name: Read receipts, curve history and current market
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,os,struct,time,urllib.request
+          from datetime import datetime,timezone
+          mint='E5axXCGF5rzVVq8s4v2taANG2vFjRskzF7g3j7XMpump'
+          curve='xhiKZ9HDW7C6KPSmqacBaSo3EhtjEkaBFWXfvE9DfDW'
+          buy='3YBSE9P7ZZbhxDVLrTXVEWoPB8x9Ettx4TXJVHY2wQ7TXeQQYdXiVypehAwPQuxQt2eegjRTPQ7TPViushFmWeHm'
+          sell='3RNK2oGpimYTft9SzWVaCTT3YcHiJcVNuHbbKPaHLt7muLJqeeDZQLAugbbxwpuCwm736PTkB4hTZMqux9K8pcsy'
+          amount=14613306247
+          def get(url,data=None):
+              req=urllib.request.Request(url,json.dumps(data).encode() if data else None,{'Content-Type':'application/json','User-Agent':'curl/8.0'})
+              with urllib.request.urlopen(req,timeout=12) as r:return json.load(r)
+          def rpc(m,p):
+              x=get(os.environ['RPC_URL_2'],dict(jsonrpc='2.0',id=1,method=m,params=p))
+              if 'error' in x:raise ValueError(str(x['error'].get('code')))
+              return x['result']
+          def stamp(t):return datetime.fromtimestamp(t,timezone.utc).isoformat()
+          def show(k,x):print(k,json.dumps(x),flush=True)
+          def rawmint(s):
+              n=0
+              for c in s:n=n*58+'123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'.index(c)
+              return n.to_bytes(32,'big')
+          tag=hashlib.sha256(b'event:TradeEvent').digest()[:8]; raw=rawmint(mint)
+          def trades(row):
+              result=[]
+              if row['meta']['err']:return result
+              for l in row['meta']['logMessages'] or []:
+                  if not l.startswith('Program data: '):continue
+                  try:b=base64.b64decode(l[14:])
+                  except ValueError:continue
+                  if len(b)<129 or b[:8]!=tag or b[8:40]!=raw:continue
+                  sol,tok=struct.unpack_from('<QQ',b,40)
+                  ts,vs,vt=struct.unpack_from('<qQQ',b,89)
+                  if sol and tok and vs and vt:result.append(dict(ts=ts,sol=sol,tok=tok,buy=bool(b[56]),vs=vs,vt=vt,slot=row['slot']))
+              return result
+          cfg=dict(commitment='finalized',encoding='json',maxSupportedTransactionVersion=127)
+          a,z=[rpc('getTransaction',[s,cfg]) for s in [buy,sell]]
+          for name,t in [('BUY',a),('SELL',z)]:
+              show(name,dict(time=t['blockTime'],slot=t['slot'],delta=t['meta']['postBalances'][0]-t['meta']['preBalances'][0],fee=t['meta']['fee'],events=trades(t)))
+          start=a['blockTime'];now=int(time.time());show('CHECKED',stamp(now))
+          def external():
+              for source,url in [('DEX','https://api.dexscreener.com/token-pairs/v1/solana/'+mint),('PUMP','https://frontend-api-v3.pump.fun/coins/'+mint)]:
+                  try:
+                      x=get(url)
+                      if source=='DEX':show(source,[{k:p.get(k) for k in ('dexId','baseToken','priceNative','priceUsd','volume','liquidity','txns','url')} for p in x[:3]])
+                      else:show(source,{k:x.get(k) for k in ['name','symbol','complete','usd_market_cap','last_trade_timestamp']})
+                  except Exception as e:show(source,type(e).__name__)
+          external()
+          acc=rpc('getAccountInfo',[curve,{'encoding':'base64','commitment':'finalized'}]);b=base64.b64decode(acc['value']['data'][0]);vt,vs,rt,rs,supply=struct.unpack_from('<QQQQQ',b,8)
+          def out(vs,vt):return amount*vs//(vt+amount)
+          show('CURVE',dict(slot=acc['context']['slot'],complete=bool(b[48]),virtualSol=vs,virtualToken=vt,realSol=rs,rawGrossExit=out(vs,vt)))
+          latest=rpc('getSignaturesForAddress',[curve,{'limit':5,'commitment':'finalized'}]);show('RECENT',[(i['slot'],i['blockTime'],i['err'] is None) for i in latest])
+          rows=[];cursor=None
+          for _ in range(8):
+              opts=dict(cfg,transactionDetails='full',sortOrder='asc',limit=100,filters={'slot':{'gte':483482502}})
+              if cursor:opts['paginationToken']=cursor
+              page=rpc('getTransactionsForAddress',[curve,opts]);rows.extend(page['data']);cursor=page.get('paginationToken')
+              if not cursor or (rows and rows[-1]['blockTime']>start+300):break
+          events=[e for r in rows for e in trades(r)]
+          show('HISTORY',dict(rows=len(rows),events=len(events),first=events[:1],last=events[-1:],hasMore=bool(cursor)))
+          if not events:quit()
+          for sec in (5,15,30,60,120,300):
+              target=start+sec
+              if target>now or (cursor and rows[-1]['blockTime']<target):continue
+              es=[e for e in events if e['ts']<=target]
+              if es:
+                  ee=es[-1];show('HORIZON',dict(sec=sec,age=target-ee['ts'],gross=out(ee['vs'],ee['vt']),buys=sum(i['buy'] for i in es),sells=sum(not i['buy'] for i in es)))
+          after=[e for e in events if z['slot']<=e['slot'] and e['ts']<=start+300]
+          if after:show('BEST_GROSS_FIRST_5MIN',max(out(e['vs'],e['vt']) for e in after))
+          PY
