@@ -110,9 +110,9 @@ async function discover(){
 }
 async function prepare(){
  const active=await discover(),allKeys=new Set();
- const sdk=await swap.getSDK();await sdk.account.fetchWalletTokenAccounts();
+ const sdk=await swap.getSDK();await sdk.account.fetchWalletTokenAccounts();await conn.getAccountInfo(signer.publicKey);const commonKeys=new Set(keys);
  for(const pool of [...new Set([...active.slice(0,6),...poolList])]){
-  keys=new Set();
+  keys=new Set(commonKeys);
   try{
    const id=new PublicKey(pool),a=await conn.getAccountInfo(id);check(a?.owner.toBase58()===PROGRAM,'POOL_OWNER');
    const p=PoolInfoLayout.decode(a.data),mints=[p.mintA,p.mintB];check(mints.some(m=>m.equals(NATIVE_MINT)),'NOT_SOL');
@@ -179,7 +179,7 @@ function pump(){
 async function main(){
  await prepare();const graph=path.join(out,'clmm-graph.json');fs.writeFileSync(graph,JSON.stringify({keys:[...keys],pools:[...seed.keys()]}));
  const env={PATH:process.env.PATH,PUBLICNODE_TOKEN:process.env.PUBLICNODE_TOKEN,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',PYTHONUNBUFFERED:'1'};
- child=spawn('python3',[path.join(__dirname,'raydium_clmm_live_cache_feed.py'),'--seconds','38','--graph',graph],{env,stdio:['ignore','pipe','inherit']});
+ child=spawn('python3',[path.join(__dirname,'raydium_clmm_live_cache_feed.py'),'--seconds','55','--graph',graph],{env,stdio:['ignore','pipe','inherit']});
  const lines=readline.createInterface({input:child.stdout});let lastHash=performance.now();
  const timer=setInterval(()=>{pump();if(!working&&performance.now()-lastHash>1800){lastHash=performance.now();refreshHash()}},10);
  lines.on('line',line=>{try{const v=JSON.parse(line);
