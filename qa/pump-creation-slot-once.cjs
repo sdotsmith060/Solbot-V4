@@ -6,7 +6,7 @@ const readline=require('node:readline');
 const {createHash}=require('node:crypto');
 const req=require('node:module').createRequire(path.resolve('bot/src/package.json'));
 const w=req('@solana/web3.js'),spl=req('@solana/spl-token'),sdk=req('@pump-fun/pump-sdk'),BN=req('bn.js');
-const {createFixedBuilder}=require('../../baseline/qa/publicnode-fixed-input-stream-builder.cjs');
+const {createFixedBuilder}=require('./pump-slot-builder.cjs');
 const {streamEvidence}=require('../../baseline/qa/publicnode-fixed-input-stream-state.cjs');
 const assert=(v,msg)=>{if(!v)throw Error(msg)};
 const program=new w.PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P');

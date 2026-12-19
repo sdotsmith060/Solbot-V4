@@ -1,0 +1,10 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {BUDGET,TOLERANCE_BPS,floorOutput,checkInstruction,TAG}=require('./pump-slot-policy.cjs');
+assert.equal(BUDGET,1000000n);
+assert.equal(TOLERANCE_BPS,800n);
+assert.equal(floorOutput(10800n),10000n);
+const data=Buffer.alloc(24);Buffer.from(TAG,'hex').copy(data);data.writeBigUInt64LE(BUDGET,8);data.writeBigUInt64LE(10000n,16);
+checkInstruction(data,10000n);
+assert.throws(()=>checkInstruction(data,9999n),/OUTPUT_FLOOR_MISMATCH/);
+console.log('PUMP_SLOT_POLICY_PASS');

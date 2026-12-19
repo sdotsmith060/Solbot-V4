@@ -43,11 +43,13 @@ jobs:
           npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
           python -m pip install -q 'grpcio>=1.70,<2'
           node --check qa-home/qa/pump-creation-slot-once.cjs
+          node --check qa-home/qa/pump-slot-builder.cjs
+          node qa-home/qa/pump-slot-policy.test.cjs
           node baseline/qa/publicnode-fixed-input-policy.test.cjs
           node baseline/qa/publicnode-fixed-input-stream-state.test.cjs
       - name: Watch real launches and time one funded dispatch
         env:
-          TRIAL_EXPIRES: '2026-12-19T17:48:23.301Z'
+          TRIAL_EXPIRES: '2026-12-19T17:48:18.909Z'
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
