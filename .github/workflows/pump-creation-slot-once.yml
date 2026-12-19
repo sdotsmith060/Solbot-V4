@@ -49,7 +49,7 @@ jobs:
           node baseline/qa/publicnode-fixed-input-stream-state.test.cjs
       - name: Watch real launches and time one funded dispatch
         env:
-          TRIAL_EXPIRES: '2026-12-19T17:48:18.909Z'
+          TRIAL_EXPIRES: '2026-12-19T23:58:49.087Z'
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
