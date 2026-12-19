@@ -1,0 +1,49 @@
+name: Raydium CPMM 100 launch historical first-buyer economics - no send
+on:
+  push:
+    branches: ['qa/raydium-cpmm-first-buyer-economics-2026-12-19']
+    paths:
+      - '.github/workflows/raydium-cpmm-first-buyer-profit-study.yml'
+      - 'qa/raydium_cpmm_first_buyer_profit_study.py'
+      - 'qa/test_raydium_cpmm_first_buyer_profit_study.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raydium-cpmm-first-buyer-economics
+  cancel-in-progress: true
+jobs:
+  historical-shadow:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 3
+    env:
+      DRY_RUN: 'true'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      JITO_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline QA - ordering, fee math, no-spend guard
+        run: |
+          python -m unittest discover -s qa -p test_raydium_cpmm_first_buyer_profit_study.py -v
+          python qa/raydium_cpmm_first_buyer_profit_study.py --self-test
+      - name: Bounded finalized pool creation and early buyer study
+        env:
+          RPC_URL: ${{ secrets.RPC_URL_2 }}
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 120s python -u qa/raydium_cpmm_first_buyer_profit_study.py | tee results/study.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-cpmm-first-buyer-economics-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
