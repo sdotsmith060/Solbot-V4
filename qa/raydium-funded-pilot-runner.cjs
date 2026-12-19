@@ -18,6 +18,9 @@ check(helius.protocol==='https:'&&helius.hostname==='mainnet.helius-rpc.com'&&!h
 const token=process.env.PUBLICNODE_TOKEN||'';
 check(/^[a-zA-Z0-9]+$/.test(token),'PUBLICNODE_REQUIRED');
 const endpoints={helius:helius.href,publicnode:'https://solana-rpc.publicnode.com/'+token};
+// The imported production quote module must never arm production execution.
+// Its config needs RPC_URL; the only real send remains the one-shot sender below.
+process.env.RPC_URL=helius.href;process.env.DRY_RUN='true';
 const req=createRequire(path.join(ROOT,'bot/src/package.json'));
 process.env.TS_NODE_PROJECT=path.join(ROOT,'bot/src/tsconfig.json');
 req('ts-node/register/transpile-only');
