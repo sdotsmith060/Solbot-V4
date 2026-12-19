@@ -307,18 +307,21 @@ async function simBoth(b,slot,output,mint,before,fundingSpecs=[]){
   return {provider,slot:r.context.slot,ms:elapsed(t),min:b.minimum.toString(),out:(a.amount-before).toString(),...debit,rentAccounts,unexpectedFunding};
  }));return sims;
 }
-async function sendOnce(b,kind,approvedPacket){
+async function sendOnce(b,kind,approvedPacket,detectedNs){
  // All spending is through this one sender. Mark permit consumed and persist
  // signed signature before the request. Never retry, including HTTP ambiguity.
  validateApproval(approval,Date.now());check(blocked===0,'BLOCKED_ATTEMPT');
  const packet=Buffer.from(b.tx.serialize());assertEnvelope(gate,kind,packet,approvedPacket);
  const signature=bs58.encode(b.tx.signatures[0]),startNs=hr();
  report[kind]={...report[kind],signature,submissionStartedNs:startNs.toString(),status:'SUBMISSION_ATTEMPTED'};save();emit('PILOT_SEND_JOURNAL',{kind,signature,attempt:gate.sent});
- const id=++seq,body={jsonrpc:'2.0',id,method:'sendTransaction',params:[packet.toString('base64'),{encoding:'base64',skipPreflight:true,maxRetries:0,preflightCommitment:'processed'}]};
+ const id=++seq,body={jsonrpc:'2.0',id,method:'sendTransaction',params:[packet.toString('base64'),{encoding:'base64',skipPreflight:true,maxRetries:3,preflightCommitment:'processed'}]};
  // The exact byte-identical packet has already passed two independent signed simulations.
  let result=null;
  try{
-  const r=await rawFetch(endpoints.helius,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(3500),redirect:'error'});
+  const bodyText=JSON.stringify(body);
+  const dispatchNs=hr();
+  if(detectedNs!==undefined)report[kind].detectToSubmitMs=Number(dispatchNs-BigInt(detectedNs))/1e6;
+  const r=await rawFetch(endpoints.helius,{method:'POST',headers:{'content-type':'application/json'},body:bodyText,signal:AbortSignal.timeout(3500),redirect:'error'});
   check(r.ok,'SEND_HTTP_'+r.status);const j=await r.json();check(j.id===id&&!j.error&&j.result===signature,'SEND_RESPONSE_MISMATCH');
   result=signature;report[kind].submissionAckMs=+(Number(hr()-startNs)/1e6).toFixed(3);
  }catch(err){report[kind].sendError=safe(err)}
@@ -358,7 +361,7 @@ function exitPacket(s,amount,closeWs,closeOut){
  const tx=new VersionedTransaction(m);tx.sign([signer]);verifySignedVersionedTransaction(tx);const packet=tx.serialize();check(packet.length<=1232,'EXIT_PACKET_SIZE');
  return {tx,packet,minimum,quote:BigInt(q.outputAmount.toString())};
 }
-async function attempt(e,a){
+async function attempt(e,a,openingRetry=0){
  const family=familyOf(e);
  const row={family,pool:e.pool,mint:e.mint,creationSignature:e.signature,creationSlot:e.slot,status:'PREFLIGHT'};report.rows.push(row);save();
  try{
@@ -366,7 +369,7 @@ async function attempt(e,a){
   check(blockhash,'HASH_MISSING');
   if(family==='CPMM'){
    if(a){try{st=fromStream(e,a);b=hot(st,blockhash);row.stateSource='EXACT_CREATION_WRITE'}catch(err){row.exactRefusal=safe(err)}}
-   if(!b){const p=poolMeta(await currentPool(e),e);s=await inspect(e,p);safePool(s);await refreshHash();b=hot(s,blockhash);st=s;row.stateSource='COHERENT_RPC_AFTER_CREATION'}
+   if(!b){const p=poolMeta(await currentPool(e),e);row.openTime=p.openTime;s=await inspect(e,p);safePool(s);await refreshHash();b=hot(s,blockhash);st=s;row.stateSource='COHERENT_RPC_AFTER_CREATION'}
    row.detectToVerifiedMs=+(Number(b.verifiedAtNs-BigInt(e.receivedNs))/1e6).toFixed(3);
    if(!s)s=await inspect(e,st);safePool(s);
   }else{
@@ -377,6 +380,7 @@ async function attempt(e,a){
    if(!b){await refreshHash();b=adapters.buildSnapshot(s.snapshotEvent,s.raw,blockhash,{epoch,nowSeconds:Math.floor(Date.now()/1000),dependencies:s.dependencies,snapshotSlot:s.slot,stateAgeMs:performance.now()-s.cachedAt});row.stateSource='COHERENT_RPC_AFTER_CREATION'}
    row.detectToVerifiedMs=+(Number(b.verifiedAtNs-BigInt(e.receivedNs))/1e6).toFixed(3);st=s;
   }
+  row.openTime=s.openTime;
   check(s.preOut===0n,'PRIOR_TOKEN_INVENTORY');
   const fundingSpecs=[{role:'wallet_wsol',key:WSOL,mint:NATIVE_MINT,owner:OWNER},{role:'wallet_output',key:s.userOut,mint:s.mint,owner:OWNER}];
   if(family==='LaunchLab')fundingSpecs.push({role:'platform_fee_vault',key:raySdk.getPdaPlatformVault(s.program,s.p.platformId,s.p.mintB).publicKey,mint:s.p.mintB,programVault:true},{role:'creator_fee_vault',key:raySdk.getPdaCreatorVault(s.program,s.p.creator,s.p.mintB).publicKey,mint:s.p.mintB,programVault:true});
@@ -394,8 +398,9 @@ async function attempt(e,a){
   check(await rpc('helius','isBlockhashValid',[b.tx.message.recentBlockhash,{commitment:'confirmed'}]).then(x=>x.value===true),'BUY_HASH_INVALID');
   row.auditMs=+since(e.receivedNs).toFixed(3);row.status='APPROVED_EXACT_PACKET';
   report.buy={family,pool:e.pool,mint:e.mint,creationSignature:e.signature,creationSlot:e.slot,detectToVerifiedMs:row.detectToVerifiedMs,detectToSendReadyMs:row.auditMs,plannedGrossLamports:gross};
-  selected=e;halt=true;save();emit('PILOT_BUY_READY',row);
-  const sig=await sendOnce(b,'buy',Buffer.from(b.packet));const tx=await finalized(sig,'buy');
+  check(!halt,'STREAM_STOPPED');selected=e;halt=true;save();emit('PILOT_BUY_READY',row);
+  check(!haltBeforeSend(),'WATCH_ENDED');
+  const sig=await sendOnce(b,'buy',Buffer.from(b.packet),e.receivedNs);const tx=await finalized(sig,'buy');
   if(!tx||tx.meta.err){report.status='BUY_FAILED_OR_UNKNOWN_STOP';return}
   gate.finalizedBuy=true;
   const s2=family==='CPMM'?await inspect({...e,slot:tx.slot},st):await directSnapshot({...e,slot:tx.slot});if(family==='CPMM')safePool(s2);
@@ -417,25 +422,55 @@ async function attempt(e,a){
   report.status=exitTx&&!exitTx.meta.err?'BUY_AND_EXIT_FINALIZED_WSOL':'EXIT_FAILED_OR_UNKNOWN_STOP';
  }catch(err){row.error=safe(err);row.status=gate.sent?'STOPPED_AFTER_SUBMISSION':'CANDIDATE_REFUSED';if(gate.sent)report.status='STOPPED_AFTER_SUBMISSION';}
  finally{save();emit('PILOT_CANDIDATE',row)}
+ // A pool may be created before its first tradable bank. Rebuild from current
+ // state and retain the original launch clock. Never re-sign after submission.
+ if(!gate.sent && !halt && family==='CPMM' && openingRetry<4 && Number.isSafeInteger(row.openTime)){
+  const openingError=row.error==='POOL_NOT_OPEN' ||
+   (row.error?.startsWith('SIM_REJECTED_') && row.error.includes('"Custom":6000') &&
+    Math.abs(Date.now()-row.openTime*1000)<10000);
+  if(openingError)enqueue(e,null,Math.max(row.openTime*1000+300,Date.now()+400*(openingRetry+1)),openingRetry+1);
+ }
+}
+// Serialize candidates so at most one packet can consume the buy permit.
+let watchEnd=0;
+const pending=[];
+let task=null;
+const haltBeforeSend=()=>Date.now()>=watchEnd;
+function enqueue(event,state,readyAt=0,openingRetry=0){
+ if(halt||haltBeforeSend()||readyAt>=watchEnd)return;
+ pending.push({event,state,readyAt,openingRetry});
+ pending.sort((a,b)=>a.readyAt-b.readyAt);
+ pump();
+}
+function pump(){
+ if(active||halt||haltBeforeSend()||!pending.length||pending[0].readyAt>Date.now())return;
+ active=true;
+ const item=pending.shift();
+ task=attempt(item.event,item.state,item.openingRetry).finally(()=>{
+  active=false;
+  if(halt)child.kill();
+  else pump();
+ });
 }
 async function main(){
  await Promise.all(Object.keys(endpoints).map(async p=>check(await rpc(p,'getGenesisHash',[])===GENESIS,'WRONG_NETWORK')));
  await Promise.all([warmConfigs(),warmLaunch()]);await refreshHash();validateApproval(approval,Date.now());
  const pre=await readPair('getBalance',[OWNER.toBase58(),{commitment:'confirmed'}],r=>check(Number.isSafeInteger(r.value),'BALANCE_SCHEMA'));
  check(pre.value.value>=approval.maxGrossLamports,'QA_BALANCE_BELOW_CAP');emit('PILOT_WATCH_ARMED',{approvalId:approval.id,wallet:OWNER.toBase58(),cap:approval.maxGrossLamports,maxSends:2,venues:approval.venues});
+ watchEnd=Math.min(Date.parse(approval.expiresUtc),Date.now()+approval.watchSeconds*1000);
  child=spawn('python',['-u',path.join(ROOT,'qa-home/qa/raydium_funded_live_feed.py'),'--seconds',String(approval.watchSeconds||300)],{env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',FRESH_ONLY:'1',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','inherit']});
  const timer=setInterval(()=>{if(!refreshBusy&&!halt){refreshBusy=true;refreshHash().catch(()=>{}).finally(()=>refreshBusy=false)}},500);
- const lines=readline.createInterface({input:child.stdout});let task=null;
+ const lines=readline.createInterface({input:child.stdout});const scheduler=setInterval(pump,100);
  lines.on('line',l=>{try{const m=JSON.parse(l);if(m.kind==='SUBSCRIBED'){if(subscribed){halt=true;report.status='STREAM_EPOCH_GAP_STOP';child.kill();return;}epoch=m.epoch;subscribed=true;}
  else if(m.kind==='DIRECT_DEP_WRITE'){const a=m.state,k=a.account;launchDependencies.delete(k);try{const type=a.stateType==='GlobalConfig'?'config':'platform';launchDependencies.set(k,{value:adapters.launchDependency(a,type),type,slot:a.slot,epoch:a.epoch})}catch{}}
  else if(m.kind==='CONFIG_WRITE'){configs.delete(m.account);try{configs.set(m.account,{c:decoded(m.state,CpmmConfigInfoLayout,'AmmConfig'),slot:m.state.slot})}catch{}}
- else if((m.kind==='SIGNAL'||m.kind==='DIRECT_SIGNAL')&&m.signal.kind==='LAUNCH'&&approval.venues.includes(familyOf(m.signal))&&!active&&!halt){active=true;task=attempt(m.signal,m.status==='EXACT'?m.state:null).finally(()=>{active=false;if(halt)child.kill()});}
+ else if((m.kind==='SIGNAL'||m.kind==='DIRECT_SIGNAL')&&m.signal.kind==='LAUNCH'&&approval.venues.includes(familyOf(m.signal))&&!halt){enqueue(m.signal,m.status==='EXACT'?m.state:null);}
  else if(m.kind==='ALL_LAUNCH'){emit('PILOT_OBSERVED_LAUNCH',{family:m.event.family,pool:m.event.pool,slot:m.event.slot})}
  else if(m.kind==='LAUNCH_INELIGIBLE'){(report.ineligibleLaunches??=[]).push({family:m.family,pool:m.pool,slot:m.slot,reason:m.reason});save();emit('PILOT_LAUNCH_INELIGIBLE',{family:m.family,pool:m.pool,slot:m.slot,reason:m.reason})}
  else if(m.kind==='FEED_SUMMARY'){report.feedSummary=m;emit('PILOT_FEED_SUMMARY',m);}
  }catch(err){report.streamError=safe(err)}});
- await new Promise(res=>{child.on('close',res);child.on('error',res)});clearInterval(timer);if(task)await task;
+ await new Promise(res=>{child.on('close',res);child.on('error',res)});clearInterval(timer);clearInterval(scheduler);watchEnd=0;if(task)await task;
  if(gate.sent===0&&report.status==='WATCHING')report.status='NO_AUTHORIZED_ELIGIBLE_CANDIDATE';
  report.actualRankProven=false;report.selected=selected?{pool:selected.pool,mint:selected.mint,signature:selected.signature,slot:selected.slot,family:familyOf(selected),type:'LAUNCH'}:null;save();emit('PILOT_SUMMARY',{status:report.status,broadcasts:gate.sent,buy:report.buy,exit:report.exit,rows:report.rows.length,actualRankProven:false});
 }
-main().catch(e=>{report.status='FATAL_STOP';report.error=safe(e);save();emit('PILOT_FATAL',report.error);child?.kill();process.exitCode=1});
+main().then(()=>{if(report.buy?.status!=='FINALIZED_SUCCESS')process.exitCode=1}).catch(e=>{report.status='FATAL_STOP';report.error=safe(e);save();emit('PILOT_FATAL',report.error);child?.kill();process.exitCode=1});
