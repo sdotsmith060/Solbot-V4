@@ -82,6 +82,7 @@ async function submit(tx,kind,event){
 }
 async function candidate(e){
  assert(e.kind==='launch'&&e.stream_superseded===false,'NO_EXACT_LAUNCH_WRITE');
+ assert(e.creation_logs_available===true&&e.embedded_buy_count===1&&Number.isSafeInteger(e.embedded_buy_lamports)&&e.embedded_buy_lamports<=500000000,'LARGE_EMBEDDED_BUY');
  const snapCache=cache;
  assert(performance.now()-snapCache.stamp<3500&&snapCache.slot-e.slot<=1&&e.slot-snapCache.slot<=12,'CACHE_STALE');
  const mint=new w.PublicKey(e.mint),curve=sdk.bondingCurvePda(mint);
