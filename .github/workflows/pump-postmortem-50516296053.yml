@@ -25,7 +25,12 @@ jobs:
           amount=14613306247
           def get(url,data=None):
               req=urllib.request.Request(url,json.dumps(data).encode() if data else None,{'Content-Type':'application/json','User-Agent':'curl/8.0'})
-              with urllib.request.urlopen(req,timeout=12) as r:return json.load(r)
+              for attempt in range(5):
+                  try:
+                      with urllib.request.urlopen(req,timeout=12) as r:return json.load(r)
+                  except urllib.error.HTTPError as er:
+                      if er.code!=429 or attempt==4:raise
+                      time.sleep(2**attempt)
           def rpc(m,p):
               x=get(os.environ['RPC_URL_2'],dict(jsonrpc='2.0',id=1,method=m,params=p))
               if 'error' in x:raise ValueError(str(x['error'].get('code')))
@@ -70,7 +75,7 @@ jobs:
           for _ in range(75):
               opts=dict(cfg,transactionDetails='full',sortOrder='asc',limit=100,filters={'status':'succeeded','slot':{'gte':483482502}})
               if cursor:opts['paginationToken']=cursor
-              page=rpc('getTransactionsForAddress',[curve,opts]);rows.extend(page['data']);cursor=page.get('paginationToken')
+              time.sleep(0.35);page=rpc('getTransactionsForAddress',[curve,opts]);rows.extend(page['data']);cursor=page.get('paginationToken')
               if not cursor or (rows and rows[-1]['blockTime']>start+300):break
           events=[e for r in rows for e in trades(r)]
           show('HISTORY',dict(rows=len(rows),events=len(events),first=events[:1],last=events[-1:],hasMore=bool(cursor)))
