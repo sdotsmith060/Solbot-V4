@@ -1,0 +1,13 @@
+{
+  "schema": "CPMM_ONE_SHOT_V1",
+  "wallet": "DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs",
+  "buyLamports": 1000000,
+  "maxGrossLamports": 3000000,
+  "maxSends": 2,
+  "noJito": true,
+  "maxFeePerTxLamports": 35000,
+  "maxAtaRentLamports": 754475,
+  "id": "cpmm-funded-1797671853",
+  "approvedAtUtc": "2026-12-19T09:17:32.000Z",
+  "expiresUtc": "2026-12-19T09:31:33.000Z"
+}
