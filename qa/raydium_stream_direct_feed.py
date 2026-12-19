@@ -38,6 +38,7 @@ def direct_signal(e):
     i=e["mints"].index(SOL)
     return {"family":e["family"],"program":e["program"],"kind":"LAUNCH" if e["type"]=="LAUNCH" else "BUY","pool":e["pool"],"mint":e["mint"],"solVault":e["vaults"][i],"baseVault":e["vaults"][1-i],"signature":e["signature"],"slot":e["slot"],"index":e["index"],"requestedOpenTime":e.get("requestedOpenTime",0),"variant":e["variant"]}
 async def run(seconds):
+    fresh_only=os.environ.get("FRESH_ONLY")=="1"
     import grpc
     spec=importlib.util.spec_from_file_location("proto",ROOT/"publicnode-launch-adaptive-collector.py");p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
     start=time.monotonic();deadline=start+seconds;counts=collections.Counter();selected=collections.Counter();epoch=0
@@ -113,6 +114,7 @@ async def run(seconds):
                             for e in sigs:
                                 e.update(receivedNs=str(received),epoch=epoch,bank=bank)
                                 fam=e.get("family","CPMM");k=(fam,e["kind"],e["pool"],e["signature"])
+                                if fresh_only and e["kind"]!="LAUNCH":continue
                                 if k in selected_signals:continue
                                 max_n=16 if e["kind"]=="LAUNCH" else 20 if fam=="CPMM" else 16
                                 counter=selected if fam=="CPMM" else selected_direct

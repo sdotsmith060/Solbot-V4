@@ -37,7 +37,8 @@ const AUTH=getPdaPoolAuthority(PROGRAM).publicKey;
 const WSOL=getAssociatedTokenAddressSync(NATIVE_MINT,OWNER,false,TOKEN_PROGRAM_ID);
 const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 let blocked=0,seq=0;const counts={},attempts=[];
-const allow=new Set(['getGenesisHash','getMultipleAccounts','getLatestBlockhash','isBlockhashValid','simulateTransaction','getFeeForMessage']);
+const allow=new Set(['getGenesisHash','getMultipleAccounts','getLatestBlockhash','isBlockhashValid','simulateTransaction','getFeeForMessage','getBalance','getMinimumBalanceForRentExemption']);
+const FRESH_ONLY=process.env.FRESH_ONLY==='1', WATCH_SECONDS=FRESH_ONLY?180:120;
 const deny=()=>{blocked++;throw Error('QA_NO_BROADCAST_GUARD')};
 for(const n of ['sendRawTransaction','sendEncodedTransaction','sendTransaction','_rpcRequest','_rpcBatchRequest'])Connection.prototype[n]=deny;
 const rawFetch=globalThis.fetch.bind(globalThis);
@@ -251,6 +252,9 @@ async function auditAndSim(job){
  const {e,s,b,row}=job;
  try{
   check(performance.now()<auditCutoff,'AUDIT_DEADLINE');
+  if(FRESH_ONLY&&e.kind==='LAUNCH'){
+   try{const fee=await readPair('getFeeForMessage',[Buffer.from(b.tx.message.serialize()).toString('base64'),{commitment:'confirmed'}],v=>check(Number.isSafeInteger(v.value)&&v.value>0,'FRESH_FEE_SCHEMA'));row.actualPacketFeeLamports=fee.value.value;}catch(err){row.feeQuoteError=safe(err)}
+  }
   if(job.direct){
    const keys=[e.pool,e.solVault,e.baseVault,'So11111111111111111111111111111111111111112',e.mint,WSOL.toBase58(),s.userOut.toBase58()];
    const a=await readPair('getMultipleAccounts',[keys,{encoding:'base64',commitment:'processed',minContextSlot:e.slot}],v=>check(v.context.slot>=e.slot&&v.value?.length===keys.length,'DIRECT_AUDIT_CONTEXT'));
@@ -312,16 +316,35 @@ function onSignal(msg){
   auditQueue.push({e,s:st,b,row});drain();
  }catch(err){row.status='UNSIGNED';row.error=safe(err);row.detectToRefusalMs=+since(e.receivedNs).toFixed(3);emit('CPMM_LIVE_ROW',row);save();}
 }
+async function costPreflight(){
+ // Quote-only, no broadcast. The probe has the exact single-signer compute
+ // budget, but is not a fresh-pool swap. Each actual candidate is re-quoted.
+ const probe=new TransactionMessage({payerKey:OWNER,recentBlockhash:blockhash.hash,instructions:[
+ ComputeBudgetProgram.setComputeUnitLimit({units:600000}),ComputeBudgetProgram.setComputeUnitPrice({microLamports:50000}),
+ SystemProgram.transfer({fromPubkey:OWNER,toPubkey:OWNER,lamports:0})]}).compileToV0Message();
+ const [balance,rent,fee,wallet]=await Promise.all([
+  readPair('getBalance',[OWNER.toBase58(),{commitment:'confirmed'}],r=>check(Number.isSafeInteger(r.value)&&r.value>=0,'BALANCE_SCHEMA')),
+  readPair('getMinimumBalanceForRentExemption',[165,{commitment:'confirmed'}],r=>check(Number.isSafeInteger(r.value)&&r.value>=0,'RENT_SCHEMA')),
+  readPair('getFeeForMessage',[Buffer.from(probe.serialize()).toString('base64'),{commitment:'confirmed'}],r=>check(Number.isSafeInteger(r.value)&&r.value>0,'FEE_SCHEMA')),
+  readPair('getMultipleAccounts',[[WSOL.toBase58()],{encoding:'base64',commitment:'confirmed'}],r=>check(r.value?.length===1,'WSOL_SCHEMA'))
+ ]);
+ const ws=tokenAccount(wallet.value.value[0],WSOL,NATIVE_MINT,OWNER,'WSOL_PREFLIGHT',true);
+ const balanceLamports=balance.value.value,rentLamports=rent.value.value,networkFeeLamports=fee.value.value;
+ const worstCaseGross=1000000+2*networkFeeLamports+(ws?1:2)*rentLamports,cap=3000000;
+ report.fundedPreflight={scope:'CURRENT_NETWORK_QUOTE_ONLY_NOT_EXACT_FRESH_TRADE',wallet:OWNER.toBase58(),balanceLamports,existingWsolAta:!!ws,existingWsolLamports:ws?.amount?.toString()??'0',classicAtaRentLamports:rentLamports,singleSignatureNetworkFeeLamports:networkFeeLamports,principalLamports:1000000,networkFeeBuyAndExitAllowanceLamports:2*networkFeeLamports,maximumAtaRentLamports:(ws?1:2)*rentLamports,estimatedGrossLamports:worstCaseGross,capLamports:cap,capFits:worstCaseGross<=cap,balanceCoversCap:balanceLamports>=cap,broadcastAuthorized:false};
+ emit('FUNDED_PREFLIGHT',report.fundedPreflight);save();
+}
 async function main(){
  fs.mkdirSync(OUT,{recursive:true});
  await Promise.all(Object.keys(endpoints).map(async p=>check(await rpc(p,'getGenesisHash',[])===GENESIS,'WRONG_NETWORK_'+p)));
  await warmConfigs();await refreshHash();epoch=1;await warmLaunch(1);
- auditCutoff=performance.now()+136000;
+ if(FRESH_ONLY){try{await costPreflight()}catch(e){report.fundedPreflightError=safe(e);emit('FUNDED_PREFLIGHT_ERROR',safe(e))}}
+ auditCutoff=performance.now()+(WATCH_SECONDS+16)*1000;
  const timer=setInterval(()=>{if(!refreshBusy){refreshBusy=true;refreshHash().catch(e=>{report.hashRefreshErrors??=[];report.hashRefreshErrors.push(safe(e))}).finally(()=>refreshBusy=false)}},500);
  let closeCode=null,stderrCount=0;
  try{
-  const child=spawn('python',['-u',path.join(ROOT,'qa-home/qa/raydium_stream_direct_feed.py'),'--seconds','120'],{
-   env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','pipe']});
+  const child=spawn('python',['-u',path.join(ROOT,'qa-home/qa/raydium_stream_direct_feed.py'),'--seconds',String(WATCH_SECONDS)],{
+   env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',PYTHONUNBUFFERED:'1',FRESH_ONLY:FRESH_ONLY?'1':'0'},stdio:['ignore','pipe','pipe']});
   child.stderr.on('data',()=>stderrCount++);
   readline.createInterface({input:child.stdout}).on('line',l=>{
    try{
@@ -345,7 +368,7 @@ async function main(){
     else if(m.kind==='FEED_SUMMARY'){feedSummary=m;save();emit('CPMM_LIVE_FEED',m)}
    }catch(e){report.messageErrors??=[];report.messageErrors.push(safe(e))}
   });
-  const killer=setTimeout(()=>child.kill('SIGTERM'),126000);
+  const killer=setTimeout(()=>child.kill('SIGTERM'),(WATCH_SECONDS+6)*1000);
   await new Promise(resolve=>{child.on('error',e=>{report.childError=safe(e);resolve()});child.on('close',code=>{closeCode=code;resolve()})});
   clearTimeout(killer);
   while((active.size||auditQueue.length)&&performance.now()<auditCutoff)await delay(100);

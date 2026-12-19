@@ -1,4 +1,4 @@
-name: Raydium new AMM V4 and LaunchLab direct stream-state fast adapters
+name: Raydium fresh mainnet launch race and funded-test cost preflight
 on:
   push:
     branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
@@ -19,13 +19,14 @@ jobs:
   stream:
     runs-on: ubuntu-24.04
     environment: Test
-    timeout-minutes: 4
+    timeout-minutes: 5
     env:
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
       PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
       CI: 'true'
       NODE_ENV: 'test'
+      FRESH_ONLY: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,14 +61,14 @@ jobs:
           npm --prefix bot ci --ignore-scripts --no-audit --no-fund
           npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
           python -m pip install -q 'grpcio>=1.70,<2'
-      - name: Real exact-state CPMM AMM V4 and LaunchLab signing and independent simulation
+      - name: Live fresh-launch race only; quote and simulate actual packets without broadcast
         env:
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=3s 155s node qa-home/qa/raydium-stream-direct-runner.cjs 2>&1 | tee results/direct-stream.log
+          timeout --signal=TERM --kill-after=3s 215s node qa-home/qa/raydium-stream-direct-runner.cjs 2>&1 | tee results/direct-stream.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
