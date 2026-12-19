@@ -1,0 +1,73 @@
+name: Raydium CLMM live tick-state production builder QA
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths:
+      - '.github/workflows/raydium-clmm-live-cache.yml'
+      - 'qa/raydium-clmm-state-cache.cjs'
+      - 'qa/raydium-clmm-state-cache.test.cjs'
+      - 'qa/raydium-clmm-live-cache-runner.cjs'
+      - 'qa/raydium_clmm_live_cache_feed.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raydium-clmm-live-cache-no-send
+  cancel-in-progress: true
+jobs:
+  stream:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 4
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      CI: 'true'
+      NODE_ENV: 'test'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: State cache fail-closed offline regression
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/production-source.txt
+          node --check qa-home/qa/raydium-clmm-live-cache-runner.cjs
+          node qa-home/qa/raydium-clmm-state-cache.test.cjs
+          python -m py_compile qa-home/qa/raydium_clmm_live_cache_feed.py
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install -q 'grpcio>=1.70,<2'
+      - name: Real CLMM live-state build/sign and dual independent simulation
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=3s 135s node qa-home/qa/raydium-clmm-live-cache-runner.cjs 2>&1 | tee results/clmm-live-cache.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-clmm-live-cache-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn

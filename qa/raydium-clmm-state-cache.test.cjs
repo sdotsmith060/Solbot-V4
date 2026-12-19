@@ -1,0 +1,11 @@
+const {LiveState}=require('./raydium-clmm-state-cache.cjs'),assert=require('node:assert/strict');
+const c=new LiveState(['pool','tick','config']);let e={slot:11,signature:'a',bank:1,writable:['pool','tick']};
+c.seed(10,[{foo:0},{foo:1},{foo:2}]);
+assert.throws(()=>c.read('pool',e),/MISSING/);
+c.write({account:'pool',slot:11,signature:'a',bank:1,writeVersion:'1',lamports:1,owner:'p',data:['a','base64']});
+assert.equal(c.read('pool',e).data[0],'a');assert.throws(()=>c.read('tick',e),/MISSING/);
+assert.equal(c.read('config',e).foo,2);assert.throws(()=>c.read('unknown',e),/UNCACHED/);
+c.write({account:'tick',slot:11,signature:'a',bank:1,writeVersion:'2',lamports:1,data:['live','base64']});assert.equal(c.read('tick',e).data[0],'live');
+c.write({account:'tick',slot:11,signature:'b',bank:1,writeVersion:'3',lamports:1,data:['new','base64']});assert.throws(()=>c.read('tick',e),/SUPERSEDED/);
+c.write({account:'config',slot:12,signature:'c',bank:2,writeVersion:'4',lamports:1,data:['new','base64']});assert.throws(()=>c.read('config',e),/FUTURE/);
+console.log('CLMM live cache guard 7 checks passed');
