@@ -14,7 +14,7 @@ jobs:
     if: github.run_attempt == 1 && contains(github.event.head_commit.message, '[approved-funded-pilot]')
     runs-on: ubuntu-24.04
     environment: Test
-    timeout-minutes: 9
+    timeout-minutes: 14
     env:
       NODE_ENV: 'test'
       JITO_ENABLED: 'false'
@@ -62,7 +62,7 @@ jobs:
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=3s 465s node qa-home/qa/raydium-funded-pilot-runner.cjs 2>&1 | tee results/funded-pilot.log
+          timeout --signal=TERM --kill-after=3s 780s node qa-home/qa/raydium-funded-pilot-runner.cjs 2>&1 | tee results/funded-pilot.log
       - name: Independent finalized buy-rank audit
         if: always()
         env:

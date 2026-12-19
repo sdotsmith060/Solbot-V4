@@ -12,13 +12,10 @@
   "noJito": true,
   "maxFeePerTxLamports": 35000,
   "maxAtaRentLamports": 754475,
-  "id": "raydium-funded-1797673338",
-  "approvedAtUtc": "2026-12-19T09:42:17.000Z",
-  "expiresUtc": "2026-12-19T09:42:17.000Z",
-  "previousClosedRun": 50469999903,
-  "scope": "first eligible verified fresh Raydium launch across CPMM AMM V4 LaunchLab; CLMM observation only while direct path is unverified",
-  "retired": true,
-  "completedRun": 50472114908,
-  "result": "NO_POOL_CREATIONS_IN_13884_TX_FRAMES",
-  "broadcasts": 0
+  "watchSeconds": 600,
+  "id": "raydium-fresh-reserved-1797673874",
+  "approvedAtUtc": "2026-12-19T09:51:13.000Z",
+  "expiresUtc": "2026-12-19T10:05:14.000Z",
+  "previousClosedRun": 50472114908,
+  "scope": "user chose reserve one real purchase for next fresh launch only; no active pool control"
 }

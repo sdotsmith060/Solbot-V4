@@ -396,7 +396,7 @@ async function main(){
  await Promise.all([warmConfigs(),warmLaunch()]);await refreshHash();validateApproval(approval,Date.now());
  const pre=await readPair('getBalance',[OWNER.toBase58(),{commitment:'confirmed'}],r=>check(Number.isSafeInteger(r.value),'BALANCE_SCHEMA'));
  check(pre.value.value>=approval.maxGrossLamports,'QA_BALANCE_BELOW_CAP');emit('PILOT_WATCH_ARMED',{approvalId:approval.id,wallet:OWNER.toBase58(),cap:approval.maxGrossLamports,maxSends:2,venues:approval.venues});
- child=spawn('python',['-u',path.join(ROOT,'qa-home/qa/raydium_funded_live_feed.py'),'--seconds','300'],{env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',FRESH_ONLY:'1',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','inherit']});
+ child=spawn('python',['-u',path.join(ROOT,'qa-home/qa/raydium_funded_live_feed.py'),'--seconds',String(approval.watchSeconds||300)],{env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',FRESH_ONLY:'1',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','inherit']});
  const timer=setInterval(()=>{if(!refreshBusy&&!halt){refreshBusy=true;refreshHash().catch(()=>{}).finally(()=>refreshBusy=false)}},500);
  const lines=readline.createInterface({input:child.stdout});let task=null;
  lines.on('line',l=>{try{const m=JSON.parse(l);if(m.kind==='SUBSCRIBED'){if(subscribed){halt=true;report.status='STREAM_EPOCH_GAP_STOP';child.kill();return;}epoch=m.epoch;subscribed=true;}
@@ -404,7 +404,7 @@ async function main(){
  else if(m.kind==='CONFIG_WRITE'){configs.delete(m.account);try{configs.set(m.account,{c:decoded(m.state,CpmmConfigInfoLayout,'AmmConfig'),slot:m.state.slot})}catch{}}
  else if((m.kind==='SIGNAL'||m.kind==='DIRECT_SIGNAL')&&m.signal.kind==='LAUNCH'&&approval.venues.includes(familyOf(m.signal))&&!active&&!halt){active=true;task=attempt(m.signal,m.status==='EXACT'?m.state:null).finally(()=>{active=false;if(halt)child.kill()});}
  else if(m.kind==='ALL_LAUNCH'){emit('PILOT_OBSERVED_LAUNCH',{family:m.event.family,pool:m.event.pool,slot:m.event.slot})}
- else if(m.kind==='FEED_SUMMARY'){report.feedSummary=m;}
+ else if(m.kind==='FEED_SUMMARY'){report.feedSummary=m;emit('PILOT_FEED_SUMMARY',m);}
  }catch(err){report.streamError=safe(err)}});
  await new Promise(res=>{child.on('close',res);child.on('error',res)});clearInterval(timer);if(task)await task;
  if(gate.sent===0&&report.status==='WATCHING')report.status='NO_AUTHORIZED_ELIGIBLE_CANDIDATE';

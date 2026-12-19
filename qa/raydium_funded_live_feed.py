@@ -148,4 +148,4 @@ async def run(seconds):
 if __name__=="__main__":
     if os.environ.get("PAYMENT_AUTHORIZATION")!="NONE_NO_BROADCAST":raise SystemExit("READ_ONLY_REQUIRED")
     a=argparse.ArgumentParser();a.add_argument("--seconds",type=int,default=120);args=a.parse_args()
-    asyncio.run(run(min(300,max(5,args.seconds))))
+    asyncio.run(run(min(600,max(5,args.seconds))))
