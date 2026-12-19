@@ -36,7 +36,7 @@ jobs:
               for c in s: n=n*58+'123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'.index(c)
               return b'\0'*(len(s)-len(s.lstrip('1')))+n.to_bytes((n.bit_length()+7)//8,'big')
           tags={hashlib.sha256(('global:'+a).encode()).digest()[:8]:a for a in ['buy_exact_in','buy_exact_out','sell_exact_in','sell_exact_out']}
-          cfg=dict(encoding='json',commitment='finalized',maxSupportedTransactionVersion=0)
+          cfg=dict(encoding='json',commitment='finalized',maxSupportedTransactionVersion=127)
           tx=rpc('getTransaction',[own,cfg]); msg=tx['transaction']['message']; pid=None
           for ix in msg['instructions']:
               if decode(ix['data'])[:8] in tags: pid=msg['accountKeys'][ix['programIdIndex']]
