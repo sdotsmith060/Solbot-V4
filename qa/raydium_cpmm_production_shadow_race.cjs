@@ -177,6 +177,52 @@ async function main(){
     try{result.classicTokenAccountRentLamports=await bounded('RENT_QUOTE',()=>conn.getMinimumBalanceForRentExemption(165,'confirmed'),2500)}
     catch(e){result.rentQuoteError=safe(e)}
   }catch(e){result.warmupError=safe(e)}
+  if(process.argv.includes('--historical-replay')){
+    const fixture=JSON.parse(fs.readFileSync(path.join(base,'qa-home/qa/raydium_cpmm_race_replay_cases.json'),'utf8'));
+    result.replay={sourceRun:fixture.sourceRun,selection:fixture.selection,actualFreshRace:false};
+    sendDeadline=now()+55000;
+    for(const candidate of fixture.cases){
+      if(now()>sendDeadline-8000)break;
+      await trial(candidate,'HISTORICAL_REPLAY');
+      await delay(500);
+    }
+    // Readiness-slot sensitivity ONLY; no hypothetical actual landing or rank.
+    // A launch may occur at any phase within its slot. Compare the min/max
+    // readiness slot under explicit 200/400ms and 0/50/100ms feed delays.
+    for(const row of result.races){
+      const c=row.candidate;
+      row.historicalFirstBuyLagSlots=c.firstHistoricalBuyerSlot-c.creationSlot;
+      row.group=c.group;
+      if(Number.isFinite(row.detectionToPreSendReadyMs)){
+        row.slotSensitivity=[];
+        for(const duration of [200,400])for(const feedDelay of [0,50,100]){
+          const latency=row.detectionToPreSendReadyMs+feedDelay;
+          const lower=Math.floor(latency/duration);
+          const upper=Math.ceil(latency/duration);
+          const first=row.historicalFirstBuyLagSlots;
+          row.slotSensitivity.push({assumedSlotMs:duration,assumedFeedDelayMs:feedDelay,
+            earliestReadySlotLag:lower,latestReadySlotLag:upper,
+            readinessVsFirstBuyerSlot:upper<first?'BEFORE':lower>first?'AFTER':'OVERLAPS_OR_SAME',
+            observedHistoricalBuysBeforeEarliestSlot:c.externalBuyerSlots.filter(s=>s<c.creationSlot+lower).length,
+            observedHistoricalBuysThroughLatestSlot:c.externalBuyerSlots.filter(s=>s<=c.creationSlot+upper).length});
+        }
+      }
+    }
+    const builds=result.races.filter(r=>Number.isFinite(r.buildMs));
+    const quant=(values,q)=>{const a=values.slice().sort((x,y)=>x-y);return a.length?a[Math.max(0,Math.ceil(q*a.length)-1)]:null};
+    const ms=result.races.filter(r=>r.simulationPassed).map(r=>r.detectionToPreSendReadyMs);
+    result.replaySummary={attempted:result.races.length,signed:builds.length,simulationPassed:ms.length,
+      preSendReadyMs:{p50:quant(ms,.5),p95:quant(ms,.95),max:quant(ms,1)},
+      referenceSensitivity:result.races.filter(r=>r.simulationPassed).map(r=>({
+        group:r.group,pool:r.pool,buildMs:r.buildMs,readyMs:r.detectionToPreSendReadyMs,
+        firstHistoricalBuyLagSlots:r.historicalFirstBuyLagSlots,feeLamports:r.quotedMessageFeeLamports,
+        sensitivity:r.slotSensitivity}))};
+    result.status='HISTORICAL_REPLAY_ONLY_NO_LIVE_RANK';save();
+    emit('CPMM_REPLAY_SUMMARY',{...result.replaySummary,classicTokenAccountRentLamports:result.classicTokenAccountRentLamports,
+      broadcastAttemptsBlocked:blocked,broadcasts:0,spentLamports:0,status:result.status});
+    if(blocked||!ms.length||result.races.length<fixture.cases.length)process.exitCode=2;
+    return;
+  }
   const duration=85;sendDeadline=now()+duration*1000;
   save();
   const feed=processFeed('live',duration,handle);
