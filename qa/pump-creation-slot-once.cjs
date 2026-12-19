@@ -17,6 +17,9 @@ const owner=signer.publicKey;
 assert(owner.toBase58()==='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs','WRONG_SIGNER');
 assert(process.env.GITHUB_RUN_ATTEMPT==='1' && process.env.GITHUB_EVENT_NAME==='push' && process.env.GITHUB_WORKFLOW_REF==='sdotsmith060/Solbot-V4/.github/workflows/pump-creation-slot-once.yml@refs/heads/qa/raydium-cpmm-live-signing-2026-12-19','JOB_SCOPE');
 const url=process.env.RPC_URL_2;
+const feedToken=process.env.PUBLICNODE_TOKEN;
+assert(/^[a-zA-Z0-9]+$/.test(feedToken),'FEED_CONFIG');
+const sendRoutes=[['helius',url],['publicnode','https://solana-rpc.publicnode.com/'+feedToken]];
 assert(new URL(url).hostname==='mainnet.helius-rpc.com' && new URL(url).protocol==='https:','ENDPOINT');
 const conn=new w.Connection(url,'processed'),online=new sdk.OnlinePumpSdk(conn);
 const builder=createFixedBuilder({...w,...spl,...sdk,BN,pumpProgram:program,SOL_MINT:spl.NATIVE_MINT});
@@ -62,13 +65,17 @@ async function submit(tx,kind,event){
  if(event && dispatchSample.slot>event.slot)throw Error('CREATION_SLOT_ALREADY_PASSED');
  const now=process.hrtime.bigint(),ms=event?Number(now-BigInt(event.arrival_ns))/1e6:null;
  if(event && (ms<0||ms>=15))throw Error('OVER_15_MS');
- const request=fetch(url,{method:'POST',headers:{'content-type':'application/json'},body,signal:AbortSignal.timeout(3500)});
+ const request=Promise.any(sendRoutes.map(async ([name,endpoint])=>{
+  const reply=await (await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body,signal:AbortSignal.timeout(3500)})).json();
+  assert(reply.result===signature,'ACK_MISMATCH');
+  return name;
+ }));
  if(event)report.launch={slot:event.slot,signature:event.signature,curve:event.curve,mint:event.mint};
  report[kind]={signature,detectToSubmitMs:ms,receiptSample,dispatchSample};save();console.log('DISPATCH',kind,JSON.stringify(report[kind]));
- try{const reply=await (await request).json();report[kind].ackMs=Number(process.hrtime.bigint()-now)/1e6;report[kind].ack=reply.result===signature;report[kind].rpcError=reply.error?.code}catch{report[kind].ack=false}
+ try{report[kind].firstAckRoute=await request;report[kind].ackMs=Number(process.hrtime.bigint()-now)/1e6;report[kind].ack=true}catch{report[kind].ack=false}
  for(let i=0;i<90;i++){
   let receipt;try{receipt=await conn.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0})}catch{}
-  if(receipt){report[kind].slot=receipt.slot;report[kind].error=receipt.meta.err;report[kind].fee=receipt.meta.fee;save();assert(!receipt.meta.err,'FINALIZED_FAILED');return receipt}
+  if(receipt){report[kind].blockTime=receipt.blockTime;report[kind].slot=receipt.slot;report[kind].error=receipt.meta.err;report[kind].fee=receipt.meta.fee;save();assert(!receipt.meta.err,'FINALIZED_FAILED');return receipt}
   await pause(800);
  }
  throw Error('FINALIZATION_UNKNOWN');
@@ -96,6 +103,10 @@ async function candidate(e){
  const acquired=tokens(receipt.meta.postTokenBalances)-tokens(receipt.meta.preTokenBalances);
  assert(acquired>=BigInt(built.bounds.minimumOutput)&&tokens(receipt.meta.preTokenBalances)===0n,'RECEIPT_QUANTITY');
  report.buy.tokens=acquired.toString();report.buy.slotOffset=receipt.slot-e.slot;save();
+ child.kill();
+ const holdStarted=Number.isSafeInteger(receipt.blockTime)?receipt.blockTime*1000:Date.now();
+ report.targetExitUtc=new Date(holdStarted+180000).toISOString();save();
+ await pause(Math.max(0,holdStarted+180000-Date.now()));
  const close=spl.createCloseAccountInstruction(userAta,owner,owner,[],tokenProgram);
  const makeExit=async(min,closeAccount)=>{
   const snap=cache;
@@ -118,6 +129,11 @@ async function main(){
  assert(await conn.getGenesisHash()==='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d','NETWORK');
  initialBalance=await conn.getBalance(owner,'finalized');assert(initialBalance>maxDebit,'BALANCE');
  assert(typeof sdk.PUMP_SDK.getSellV3InstructionRaw==='function','EXIT_API');
+ // Warm both transports before the event arrives.
+ await Promise.allSettled(sendRoutes.map(async ([,endpoint])=>{
+  const r=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getSlot',params:[]}),signal:AbortSignal.timeout(2500)});
+  await r.json();
+ }));
  const subscription=conn.onSlotChange(s=>{
   if(slots.length&&s.slot<slots.at(-1).slot)return;
   slots.push({slot:s.slot,ns:process.hrtime.bigint()});if(slots.length>100)slots.shift();
