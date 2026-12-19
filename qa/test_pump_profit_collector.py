@@ -1,6 +1,8 @@
-import base64, hashlib, os, unittest
+import base64, hashlib, importlib.util, os, pathlib, unittest
 os.environ.setdefault("PUBLICNODE_TOKEN","fixture")
-from pump_profit_collector import creation_buys,b58decode
+spec=importlib.util.spec_from_file_location('pump_profit_collector',pathlib.Path(__file__).with_name('pump-profit-collector.py'))
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+creation_buys,b58decode=module.creation_buys,module.b58decode
 class EmbeddedBuyTests(unittest.TestCase):
  def test_embedded_buy(self):
   mint="E3xLYr9r5QeyCCr2yEBMsvqrrpQa3q21iBKfoae2pump"

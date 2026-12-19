@@ -2,7 +2,7 @@ name: Pump creation evidence regression
 on:
   push:
     branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
-    paths: ['.github/workflows/pump-creation-evidence-regression.yml']
+    paths: ['.github/workflows/pump-creation-evidence-regression.yml', 'qa/test_pump_profit_collector.py']
 permissions:
   contents: read
 jobs:
