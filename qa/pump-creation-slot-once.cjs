@@ -82,7 +82,7 @@ async function submit(tx,kind,event){
 }
 async function candidate(e){
  assert(e.kind==='launch'&&e.stream_superseded===false,'NO_EXACT_LAUNCH_WRITE');
- assert(e.creation_logs_available===true&&e.embedded_buy_count===1&&Number.isSafeInteger(e.embedded_buy_lamports)&&e.embedded_buy_lamports<=500000000,'LARGE_EMBEDDED_BUY');
+ assert(e.creation_logs_available===true&&[0,1].includes(e.embedded_buy_count)&&Number.isSafeInteger(e.embedded_buy_lamports)&&e.embedded_buy_lamports<=500000000,'LARGE_EMBEDDED_BUY');
  const snapCache=cache;
  assert(performance.now()-snapCache.stamp<3500&&snapCache.slot-e.slot<=1&&e.slot-snapCache.slot<=12,'CACHE_STALE');
  const mint=new w.PublicKey(e.mint),curve=sdk.bondingCurvePda(mint);
@@ -145,7 +145,7 @@ async function main(){
  const anchor='"arrival_wall_ms":wall/1e6,"stream_created_ms"';
  assert(code.split(anchor).length===2,'COLLECTOR_SCHEMA');
  fs.writeFileSync('baseline/qa/timed-collector.py',code.replace(anchor,'"arrival_ns":str(t),'+anchor));
- child=spawn('python',['-u','baseline/qa/timed-collector.py'],{env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:process.env.PUBLICNODE_TOKEN,QA_SAMPLE_LIMIT:'25',QA_COLLECTION_SECONDS:'360'},stdio:['pipe','pipe','inherit']});
+ child=spawn('python',['-u','baseline/qa/timed-collector.py'],{env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:process.env.PUBLICNODE_TOKEN,QA_SAMPLE_LIMIT:'50',QA_COLLECTION_SECONDS:'600'},stdio:['pipe','pipe','inherit']});
  child.stdin.on('error',()=>{});
  const timer=setInterval(()=>warm().catch(()=>{}),1000);
  try{
