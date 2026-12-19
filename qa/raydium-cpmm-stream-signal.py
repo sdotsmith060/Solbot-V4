@@ -1,6 +1,7 @@
 """QA read-only CPMM transaction + correlated pool-state stream. No signer."""
 import argparse, asyncio, base64, collections, hashlib, importlib.util, json, os, pathlib, time
 from raydium_cpmm_shadow_race_feed import parse_frame, CPMM, SPL, SOL
+from raydium_cpmm_live_race_tracker import RaceTracker
 ROOT=pathlib.Path(__file__).resolve().parent
 POOL_TAG=hashlib.sha256(b"account:PoolState").digest()[:8]
 CONFIG_TAG=hashlib.sha256(b"account:AmmConfig").digest()[:8]
@@ -52,7 +53,7 @@ async def main(seconds):
     p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
     start=time.monotonic();deadline=start+seconds;counts=collections.Counter();seen=set();epoch=0
     selected={"LAUNCH":0,"BUY":0};MAX={"LAUNCH":12,"BUY":6}
-    writes=collections.OrderedDict();latest=collections.OrderedDict();pending={}
+    writes=collections.OrderedDict();latest=collections.OrderedDict();pending={};racer=RaceTracker()
     def report(e,a=None,why=None):
         status=why or relation(e,a,latest.get(e["pool"]))
         counts[e["kind"]+"_"+status]+=1
@@ -103,13 +104,15 @@ async def main(seconds):
                             if not events:continue
                             u=p.parse(p.one(d,4))
                             for e in events:
+                                e.update(receivedNs=str(received),epoch=epoch,bank=p.one(u,3,None))
+                                racer.observe(e)
                                 k=(e["kind"],e["pool"],e["signature"])
                                 if k in seen:continue
                                 seen.add(k);counts[e["kind"]]+=1
                                 if selected[e["kind"]]>=MAX[e["kind"]]:continue
                                 if e["kind"]=="BUY" and not e["payerIsSigner"]:continue
                                 selected[e["kind"]]+=1
-                                e.update(receivedNs=str(received),epoch=epoch,bank=p.one(u,3,None),vaultProof=proof(raw,p,e))
+                                e["vaultProof"]=proof(raw,p,e)
                                 e["slot"]=e.get("creationSlot",e.get("slot"))
                                 k=exact_key(e);a=writes.get(k)
                                 if a:report(e,a)
@@ -124,6 +127,7 @@ async def main(seconds):
             finally:
                 flush(time.monotonic_ns(),True,"STREAM_ENDED_BEFORE_MATCH");call.cancel()
         if time.monotonic()<deadline:await asyncio.sleep(.25)
+    emit("RACE_SUMMARY",**racer.summarize(epoch,time.monotonic_ns()))
     emit("FEED_SUMMARY",counts=dict(counts),selected=selected,streamEpochs=epoch,elapsedSeconds=round(time.monotonic()-start,3))
 if __name__=="__main__":
     if os.environ.get("PAYMENT_AUTHORIZATION")!="NONE_NO_BROADCAST":raise SystemExit("READ_ONLY_REQUIRED")

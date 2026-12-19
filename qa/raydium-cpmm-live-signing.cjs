@@ -5,6 +5,7 @@
 const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('node:module');
 const {performance}=require('node:perf_hooks'),{createHash}=require('node:crypto');
 const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
+const {compareRace}=require('./raydium-cpmm-race-comparison.cjs');
 const {BUDGET,check,floorOutput,checkSwap,fresh}=require('./raydium-cpmm-fast-policy.cjs');
 const ROOT=process.cwd(), OUT=path.join(ROOT,'results');
 check(process.env.PAYMENT_AUTHORIZATION==='NONE_NO_BROADCAST'&&process.env.JITO_ENABLED==='false','NO_BROADCAST_REQUIRED');
@@ -149,7 +150,7 @@ async function simulate(b,s,commitment,preferred){
 const {spawn}=require('node:child_process'),readline=require('node:readline');
 const report={kind:'CPMM_LIVE_SIGNAL_TO_VERIFIED_PACKET',sourceCommit:'c3435aa256c3b864a05d5b350d9aba55f1f5fd77',noLiveRank:true,broadcasts:0,spentLamports:0,rows:[]};
 const configs=new Map(),configInvalidations=new Set();
-let feedSummary=null,epoch=0,refreshBusy=false,configGeneration=0,feedSubscribed=false;
+let feedSummary=null,raceSummary=null,epoch=0,refreshBusy=false,configGeneration=0,feedSubscribed=false;
 const hr=()=>process.hrtime.bigint(),since=ns=>Number(hr()-BigInt(ns))/1e6;
 const configFingerprint=c=>['tradeFeeRate','creatorFeeRate','protocolFeeRate','fundFeeRate'].map(k=>c[k]?.toString()).join(':');
 function save(){report.rpcCounts=counts;report.providerAttempts=attempts;report.blockedSubmissionAttempts=blocked;report.feedSummary=feedSummary;fs.writeFileSync(path.join(OUT,'cpmm-live-signing.json'),JSON.stringify(report,null,2))}
@@ -220,7 +221,7 @@ function drain(){
 }
 function onSignal(msg){
  const e=msg.signal, row={kind:e.kind,pool:e.pool,slot:e.slot,sourceSignature:e.signature,match:msg.status,streamEpoch:e.epoch,
-   requestedOpenTime:e.requestedOpenTime??null,status:'UNSIGNED'};
+   requestedOpenTime:e.requestedOpenTime??null,receivedNs:e.receivedNs,status:'UNSIGNED'};
  report.rows.push(row);
  try{
   const age=since(e.receivedNs);check(Number.isFinite(age)&&age>=0&&age<5000,'MONOTONIC_CLOCK_MISMATCH');
@@ -233,6 +234,7 @@ function onSignal(msg){
   }
   check(blockhash,'BLOCKHASH_CACHE_MISS');
   const b=hot(st,blockhash);
+  row.verifiedAtNs=b.verifiedAtNs.toString();row.signedAtNs=b.signedAtNs.toString();
   row.detectToVerifiedMs=+(Number(b.verifiedAtNs-BigInt(e.receivedNs))/1e6).toFixed(3);
   row.detectToSignedMs=+(Number(b.signedAtNs-BigInt(e.receivedNs))/1e6).toFixed(3);
   row.localSignMs=b.signedMs;row.localVerifiedMs=b.verifiedMs;
@@ -261,6 +263,7 @@ async function main(){
      epoch=m.epoch;feedSubscribed=true;emit('CPMM_LIVE_SUBSCRIBED',{epoch,configCount:configs.size});
     }else if(m.kind==='CONFIG_WRITE'){configInvalidations.add(m.account);configs.delete(m.account)}
     else if(m.kind==='SIGNAL')onSignal(m);
+    else if(m.kind==='RACE_SUMMARY'){raceSummary=m;report.raceTracker=m;save();emit('CPMM_RACE_FEED',m)}
     else if(m.kind==='FEED_SUMMARY'){feedSummary=m;save();emit('CPMM_LIVE_FEED',m)}
    }catch(e){report.messageErrors??=[];report.messageErrors.push(safe(e))}
   });
@@ -275,13 +278,24 @@ async function main(){
    verified:xs.length,under15:rows.filter(x=>x.under15).length,dualSimPassed:rows.filter(x=>x.dualSimulationPass).length,
    under15AndDualSim:rows.filter(x=>x.under15&&x.dualSimulationPass).length,min:xs[0]??null,p50:xs[Math.ceil(xs.length*.5)-1]??null,p95:xs[Math.ceil(xs.length*.95)-1]??null,max:xs.at(-1)??null};};
  const launches=stat(report.rows.filter(x=>x.kind==='LAUNCH')),controls=stat(report.rows.filter(x=>x.kind==='BUY'));
+ report.races=(raceSummary?.races??[]).map(r=>compareRace(r,report.rows.find(x=>x.kind==='LAUNCH'&&x.pool===r.launch.pool&&x.sourceSignature===r.launch.signature)));
+ for(const race of report.races)emit('CPMM_RACE_COMPARISON',race);
+ const compared=report.races.filter(x=>x.validReadinessComparison);
+ report.raceSummary={trackedLaunches:report.races.length,processedBuyerObserved:report.races.filter(x=>x.firstReceipt).length,
+  packetReadyCompared:compared.length,packetReadyAhead:compared.filter(x=>x.comparison==='PACKET_READY_BEFORE_OBSERVED_BUY').length,
+  packetReadyAfter:compared.filter(x=>x.comparison==='PACKET_READY_AFTER_OBSERVED_BUY').length,
+  packetReadyTie:compared.filter(x=>x.comparison==='SAME_RECEIPT_TIME').length,
+  aheadAndDualSim:compared.filter(x=>x.comparison==='PACKET_READY_BEFORE_OBSERVED_BUY'&&x.dualSimulationPass).length,
+  actualRankProven:false};
+ emit('CPMM_RACE_SUMMARY',report.raceSummary);
  const selected=feedSummary?.selected;
  const counted=selected&&selected.LAUNCH+selected.BUY===report.rows.length;
  report.summary={launches,activeBuyControls:controls,countedAllSelected:!!counted,feedCoverage:feedSummary?.counts??null,
   rateLimitResponses:Object.entries(counts).filter(([k])=>k.endsWith('_429')).reduce((a,[,v])=>a+v,0),
   strictFreshPilot:!!(counted&&launches.observed-launches.scheduled>=3&&launches.under15AndDualSim===launches.observed-launches.scheduled&&blocked===0),
+  strictReadinessRace:!!(counted&&compared.length>=3&&report.raceSummary.aheadAndDualSim===compared.length&&blocked===0),
   blockedSubmissionAttempts:blocked,broadcasts:0,spentLamports:0,actualBuyerRankProven:false};
  save();emit('CPMM_LIVE_SUMMARY',report.summary);
- if(!report.summary.strictFreshPilot)process.exitCode=2;
+ if(!report.summary.strictFreshPilot||!report.summary.strictReadinessRace)process.exitCode=2;
 }
 main().catch(e=>{report.fatal=safe(e);save();emit('CPMM_LIVE_FATAL',{error:report.fatal,broadcasts:0,blocked});process.exitCode=2});

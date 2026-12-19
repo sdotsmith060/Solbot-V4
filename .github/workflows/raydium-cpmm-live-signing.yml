@@ -1,4 +1,4 @@
-name: Raydium CPMM actual launch detection to verified signing - 300s no send
+name: Raydium CPMM live packet-ready vs observed first buy - 300s no send
 on:
   push:
     branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
@@ -8,6 +8,12 @@ on:
       - 'qa/raydium-cpmm-stream-signal.py'
       - 'qa/test_raydium_cpmm_stream_signal.py'
       - 'qa/raydium-cpmm-stream-configs.json'
+      - 'qa/raydium_cpmm_live_race_tracker.py'
+      - 'qa/test_raydium_cpmm_live_race_tracker.py'
+      - 'qa/raydium-cpmm-race-comparison.cjs'
+      - 'qa/raydium-cpmm-race-comparison.test.cjs'
+      - 'qa/raydium_cpmm_live_race_audit.py'
+      - 'qa/test_raydium_cpmm_live_race_audit.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,10 +52,13 @@ jobs:
         run: |
           set -euo pipefail
           node --check qa-home/qa/raydium-cpmm-live-signing.cjs
+          node qa-home/qa/raydium-cpmm-race-comparison.test.cjs
           node qa-home/qa/raydium-cpmm-fast-policy.test.cjs
           node qa-home/qa/publicnode-snapshot-independent.test.cjs
           python -m unittest discover -s qa-home/qa -p 'test_raydium_cpmm_stream_signal.py' -v
           python -m unittest discover -s qa-home/qa -p 'test_raydium_cpmm_shadow_race_feed.py' -v
+          python -m unittest discover -s qa-home/qa -p 'test_raydium_cpmm_live_race_tracker.py' -v
+          python -m unittest discover -s qa-home/qa -p 'test_raydium_cpmm_live_race_audit.py' -v
           mkdir -p results
           git -C bot rev-parse HEAD > results/production-source.txt
       - name: Install pinned dependencies
@@ -66,6 +75,15 @@ jobs:
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=3s 335s node qa-home/qa/raydium-cpmm-live-signing.cjs 2>&1 | tee results/live-signing.log
+      - name: Independent finalized first-purchase history audit
+        if: always()
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: |
+          set -euo pipefail
+          if [ -f results/cpmm-live-signing.json ]; then
+            timeout --signal=TERM --kill-after=1s 25s python qa-home/qa/raydium_cpmm_live_race_audit.py results/cpmm-live-signing.json results/cpmm-race-finalized.json
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
