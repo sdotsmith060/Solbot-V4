@@ -1,0 +1,73 @@
+name: Raydium CPMM fresh-pool production builder shadow race - no send
+on:
+  push:
+    branches: ['qa/raydium-cpmm-production-shadow-race-2026-12-19']
+    paths:
+      - '.github/workflows/raydium-cpmm-production-shadow-race.yml'
+      - 'qa/raydium_cpmm_production_shadow_race.cjs'
+      - 'qa/raydium_cpmm_shadow_race_feed.py'
+      - 'qa/test_raydium_cpmm_shadow_race_feed.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raydium-cpmm-production-shadow-race
+  cancel-in-progress: true
+jobs:
+  shadow-fresh-pool:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      NODE_ENV: 'test'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static and synthetic decoder QA - no signer
+        run: |
+          set -euo pipefail
+          node --check qa-home/qa/raydium_cpmm_production_shadow_race.cjs
+          grep -q 'QA_NO_BROADCAST_GUARD' qa-home/qa/raydium_cpmm_production_shadow_race.cjs
+          grep -q 'NONE_NO_BROADCAST' qa-home/qa/raydium_cpmm_production_shadow_race.cjs
+          python -m unittest discover -s qa-home/qa -p test_raydium_cpmm_shadow_race_feed.py -v
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/production-source.txt
+      - name: Install pinned real dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install -q 'grpcio>=1.60,<2'
+      - name: Actual production sign-only and simulation against bounded public stream
+        env:
+          RPC_URL: ${{ secrets.RPC_URL_2 }}
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=3s 140s node qa-home/qa/raydium_cpmm_production_shadow_race.cjs 2>&1 | tee results/race.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-cpmm-shadow-race-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
