@@ -1,5 +1,10 @@
 {
-  "schema": "CPMM_ONE_SHOT_V1",
+  "schema": "RAYDIUM_ONE_SHOT_V2",
+  "venues": [
+    "CPMM",
+    "AMM",
+    "LaunchLab"
+  ],
   "wallet": "DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs",
   "buyLamports": 1000000,
   "maxGrossLamports": 3000000,
@@ -7,12 +12,9 @@
   "noJito": true,
   "maxFeePerTxLamports": 35000,
   "maxAtaRentLamports": 754475,
-  "id": "cpmm-funded-1797671853",
-  "approvedAtUtc": "2026-12-19T09:17:32.000Z",
-  "expiresUtc": "2026-12-19T09:17:32.000Z",
-  "retired": true,
-  "startupRetryFromRun": 50469843156,
-  "completedRun": 50469999903,
-  "result": "NO_AUTHORIZED_ELIGIBLE_CANDIDATE",
-  "broadcasts": 0
+  "id": "raydium-funded-1797673338",
+  "approvedAtUtc": "2026-12-19T09:42:17.000Z",
+  "expiresUtc": "2026-12-19T09:56:18.000Z",
+  "previousClosedRun": 50469999903,
+  "scope": "first eligible verified fresh Raydium launch across CPMM AMM V4 LaunchLab; CLMM observation only while direct path is unverified"
 }

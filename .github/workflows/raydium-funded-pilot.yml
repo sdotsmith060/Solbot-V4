@@ -1,4 +1,4 @@
-name: Explicitly authorized one-shot funded CPMM mainnet rank trial
+name: Explicitly authorized one-shot funded Raydium mainnet rank trial
 on:
   push:
     branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
@@ -14,7 +14,7 @@ jobs:
     if: github.run_attempt == 1 && contains(github.event.head_commit.message, '[approved-funded-pilot]')
     runs-on: ubuntu-24.04
     environment: Test
-    timeout-minutes: 7
+    timeout-minutes: 9
     env:
       NODE_ENV: 'test'
       JITO_ENABLED: 'false'
@@ -42,6 +42,8 @@ jobs:
           git -C bot rev-parse HEAD > results/production-source.txt
           node --check qa-home/qa/raydium-funded-pilot-runner.cjs
           node qa-home/qa/raydium-funded-pilot-guard.test.cjs
+          node --check qa-home/qa/raydium-funded-direct-adapters.cjs
+          python -m py_compile qa-home/qa/raydium_funded_live_feed.py
           node qa-home/qa/raydium-cpmm-fast-policy.test.cjs
           node -e 'require("./qa-home/qa/raydium-funded-pilot-guard.cjs").validateApproval(require("./qa-home/qa/funded-pilot-approval.json"))'
           python -m py_compile qa-home/qa/raydium_funded_pilot_rank.py
@@ -53,14 +55,14 @@ jobs:
           python -m pip install -q 'grpcio>=1.70,<2'
       - name: One explicitly authorized exact-input buy and at most one exit
         env:
-          PAYMENT_AUTHORIZATION: EXPLICIT_ONE_SHOT_CPMM
+          PAYMENT_AUTHORIZATION: EXPLICIT_ONE_SHOT_RAYDIUM
           DRY_RUN: 'false'
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=3s 345s node qa-home/qa/raydium-funded-pilot-runner.cjs 2>&1 | tee results/funded-pilot.log
+          timeout --signal=TERM --kill-after=3s 465s node qa-home/qa/raydium-funded-pilot-runner.cjs 2>&1 | tee results/funded-pilot.log
       - name: Independent finalized buy-rank audit
         if: always()
         env:

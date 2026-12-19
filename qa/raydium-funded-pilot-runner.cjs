@@ -1,5 +1,5 @@
 'use strict';
-// One-time explicitly approved QA CPMM pilot. No production keys or deployment.
+// One-time explicitly approved QA multi-venue Raydium pilot. No production keys or deployment.
 const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('node:module');
 const {performance}=require('node:perf_hooks'),{createHash}=require('node:crypto');
 const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
@@ -7,7 +7,7 @@ const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
 const {BUDGET,check,floorOutput,checkSwap,fresh}=require('./raydium-cpmm-fast-policy.cjs');
 
 const ROOT=process.cwd(), OUT=path.join(ROOT,'results');
-check(process.env.PAYMENT_AUTHORIZATION==='EXPLICIT_ONE_SHOT_CPMM'&&process.env.DRY_RUN==='false'&&process.env.JITO_ENABLED==='false','EXPLICIT_APPROVAL_REQUIRED');
+check(process.env.PAYMENT_AUTHORIZATION==='EXPLICIT_ONE_SHOT_RAYDIUM'&&process.env.DRY_RUN==='false'&&process.env.JITO_ENABLED==='false','EXPLICIT_APPROVAL_REQUIRED');
 check(process.env.GITHUB_EVENT_NAME==='push'&&process.env.GITHUB_RUN_ATTEMPT==='1'&&process.env.GITHUB_REF==='refs/heads/qa/raydium-cpmm-live-signing-2026-12-19','ONE_SHOT_BRANCH_OR_ATTEMPT');
 const approval=JSON.parse(fs.readFileSync(path.join(ROOT,'qa-home/qa/funded-pilot-approval.json'),'utf8'));
 const {validateApproval,calculateGross,assertEnvelope}=require('./raydium-funded-pilot-guard.cjs');
@@ -24,7 +24,7 @@ process.env.RPC_URL=helius.href;process.env.DRY_RUN='true';
 const req=createRequire(path.join(ROOT,'bot/src/package.json'));
 process.env.TS_NODE_PROJECT=path.join(ROOT,'bot/src/tsconfig.json');
 req('ts-node/register/transpile-only');
-const {Connection,PublicKey,Keypair,VersionedTransaction,TransactionMessage,ComputeBudgetProgram,SystemProgram}=req('@solana/web3.js');
+const {Connection,PublicKey,Keypair,VersionedTransaction,TransactionMessage,TransactionInstruction,ComputeBudgetProgram,SystemProgram}=req('@solana/web3.js');
 const {TOKEN_PROGRAM_ID,NATIVE_MINT,getAssociatedTokenAddressSync,createAssociatedTokenAccountIdempotentInstruction,createSyncNativeInstruction,createCloseAccountInstruction,unpackAccount,unpackMint}=req('@solana/spl-token');
 const {CpmmPoolInfoLayout,CpmmConfigInfoLayout,getPdaPoolAuthority,getPdaObservationId,getPdaVault,makeSwapCpmmBaseInInstruction}=req('@raydium-io/raydium-sdk-v2');
 const BN=req('bn.js');
@@ -36,6 +36,9 @@ check(key.length===64,'QA_SIGNER_REQUIRED');
 const signer=Keypair.fromSecretKey(new Uint8Array(key));key.fill(0);delete process.env.SOLBOT_TEST_KEYPAIR_B64;
 check(signer.publicKey.toBase58()==='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs','QA_SIGNER_MISMATCH');
 
+const adapters=require('./raydium-funded-direct-adapters.cjs').createAdapters({req,signer,verifySignedVersionedTransaction});
+const {ammQuote}=require('./raydium-funded-direct-adapters.cjs');
+const raySdk=req('@raydium-io/raydium-sdk-v2');
 const OWNER=signer.publicKey, PROGRAM=new PublicKey('CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C');
 const AUTH=getPdaPoolAuthority(PROGRAM).publicKey;
 const WSOL=getAssociatedTokenAddressSync(NATIVE_MINT,OWNER,false,TOKEN_PROGRAM_ID);
@@ -157,8 +160,8 @@ async function simulate(b,s,commitment,preferred){
 }
 const {spawn}=require('node:child_process'),readline=require('node:readline'),bs58=req('bs58');
 const {writeFileSync,mkdirSync}=fs;
-const report={mode:'EXPLICIT_ONE_SHOT_CPMM',approvalId:approval.id,sourceCommit:'c3435aa256c3b864a05d5b350d9aba55f1f5fd77',status:'WATCHING',broadcasts:0,rows:[],actualRankProven:false};
-const gate={sent:0,finalizedBuy:false},configs=new Map();let epoch=1,subscribed=false,active=false,halt=false,child=null,selected=null,refreshBusy=false;
+const report={mode:'EXPLICIT_ONE_SHOT_RAYDIUM',approvalId:approval.id,sourceCommit:'c3435aa256c3b864a05d5b350d9aba55f1f5fd77',status:'WATCHING',broadcasts:0,rows:[],actualRankProven:false};
+const gate={sent:0,finalizedBuy:false},configs=new Map(),launchDependencies=new Map();let epoch=1,subscribed=false,active=false,halt=false,child=null,selected=null,refreshBusy=false;
 const emit=(k,v)=>console.log(k+'='+JSON.stringify(v));mkdirSync(OUT,{recursive:true});
 const save=()=>{report.broadcasts=gate.sent;report.blockedSubmissionAttempts=blocked;writeFileSync(path.join(OUT,'funded-pilot.json'),JSON.stringify(report,null,2))};
 const hr=()=>process.hrtime.bigint(),since=ns=>Number(hr()-BigInt(ns))/1e6;
@@ -167,6 +170,15 @@ async function warmConfigs(){
  const r=await readPair('getMultipleAccounts',[keys,{encoding:'base64',commitment:'confirmed'}],x=>check(x.value?.length===keys.length,'CONFIG_SCHEMA'));
  for(let i=0;i<keys.length;i++){try{configs.set(keys[i],{c:decoded(r.value.value[i],CpmmConfigInfoLayout,'AmmConfig'),slot:r.value.context.slot})}catch{}}
  check(configs.size>0,'NO_VALID_CONFIGS');
+}
+async function warmLaunch(){
+ const pools=['8tBNeQtHt2i3UtK2pMJkwxCek3tApL5KsjMzsZBF6APM','9p6qr6oPH6yJrZ2LnPofuNDxFWMqeZPZ9Vjf8k4Yntcm','J1eUJ5zeJSrCnaAPHqkFaEcDxNpysdTscJekTyoA6DMq'];
+ try{
+  const r=await readPair('getMultipleAccounts',[pools,{encoding:'base64',commitment:'confirmed'}],v=>check(v.value?.length===pools.length,'LAUNCH_SEED_SCHEMA'));
+  const m=new Map();for(const a of r.value.value){try{const d=adapters.launchDeps(a);m.set(d.config,'config');m.set(d.platform,'platform')}catch{}}
+  if(!m.size)return;const pairs=[...m],x=await readPair('getMultipleAccounts',[pairs.map(z=>z[0]),{encoding:'base64',commitment:'confirmed'}],v=>check(v.value?.length===pairs.length,'LAUNCH_DEPS_SCHEMA'));
+  for(let i=0;i<pairs.length;i++)try{launchDependencies.set(pairs[i][0],{value:adapters.launchDependency(x.value.value[i],pairs[i][1]),type:pairs[i][1],epoch,slot:x.value.context.slot})}catch{}
+ }catch(err){report.launchWarmError=safe(err)}
 }
 function fromStream(e,a){
  check(a&&e.kind==='LAUNCH'&&e.vaultProof?.length===2&&a.epoch===e.epoch&&a.epoch===epoch,'STREAM_PROOF');
@@ -185,6 +197,71 @@ async function inspect(e,s){
  const res=await readPair('getMultipleAccounts',[keys,{encoding:'base64',commitment:'processed',minContextSlot:e.slot}],v=>{check(v.context.slot>=e.slot,'AUDIT_CONTEXT');snapshot(v,e,s)});
  return snapshot(res.value,e,s);
 }
+function familyOf(e){return e.family||'CPMM'}
+function directMeta(e,a){
+ const f=familyOf(e),program=adapters.programs[f],raw=account(a,program,'DIRECT_POOL').data;
+ if(f==='AMM'){
+  const p=adapters.ammState(raw,x=>new PublicKey(x));
+  const [authority,bump]=PublicKey.findProgramAddressSync([Buffer.from('amm authority')],program);
+  check(p.nonce===BigInt(bump)&&[1n,6n,7n].includes(p.status)&&p.openTime<=BigInt(Math.floor(Date.now()/1000)),'AMM_NOT_TRADABLE');
+  return {p,program,authority,mint0:p.baseMint,mint1:p.quoteMint,vault0:p.baseVault,vault1:p.quoteVault,dec0:Number(p.baseDecimals),dec1:Number(p.quoteDecimals),deps:[]};
+ }
+ check(f==='LaunchLab','UNSUPPORTED_DIRECT_VENUE');const p=adapters.launchPool(a);
+ const auth=raySdk.getPdaLaunchpadAuth(program);
+ check(p.status===0&&p.migrateType===1&&p.mintProgramFlag===0&&p.mintB.equals(NATIVE_MINT)&&p.bump===auth.nonce,'LAUNCH_NOT_TRADABLE');
+ check(raySdk.getPdaLaunchpadPoolId(program,p.mintA,p.mintB).publicKey.toBase58()===e.pool,'LAUNCH_POOL_PDA');
+ check(raySdk.getPdaLaunchpadVaultId(program,new PublicKey(e.pool),p.mintA).publicKey.equals(p.vaultA)&&raySdk.getPdaLaunchpadVaultId(program,new PublicKey(e.pool),p.mintB).publicKey.equals(p.vaultB),'LAUNCH_VAULT_PDAS');
+ return {p,program,authority:auth.publicKey,mint0:p.mintA,mint1:p.mintB,vault0:p.vaultA,vault1:p.vaultB,dec0:p.mintDecimalsA,dec1:p.mintDecimalsB,deps:[p.configId.toBase58(),p.platformId.toBase58()]};
+}
+async function currentPool(e){
+ const r=await readPair('getMultipleAccounts',[[e.pool],{encoding:'base64',commitment:'processed',minContextSlot:e.slot}],x=>check(x.context.slot>=e.slot&&x.value?.[0],'POOL_CURRENT'));
+ return r.value.value[0];
+}
+async function directSnapshot(e,initial){
+ const f=familyOf(e),known=directMeta(e,initial||await currentPool(e));
+ const mint=new PublicKey(e.mint),pool=new PublicKey(e.pool),out=getAssociatedTokenAddressSync(mint,OWNER,false,TOKEN_PROGRAM_ID);
+ const keys=[e.pool,e.solVault,e.baseVault,NATIVE_MINT.toBase58(),e.mint,WSOL.toBase58(),out.toBase58(),...known.deps];
+ const r=await readPair('getMultipleAccounts',[keys,{encoding:'base64',commitment:'processed',minContextSlot:e.slot}],x=>check(x.context.slot>=e.slot&&x.value?.length===keys.length,'DIRECT_SNAPSHOT_CONTEXT'));
+ const {context,value:v}=r.value,m=directMeta(e,v[0]);check(JSON.stringify(m.deps)===JSON.stringify(known.deps),'DIRECT_DEPS_CHANGED');
+ const solFirst=m.mint0.equals(NATIVE_MINT);check(solFirst!==m.mint1.equals(NATIVE_MINT)&&(solFirst?m.mint1:m.mint0).equals(mint),'DIRECT_MINT_IDENTITY');
+ check((solFirst?m.vault0:m.vault1).toBase58()===e.solVault&&(solFirst?m.vault1:m.vault0).toBase58()===e.baseVault,'DIRECT_VAULT_IDENTITY');
+ const va=tokenAccount(v[1],new PublicKey(e.solVault),NATIVE_MINT,m.authority,'SOL_VAULT'),vb=tokenAccount(v[2],new PublicKey(e.baseVault),mint,m.authority,'BASE_VAULT');
+ const ma=unpackMint(NATIVE_MINT,account(v[3],TOKEN_PROGRAM_ID,'SOL_MINT'),TOKEN_PROGRAM_ID),mb=unpackMint(mint,account(v[4],TOKEN_PROGRAM_ID,'BASE_MINT'),TOKEN_PROGRAM_ID);check(ma.isInitialized&&mb.isInitialized&&ma.decimals===(solFirst?m.dec0:m.dec1)&&mb.decimals===(solFirst?m.dec1:m.dec0),'DIRECT_MINT_LAYOUT');
+ const ws=tokenAccount(v[5],WSOL,NATIVE_MINT,OWNER,'WSOL',true),outA=tokenAccount(v[6],out,mint,OWNER,'OUT',true);
+ check(!mb.mintAuthority&&!mb.freezeAuthority,'TOKEN_AUTHORITIES_ACTIVE');
+ check(vb.amount>0n,'EMPTY_BASE_VAULT');
+ const dep=new Map();if(f==='LaunchLab'){
+  const config=adapters.launchDependency(v[7],'config'),platform=adapters.launchDependency(v[8],'platform');check(config.mintB.equals(NATIVE_MINT)&&config.curveType===0,'LAUNCH_CURVE_CONFIG');
+  const fee=BigInt(config.tradeFeeRate.toString())+BigInt(platform.feeRate.toString())+BigInt(platform.creatorFeeRate.toString());check(fee<=50000n,'LAUNCH_FEE_ABOVE_5_PERCENT');
+  dep.set(m.deps[0],{value:config,type:'config',epoch,slot:context.slot});dep.set(m.deps[1],{value:platform,type:'platform',epoch,slot:context.slot});
+ }else{check(va.amount>=1000000n,'AMM_SOL_VAULT_EMPTY');check(m.p.feeNumerator*20n<=m.p.feeDenominator&&m.p.feeDenominator>0n,'AMM_FEE_ABOVE_5_PERCENT')}
+ const vaultProof=[{vault:e.solVault,mint:NATIVE_MINT.toBase58(),owner:m.authority.toBase58(),program:TOKEN_PROGRAM_ID.toBase58(),decimals:ma.decimals,amount:va.amount.toString()},{vault:e.baseVault,mint:e.mint,owner:m.authority.toBase58(),program:TOKEN_PROGRAM_ID.toBase58(),decimals:mb.decimals,amount:vb.amount.toString()}];
+ return {...m,pool,mint,userOut:out,solFirst,solAmount:va.amount,baseAmount:vb.amount,preOut:outA?.amount??0n,preWSOL:ws?.amount??0n,wsExists:!!ws,outExists:!!outA,raw:v[0],dependencies:dep,slot:context.slot,cachedAt:performance.now(),snapshotEvent:{...e,slot:context.slot,vaultProof}};
+}
+function directExitPacket(e,s,amount,closeOut){
+ const f=familyOf(e),p=s.p;check(amount>0n&&amount===s.preOut,'DIRECT_EXIT_EXACT_INVENTORY');
+ fresh({stateAgeMs:performance.now()-s.cachedAt,hashAgeMs:performance.now()-blockhash.cachedAt,stateSlot:s.slot,hashSlot:blockhash.slot,nowSeconds:Math.floor(Date.now()/1000),openTime:0});
+ let ix,minimum;
+ if(f==='AMM'){
+  const ra=s.solFirst?s.solAmount-p.basePnl:s.solAmount-p.quotePnl,rb=s.solFirst?s.baseAmount-p.quotePnl:s.baseAmount-p.basePnl;
+  minimum=floorOutput(ammQuote(amount,rb,ra,p.feeNumerator,p.feeDenominator));
+  const d=Buffer.alloc(17);d[0]=16;d.writeBigUInt64LE(amount,1);d.writeBigUInt64LE(minimum,9);
+  ix=new TransactionInstruction({programId:s.program,keys:[TOKEN_PROGRAM_ID,s.pool,s.authority,s.vault0,s.vault1,s.userOut,WSOL,OWNER].map((pubkey,i)=>({pubkey,isSigner:i===7,isWritable:[1,3,4,5,6].includes(i)})),data:d});
+ }else{
+  check(typeof raySdk.Curve?.sellExactIn==='function'&&typeof raySdk.sellExactInInstruction==='function','LAUNCH_EXIT_API');
+  const c=s.dependencies.get(s.deps[0]).value,plat=s.dependencies.get(s.deps[1]).value;
+  const q=raySdk.Curve.sellExactIn({poolInfo:p,amountA:new BN(amount.toString()),protocolFeeRate:c.tradeFeeRate,platformFeeRate:plat.feeRate,curveType:c.curveType,shareFeeRate:new BN(0),creatorFeeRate:plat.creatorFeeRate,slot:s.slot});
+  check(q?.amountA?.amount&&BigInt(q.amountA.amount.toString())===amount,'LAUNCH_EXIT_INPUT_CLIPPED');
+  minimum=floorOutput(BigInt(q.amountB.toString()));check(minimum<=s.solAmount,'LAUNCH_EXIT_VAULT_LIQUIDITY');
+  const pc=raySdk.getPdaPlatformVault(s.program,p.platformId,p.mintB).publicKey,cc=raySdk.getPdaCreatorVault(s.program,p.creator,p.mintB).publicKey;
+  ix=raySdk.sellExactInInstruction(s.program,OWNER,s.authority,p.configId,p.platformId,s.pool,s.userOut,WSOL,p.vaultA,p.vaultB,p.mintA,p.mintB,TOKEN_PROGRAM_ID,TOKEN_PROGRAM_ID,pc,cc,new BN(amount.toString()),new BN(minimum.toString()),new BN(0));
+  const d=Buffer.from(ix.data),tag=createHash('sha256').update('global:sell_exact_in').digest().subarray(0,8),expected=[OWNER,s.authority,p.configId,p.platformId,s.pool,s.userOut,WSOL,p.vaultA,p.vaultB,p.mintA,p.mintB,TOKEN_PROGRAM_ID,TOKEN_PROGRAM_ID];
+  check(ix.programId.equals(s.program)&&d.length===32&&d.subarray(0,8).equals(tag)&&d.readBigUInt64LE(8)===amount&&d.readBigUInt64LE(16)===minimum&&d.readBigUInt64LE(24)===0n&&expected.every((k,i)=>ix.keys[i].pubkey.equals(k)&&ix.keys[i].isSigner===(i===0))&&ix.keys.at(-2).pubkey.equals(pc)&&ix.keys.at(-1).pubkey.equals(cc),'LAUNCH_EXIT_ENVELOPE');
+ }
+ const ins=[ComputeBudgetProgram.setComputeUnitLimit({units:600000}),ComputeBudgetProgram.setComputeUnitPrice({microLamports:50000}),ix];if(closeOut)ins.push(createCloseAccountInstruction(s.userOut,OWNER,OWNER,[],TOKEN_PROGRAM_ID));
+ const m=new TransactionMessage({payerKey:OWNER,recentBlockhash:blockhash.hash,instructions:ins}).compileToV0Message();check(m.header.numRequiredSignatures===1&&m.staticAccountKeys[0].equals(OWNER),'DIRECT_EXIT_SIGNER');
+ const tx=new VersionedTransaction(m);tx.sign([signer]);verifySignedVersionedTransaction(tx);const packet=tx.serialize();check(packet.length<=1232,'DIRECT_EXIT_PACKET_TOO_LARGE');return {tx,packet,minimum};
+}
 function safePool(s){
  check(!s.mintAuthority&&!s.freezeAuthority,'TOKEN_AUTHORITIES_ACTIVE');
  check((s.baseIn?s.baseReserve:s.quoteReserve).gten(1000000000),'SOL_RESERVE_BELOW_1_SOL');
@@ -202,13 +279,14 @@ async function currentCosts(b){
  return {rentLamports:rent.value.value,feeLamports:fee.value.value,balanceLamports:bal.value.value};
 }
 async function simBoth(b,slot,output,mint,before){
- const cfg={encoding:'base64',commitment:'processed',sigVerify:true,replaceRecentBlockhash:false,minContextSlot:slot,accounts:{encoding:'base64',addresses:[output.toBase58()]}};
+ const cfg={encoding:'base64',commitment:'processed',sigVerify:true,replaceRecentBlockhash:false,minContextSlot:slot,accounts:{encoding:'base64',addresses:[output.toBase58(),OWNER.toBase58()]}};
  const sims=await Promise.all(['helius','publicnode'].map(async provider=>{
   const t=performance.now(),r=await rpc(provider,'simulateTransaction',[Buffer.from(b.packet).toString('base64'),cfg]);
   check(r?.context?.slot>=slot&&r.value&&!r.value.err,'SIM_REJECTED_'+provider+'_'+JSON.stringify(r?.value?.err));
   const a=tokenAccount(r.value.accounts?.[0],output,mint,OWNER,'SIM_OUTPUT');
   check(a.amount-before>=b.minimum,'SIM_UNDER_FLOOR_'+provider);
-  return {provider,slot:r.context.slot,ms:elapsed(t),min:b.minimum.toString(),out:(a.amount-before).toString()};
+  const payer=r.value.accounts?.[1];check(payer&&payer.owner===SystemProgram.programId.toBase58()&&Number.isSafeInteger(payer.lamports),'SIM_PAYER_STATE');
+  return {provider,slot:r.context.slot,ms:elapsed(t),min:b.minimum.toString(),out:(a.amount-before).toString(),payerAfterLamports:payer.lamports};
  }));return sims;
 }
 async function sendOnce(b,kind,approvedPacket){
@@ -263,33 +341,49 @@ function exitPacket(s,amount,closeWs,closeOut){
  return {tx,packet,minimum,quote:BigInt(q.outputAmount.toString())};
 }
 async function attempt(e,a){
- const row={pool:e.pool,mint:e.mint,creationSignature:e.signature,creationSlot:e.slot,status:'PREFLIGHT'};report.rows.push(row);save();
+ const family=familyOf(e);
+ const row={family,pool:e.pool,mint:e.mint,creationSignature:e.signature,creationSlot:e.slot,status:'PREFLIGHT'};report.rows.push(row);save();
  try{
-  const st=fromStream(e,a);check(blockhash,'HASH_MISSING');const b=hot(st,blockhash);row.detectToVerifiedMs=+(Number(b.verifiedAtNs-BigInt(e.receivedNs))/1e6).toFixed(3);
-  // Mandatory exact current state, authorities and budget audit before ANY send.
-  const s=await inspect(e,st);safePool(s);check(s.preOut===0n,'PRIOR_TOKEN_INVENTORY');
+  let st,b,s;
+  check(blockhash,'HASH_MISSING');
+  if(family==='CPMM'){
+   if(a){try{st=fromStream(e,a);b=hot(st,blockhash);row.stateSource='EXACT_CREATION_WRITE'}catch(err){row.exactRefusal=safe(err)}}
+   if(!b){const p=poolMeta(await currentPool(e),e);s=await inspect(e,p);safePool(s);await refreshHash();b=hot(s,blockhash);st=s;row.stateSource='COHERENT_RPC_AFTER_CREATION'}
+   row.detectToVerifiedMs=+(Number(b.verifiedAtNs-BigInt(e.receivedNs))/1e6).toFixed(3);
+   if(!s)s=await inspect(e,st);safePool(s);
+  }else{
+   // When a creation write is already superseded, use a fresh raw coherent
+   // RPC snapshot rather than discard the actual launch. Keep its original clock.
+   if(a){try{b=adapters.build(e,a,blockhash,{epoch,nowNs:hr(),nowSeconds:Math.floor(Date.now()/1000),dependencies:launchDependencies});row.stateSource='EXACT_CREATION_WRITE'}catch(err){row.exactRefusal=safe(err)}}
+   s=await directSnapshot(e,a);
+   if(!b){await refreshHash();b=adapters.buildSnapshot(s.snapshotEvent,s.raw,blockhash,{epoch,nowSeconds:Math.floor(Date.now()/1000),dependencies:s.dependencies,snapshotSlot:s.slot,stateAgeMs:performance.now()-s.cachedAt});row.stateSource='COHERENT_RPC_AFTER_CREATION'}
+   row.detectToVerifiedMs=+(Number(b.verifiedAtNs-BigInt(e.receivedNs))/1e6).toFixed(3);st=s;
+  }
+  check(s.preOut===0n,'PRIOR_TOKEN_INVENTORY');
   const [cost,sims]=await Promise.all([currentCosts(b),simBoth(b,s.slot,s.userOut,s.mint,s.preOut)]);
   const missingAtas=Number(!s.wsExists)+Number(!s.outExists);
   const gross=calculateGross({buyLamports:1000000,feeLamports:cost.feeLamports,rentLamports:cost.rentLamports,missingAtas,exitFeeLamports:approval.maxFeePerTxLamports},approval);
   check(cost.balanceLamports>=gross,'INSUFFICIENT_QA_BALANCE');
+  check(sims.every(v=>cost.balanceLamports-v.payerAfterLamports<=gross-approval.maxFeePerTxLamports&&cost.balanceLamports-v.payerAfterLamports>=0),'SIM_BUY_WALLET_DEBIT_CAP');
   check(await rpc('helius','isBlockhashValid',[b.tx.message.recentBlockhash,{commitment:'confirmed'}]).then(x=>x.value===true),'BUY_HASH_INVALID');
   row.auditMs=+since(e.receivedNs).toFixed(3);row.status='APPROVED_EXACT_PACKET';row.cost={...cost,missingAtas,gross};row.simulations=sims;row.minimumOut=b.minimum.toString();
-  report.buy={pool:e.pool,mint:e.mint,creationSignature:e.signature,creationSlot:e.slot,detectToVerifiedMs:row.detectToVerifiedMs,detectToSendReadyMs:row.auditMs,plannedGrossLamports:gross};
+  report.buy={family,pool:e.pool,mint:e.mint,creationSignature:e.signature,creationSlot:e.slot,detectToVerifiedMs:row.detectToVerifiedMs,detectToSendReadyMs:row.auditMs,plannedGrossLamports:gross};
   selected=e;halt=true;save();emit('PILOT_BUY_READY',row);
   const sig=await sendOnce(b,'buy',Buffer.from(b.packet));const tx=await finalized(sig,'buy');
   if(!tx||tx.meta.err){report.status='BUY_FAILED_OR_UNKNOWN_STOP';return}
   gate.finalizedBuy=true;
-  const s2=await inspect({...e,slot:tx.slot},st);safePool(s2);
+  const s2=family==='CPMM'?await inspect({...e,slot:tx.slot},st):await directSnapshot({...e,slot:tx.slot});if(family==='CPMM')safePool(s2);
   const bought=s2.preOut;check(bought>=b.minimum&&bought>0n,'EXIT_INVENTORY_MISMATCH');
   // Prove the acquired inventory from finalized transaction metadata; do not sell unrelated inventory.
   const ix=tx.transaction.message.accountKeys.indexOf(s.userOut.toBase58());
   const post=tx.meta.postTokenBalances?.find(x=>x.accountIndex===ix&&x.mint===e.mint&&x.owner===OWNER.toBase58());
   const pre=tx.meta.preTokenBalances?.find(x=>x.accountIndex===ix);
   check(post&&BigInt(post.uiTokenAmount.amount)-BigInt(pre?.uiTokenAmount?.amount??'0')===bought,'EXIT_NOT_EXACT_ACQUIRED_INVENTORY');
-  blockhash=null;await refreshHash();const exit=exitPacket(s2,bought,!s.wsExists,!s.outExists);
+  blockhash=null;await refreshHash();const exit=family==='CPMM'?exitPacket(s2,bought,!s.wsExists,!s.outExists):directExitPacket(e,s2,bought,!s.outExists);
   const [exitCost,exitSims]=await Promise.all([currentCosts(exit),simBoth(exit,s2.slot,WSOL,NATIVE_MINT,s2.preWSOL)]);
   check(exitCost.feeLamports<=approval.maxFeePerTxLamports&&report.buy.walletDebitLamports+exitCost.feeLamports<=approval.maxGrossLamports,'EXIT_GROSS_CAP');
   check(exitCost.balanceLamports>=exitCost.feeLamports,'EXIT_FEE_BALANCE');
+  check(exitSims.every(v=>report.buy.walletDebitLamports+Math.max(0,exitCost.balanceLamports-v.payerAfterLamports)<=approval.maxGrossLamports),'SIM_EXIT_WALLET_DEBIT_CAP');
   check(await rpc('helius','isBlockhashValid',[exit.tx.message.recentBlockhash,{commitment:'confirmed'}]).then(x=>x.value===true),'EXIT_HASH_INVALID');
   report.exit={amount:bought.toString(),minimumWsol:exit.minimum.toString(),simulations:exitSims,feeQuoted:exitCost.feeLamports};save();
   const exitSig=await sendOnce(exit,'exit',Buffer.from(exit.packet));const exitTx=await finalized(exitSig,'exit');
@@ -299,20 +393,21 @@ async function attempt(e,a){
 }
 async function main(){
  await Promise.all(Object.keys(endpoints).map(async p=>check(await rpc(p,'getGenesisHash',[])===GENESIS,'WRONG_NETWORK')));
- await warmConfigs();await refreshHash();validateApproval(approval,Date.now());
+ await Promise.all([warmConfigs(),warmLaunch()]);await refreshHash();validateApproval(approval,Date.now());
  const pre=await readPair('getBalance',[OWNER.toBase58(),{commitment:'confirmed'}],r=>check(Number.isSafeInteger(r.value),'BALANCE_SCHEMA'));
- check(pre.value.value>=approval.maxGrossLamports,'QA_BALANCE_BELOW_CAP');emit('PILOT_WATCH_ARMED',{approvalId:approval.id,wallet:OWNER.toBase58(),cap:approval.maxGrossLamports,maxSends:2});
- child=spawn('python',['-u',path.join(ROOT,'qa-home/qa/raydium_stream_direct_feed.py'),'--seconds','180'],{env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',FRESH_ONLY:'1',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','inherit']});
+ check(pre.value.value>=approval.maxGrossLamports,'QA_BALANCE_BELOW_CAP');emit('PILOT_WATCH_ARMED',{approvalId:approval.id,wallet:OWNER.toBase58(),cap:approval.maxGrossLamports,maxSends:2,venues:approval.venues});
+ child=spawn('python',['-u',path.join(ROOT,'qa-home/qa/raydium_funded_live_feed.py'),'--seconds','300'],{env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',FRESH_ONLY:'1',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','inherit']});
  const timer=setInterval(()=>{if(!refreshBusy&&!halt){refreshBusy=true;refreshHash().catch(()=>{}).finally(()=>refreshBusy=false)}},500);
  const lines=readline.createInterface({input:child.stdout});let task=null;
  lines.on('line',l=>{try{const m=JSON.parse(l);if(m.kind==='SUBSCRIBED'){if(subscribed){halt=true;report.status='STREAM_EPOCH_GAP_STOP';child.kill();return;}epoch=m.epoch;subscribed=true;}
+ else if(m.kind==='DIRECT_DEP_WRITE'){const a=m.state,k=a.account;launchDependencies.delete(k);try{const type=a.stateType==='GlobalConfig'?'config':'platform';launchDependencies.set(k,{value:adapters.launchDependency(a,type),type,slot:a.slot,epoch:a.epoch})}catch{}}
  else if(m.kind==='CONFIG_WRITE'){configs.delete(m.account);try{configs.set(m.account,{c:decoded(m.state,CpmmConfigInfoLayout,'AmmConfig'),slot:m.state.slot})}catch{}}
- else if(m.kind==='SIGNAL'&&m.signal.kind==='LAUNCH'&&m.status==='EXACT'&&!active&&!halt){active=true;task=attempt(m.signal,m.state).finally(()=>{active=false;if(halt)child.kill()});}
+ else if((m.kind==='SIGNAL'||m.kind==='DIRECT_SIGNAL')&&m.signal.kind==='LAUNCH'&&approval.venues.includes(familyOf(m.signal))&&!active&&!halt){active=true;task=attempt(m.signal,m.status==='EXACT'?m.state:null).finally(()=>{active=false;if(halt)child.kill()});}
  else if(m.kind==='ALL_LAUNCH'){emit('PILOT_OBSERVED_LAUNCH',{family:m.event.family,pool:m.event.pool,slot:m.event.slot})}
  else if(m.kind==='FEED_SUMMARY'){report.feedSummary=m;}
  }catch(err){report.streamError=safe(err)}});
  await new Promise(res=>{child.on('close',res);child.on('error',res)});clearInterval(timer);if(task)await task;
  if(gate.sent===0&&report.status==='WATCHING')report.status='NO_AUTHORIZED_ELIGIBLE_CANDIDATE';
- report.actualRankProven=false;report.selected=selected?{pool:selected.pool,mint:selected.mint,signature:selected.signature,slot:selected.slot,family:'CPMM',type:'LAUNCH'}:null;save();emit('PILOT_SUMMARY',{status:report.status,broadcasts:gate.sent,buy:report.buy,exit:report.exit,rows:report.rows.length,actualRankProven:false});
+ report.actualRankProven=false;report.selected=selected?{pool:selected.pool,mint:selected.mint,signature:selected.signature,slot:selected.slot,family:familyOf(selected),type:'LAUNCH'}:null;save();emit('PILOT_SUMMARY',{status:report.status,broadcasts:gate.sent,buy:report.buy,exit:report.exit,rows:report.rows.length,actualRankProven:false});
 }
 main().catch(e=>{report.status='FATAL_STOP';report.error=safe(e);save();emit('PILOT_FATAL',report.error);child?.kill();process.exitCode=1});

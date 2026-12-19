@@ -10,7 +10,7 @@ def rank(rows,selected,own):
     sigs=[r["transaction"]["signatures"][0] for r in rows]
     if len(set(positions))!=len(rows) or len(set(sigs))!=len(rows):return {"status":"DUPLICATE_HISTORY"}
     events=[]
-    for row in rows:events.extend(e for e in decode(row) if e["family"]=="CPMM" and e["pool"]==selected["pool"])
+    for row in rows:events.extend(e for e in decode(row) if e["family"]==selected["family"] and e["pool"]==selected["pool"])
     anchors=[e for e in events if e["type"]=="LAUNCH"]
     if len(anchors)!=1 or anchors[0]["signature"]!=selected["signature"] or anchors[0]["slot"]!=selected["slot"]:return {"status":"CREATION_UNVERIFIED"}
     anchor=anchors[0];buys=[];seen=set()
