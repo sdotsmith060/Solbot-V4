@@ -1,0 +1,82 @@
+name: Read-only failed Pump buy price audit
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths: ['.github/workflows/pump-failed-price-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 5
+    steps:
+      - name: Read finalized creation and curve history
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: |
+          python - <<'PY'
+          import base64, hashlib, json, os, struct, time, urllib.request
+          MINT='E3xLYr9r5QeyCCr2yEBMsvqrrpQa3q21iBKfoae2pump'
+          CURVE='G2GAqdnGRv3EvDhDWLWpaAMJe37mwALPiQ9mqzibCN63'
+          BUY='716xevR21VZR9ohDGBUdXj5yULKuqTDkhja2CL5HYLnuynwbgcXu8ypkqJZWzAjNpD34rXajHcFkVYknW8Zbxka'
+          CREATION='v7YKr4eqCHN3rNpQRU9oqphPBtnLjJ7c1hy7U2C2EjZr32JEeroDiRgVgr4QhcGA1P7Fdm6GBtk53EsQBvevwWg'
+          START_SLOT=483487234
+          ALPH='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+          def decode(s):
+           n=0
+           for c in s:n=n*58+ALPH.index(c)
+           return bytes([0])*(len(s)-len(s.lstrip('1')))+n.to_bytes((n.bit_length()+7)//8,'big')
+          def rpc(method,params):
+           body=json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params)).encode()
+           for attempt in range(4):
+            try:
+             req=urllib.request.Request(os.environ['RPC_URL_2'],body,{'Content-Type':'application/json'})
+             with urllib.request.urlopen(req,timeout=25) as response:out=json.load(response)
+             if 'error' in out:raise ValueError(out['error'])
+             return out['result']
+            except Exception:
+             if attempt==3:raise
+             time.sleep(attempt+1)
+          def show(k,v):print(k+'='+json.dumps(v),flush=True)
+          cfg=dict(commitment='finalized',encoding='json',maxSupportedTransactionVersion=127)
+          failed=rpc('getTransaction',[BUY,cfg]); created=rpc('getTransaction',[CREATION,cfg])
+          assert failed and created and failed['meta']['err'] and created['slot']==START_SLOT
+          ix=failed['transaction']['message']['instructions'][3]
+          data=decode(ix['data']);assert len(data)>=24
+          budget,minimum=struct.unpack_from('<QQ',data,8)
+          show('FAILED_BUY',dict(slot=failed['slot'],blockTime=failed['blockTime'],fee=failed['meta']['fee'],budget=budget,minimumTokens=minimum,error=failed['meta']['err']))
+          tag=hashlib.sha256(b'event:TradeEvent').digest()[:8];raw=decode(MINT)
+          def trades(row):
+           out=[]
+           if row['meta']['err']:return out
+           for line in row['meta']['logMessages'] or []:
+            if not line.startswith('Program data: '):continue
+            try:b=base64.b64decode(line[14:])
+            except ValueError:continue
+            if len(b)<129 or b[:8]!=tag or b[8:40]!=raw:continue
+            sol,tok=struct.unpack_from('<QQ',b,40);ts,vs,vt=struct.unpack_from('<qQQ',b,89)
+            if sol and tok and vs and vt:out.append(dict(ts=ts,sol=sol,tok=tok,buy=bool(b[56]),vs=vs,vt=vt,slot=row['slot']))
+           return out
+          rows=[];cursor=None
+          for pageNo in range(10):
+           opts=dict(cfg,transactionDetails='full',sortOrder='asc',limit=100,filters={'status':'succeeded','slot':{'gte':START_SLOT}})
+           if cursor:opts['paginationToken']=cursor
+           page=rpc('getTransactionsForAddress',[CURVE,opts])
+           batch=page.get('data',[]);rows.extend(batch);cursor=page.get('paginationToken')
+           if not cursor or (batch and batch[-1].get('blockTime') and batch[-1]['blockTime']>=failed['blockTime']+210):break
+          events=[(row,e) for row in rows for e in trades(row)]
+          show('COVERAGE',dict(pages=pageNo+1,rows=len(rows),events=len(events),lastBlockTime=rows[-1]['blockTime'] if rows else None,hasMore=bool(cursor)))
+          if not events:quit()
+          buys=[(row,e) for row,e in events if e['buy']]
+          show('EARLY_BUYS',[dict(slot=e['slot'],signature=row['transaction']['signatures'][0],sol=e['sol'],tok=e['tok']) for row,e in buys[:8]])
+          show('CREATION_BUYS',sum(row['transaction']['signatures'][0]==CREATION for row,e in buys))
+          for horizon in [0,15,60,120,180,210]:
+           target=failed['blockTime']+horizon
+           eligible=[e for row,e in events if e['ts']<=target]
+           if not eligible:continue
+           e=eligible[-1]
+           upper=minimum*e['vs']//(e['vt']+minimum)
+           show('HORIZON',dict(seconds=horizon,ageSeconds=target-e['ts'],slot=e['slot'],virtualSol=e['vs'],virtualToken=e['vt'],upperBoundGrossExitAtMinimum=upper,upperBoundNetBeforeSellFees=upper-budget-50000,events=len(eligible)))
+          
+          PY
