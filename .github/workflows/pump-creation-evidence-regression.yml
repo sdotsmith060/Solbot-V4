@@ -1,0 +1,25 @@
+name: Pump creation evidence regression
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths: ['.github/workflows/pump-creation-evidence-regression.yml']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check creation-trade decoding without keys or RPC
+        run: |
+          python -m pip install -q 'grpcio>=1.70,<2'
+          python -m py_compile qa/pump-profit-collector.py
+          PYTHONPATH=qa PUBLICNODE_TOKEN=fixture python -m unittest qa/test_pump_profit_collector.py
+          node --check qa/pump-creation-slot-once.cjs
