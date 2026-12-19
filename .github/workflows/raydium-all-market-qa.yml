@@ -1,0 +1,71 @@
+name: Raydium all-market mainnet shadow QA - no broadcast
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths:
+      - '.github/workflows/raydium-all-market-qa.yml'
+      - 'qa/raydium_all_market_scan.py'
+      - 'qa/raydium-all-market-signed-race.cjs'
+      - 'qa/test_raydium_all_market_scan.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raydium-all-market-no-broadcast
+  cancel-in-progress: true
+jobs:
+  all-market:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 6
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      CI: 'true'
+      NODE_ENV: 'test'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline decoder and syntax checks
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/production-source.txt
+          node --check qa-home/qa/raydium-all-market-signed-race.cjs
+          python -m unittest discover -s qa-home/qa -p 'test_raydium_all_market_scan.py' -v
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install -q 'grpcio>=1.70,<2'
+      - name: Mainnet stream, finalized history, original builders and simulation
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=3s 275s node qa-home/qa/raydium-all-market-signed-race.cjs 2>&1 | tee results/all-market.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-all-market-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
