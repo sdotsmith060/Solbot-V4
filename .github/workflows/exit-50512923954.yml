@@ -1,0 +1,64 @@
+name: Close LaunchLab position from run 50512923954
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths:
+      - '.github/workflows/exit-50512923954.yml'
+permissions:
+  contents: read
+concurrency:
+  group: raydium-one-shot-funded
+  cancel-in-progress: false
+jobs:
+  funded:
+    if: github.run_attempt == 1 && contains(github.event.head_commit.message, '[close-50512923954]')
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 14
+    env:
+      NODE_ENV: 'test'
+      JITO_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fail-closed approval and guard regression
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/production-source.txt
+          node --check qa-home/qa/raydium-funded-pilot-runner.cjs
+          node qa-home/qa/raydium-funded-pilot-guard.test.cjs
+          node --check qa-home/qa/raydium-funded-direct-adapters.cjs
+          python -m py_compile qa-home/qa/raydium_funded_live_feed.py
+          node qa-home/qa/raydium-cpmm-fast-policy.test.cjs
+          python -m py_compile qa-home/qa/raydium_funded_pilot_rank.py
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install -q 'grpcio>=1.70,<2'
+      - name: Sell the exact token balance acquired in the finalized buy
+        env:
+          PAYMENT_AUTHORIZATION: EXIT_ONLY_50512923954
+          DRY_RUN: 'false'
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=3s 780s node qa-home/qa/raydium-funded-pilot-runner.cjs 2>&1 | tee results/funded-pilot.log
