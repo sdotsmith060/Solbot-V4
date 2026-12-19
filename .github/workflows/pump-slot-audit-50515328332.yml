@@ -1,0 +1,45 @@
+name: Audit finalized slot of timed Pump submission
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths: ['.github/workflows/pump-slot-audit-50515328332.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Locate finalized creation receipt for submitted mint
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: |
+          python - <<'PY'
+          import urllib.request,os,json
+          sig='3x4zp1VLEKffnHoNAgM5H18c8ePPUJWKGD1wfjKF74XArrxHBMz5Niij559zWjVL9ZbMqz1ABNWtBhcugJPvaoev'
+          program='6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P'
+          def rpc(method,params):
+              q=urllib.request.Request(os.environ['RPC_URL_2'],json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params)).encode(),{'Content-Type':'application/json'})
+              with urllib.request.urlopen(q,timeout=10) as r: return json.load(r)['result']
+          def tx(s): return rpc('getTransaction',[s,{'commitment':'finalized','encoding':'json','maxSupportedTransactionVersion':127}])
+          t=tx(sig);m=t['transaction']['message'];ks=m['accountKeys'];ix=next(ix for ix in m['instructions'] if ks[ix['programIdIndex']]==program)
+          mint=ks[ix['accounts'][1]]
+          print('ATTEMPT',t['slot'],mint,t['meta']['fee'],[l for l in t['meta']['logMessages'] if 'Error' in l or 'Left:' in l or 'Right:' in l])
+          history=rpc('getSignaturesForAddress',[mint,{'commitment':'finalized','before':sig,'limit':100}])
+          for row in reversed(history):
+              if row['err']:continue
+              other=tx(row['signature'])
+              if not other:continue
+              om=other['transaction']['message'];keys=om['accountKeys'];loaded=other['meta'].get('loadedAddresses') or {};keys=keys+loaded.get('writable',[])+loaded.get('readonly',[])
+              ixs=om['instructions']+sum((g['instructions'] for g in other['meta'].get('innerInstructions') or []),[])
+              import hashlib
+              def decode(s):
+                  n=0
+                  for c in s:n=n*58+'123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'.index(c)
+                  return b'\0'*(len(s)-len(s.lstrip('1')))+n.to_bytes((n.bit_length()+7)//8,'big')
+              tags={hashlib.sha256(('global:'+name).encode()).digest()[:8] for name in ['create','create_v2']}
+              if any(keys[i['programIdIndex']]==program and i['accounts'] and keys[i['accounts'][0]]==mint and decode(i['data'])[:8] in tags for i in ixs):
+                  print('CREATION',other['slot'],row['signature'],'OFFSET',t['slot']-other['slot']);break
+          else:raise RuntimeError('Creation unavailable')
+          PY
