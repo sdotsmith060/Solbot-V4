@@ -67,7 +67,7 @@ jobs:
           show('CURVE',dict(slot=acc['context']['slot'],complete=bool(b[48]),virtualSol=vs,virtualToken=vt,realSol=rs,rawGrossExit=out(vs,vt)))
           latest=rpc('getSignaturesForAddress',[curve,{'limit':5,'commitment':'finalized'}]);show('RECENT',[(i['slot'],i['blockTime'],i['err'] is None) for i in latest])
           rows=[];cursor=None
-          for _ in range(30):
+          for _ in range(75):
               opts=dict(cfg,transactionDetails='full',sortOrder='asc',limit=100,filters={'status':'succeeded','slot':{'gte':483482502}})
               if cursor:opts['paginationToken']=cursor
               page=rpc('getTransactionsForAddress',[curve,opts]);rows.extend(page['data']);cursor=page.get('paginationToken')
@@ -82,7 +82,8 @@ jobs:
               if es:
                   ee=es[-1];show('HORIZON',dict(sec=sec,age=target-ee['ts'],gross=out(ee['vs'],ee['vt']),buys=sum(i['buy'] for i in es),sells=sum(not i['buy'] for i in es)))
           after=[e for e in events if z['slot']<=e['slot'] and e['ts']<=start+300]
-          if after:show('BEST_GROSS_FIRST_5MIN',max(out(e['vs'],e['vt']) for e in after))
+          if after:
+              peak=max(after,key=lambda e:out(e['vs'],e['vt']));show('BEST_GROSS_FIRST_5MIN',dict(sec=peak['ts']-start,gross=out(peak['vs'],peak['vt'])))
           
           prior=[]
           for sl in rpc('getBlocks',[483482502,a['slot'],{'commitment':'finalized'}]):
