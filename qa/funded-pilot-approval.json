@@ -9,7 +9,10 @@
   "maxAtaRentLamports": 754475,
   "id": "cpmm-funded-1797671853",
   "approvedAtUtc": "2026-12-19T09:17:32.000Z",
-  "expiresUtc": "2026-12-19T09:31:33.000Z",
+  "expiresUtc": "2026-12-19T09:17:32.000Z",
+  "retired": true,
   "startupRetryFromRun": 50469843156,
-  "startupFailure": "RPC_URL missing before signer or submission initialized"
+  "completedRun": 50469999903,
+  "result": "NO_AUTHORIZED_ELIGIBLE_CANDIDATE",
+  "broadcasts": 0
 }
