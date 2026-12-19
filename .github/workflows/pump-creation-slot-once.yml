@@ -13,7 +13,7 @@ jobs:
     if: github.run_attempt == 1 && contains(github.event.head_commit.message, '[pump-timed-once]')
     runs-on: ubuntu-24.04
     environment: Test
-    timeout-minutes: 14
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,7 +47,7 @@ jobs:
           node baseline/qa/publicnode-fixed-input-stream-state.test.cjs
       - name: Watch real launches and time one funded dispatch
         env:
-          TRIAL_EXPIRES: '2026-12-19T17:31:47.814Z'
+          TRIAL_EXPIRES: '2026-12-19T17:48:23.301Z'
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
@@ -94,16 +94,21 @@ jobs:
                   msg=row['transaction']['message']; m=row['meta']; loaded=m.get('loadedAddresses') or {}
                   keys=msg['accountKeys']+loaded.get('writable',[])+loaded.get('readonly',[])
                   if pool not in keys: continue
-                  if m.get('innerInstructions') is None: uncertain.append(sig)
-                  inner={g['index']:g['instructions'] for g in (m.get('innerInstructions') or [])}
-                  for n,outer in enumerate(msg['instructions']):
-                      for ix in [outer]+inner.get(n,[]):
-                          if keys[ix['programIdIndex']]!=pid or keys.index(pool) not in ix['accounts']: continue
-                          typ=tags.get(decode(ix['data'])[:8])
-                          if typ and typ.startswith('buy'):
-                              buys.append(dict(slot=slot,index=index,signature=sig,payer=keys[0]))
-                              if sig==own:
-                                  print('RANK_RESULT='+json.dumps(dict(purchaseRank=len(buys),priorPurchases=len(buys)-1,first=buys[0],our=buys[-1],uncertain=uncertain)));quit()
-                          elif typ is None and sig!=creation: uncertain.append(sig)
+                  import base64
+                  logs=m.get('logMessages') or []; stack=[]; events=[]
+                  for line in logs:
+                      if line.startswith('Program ') and ' invoke [' in line:
+                          stack.append(line.split()[1])
+                      elif line.startswith('Program ') and (line.endswith(' success') or ' failed:' in line):
+                          if stack: stack.pop()
+                      elif line.startswith('Program data: ') and stack and stack[-1]==pid:
+                          data=base64.b64decode(line[14:])
+                          if len(data)>=89 and data[:8]==hashlib.sha256(b'event:TradeEvent').digest()[:8] and data[8:40]==decode(d['launch']['mint']) and data[56]==1:
+                              events.append(dict(slot=slot,index=index,signature=sig,payer=keys[0]))
+                  if not logs or any('truncated' in l.lower() for l in logs): uncertain.append(sig)
+                  buys.extend(events)
+                  if sig==own and events:
+                      embeds=sum(e['signature']==creation for e in buys)
+                      print('RANK_RESULT='+json.dumps(dict(purchaseRank=len(buys),postCreationRank=len(buys)-embeds,embedded=embeds,first=buys[0],our=buys[-1],uncertain=uncertain)));quit()
           raise RuntimeError('Missing buy in finalized block range')
           PY
