@@ -1,0 +1,109 @@
+name: Pump creation-slot funded speed trial
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths: ['.github/workflows/pump-creation-slot-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raydium-one-shot-funded
+  cancel-in-progress: false
+jobs:
+  timed:
+    if: github.run_attempt == 1 && contains(github.event.head_commit.message, '[pump-timed-once]')
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: 2a88ab010b30e12dc89287567d5a68d4484bd6bf
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned modules and verify baseline
+        run: |
+          mkdir -p results
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install -q 'grpcio>=1.70,<2'
+          node --check qa-home/qa/pump-creation-slot-once.cjs
+          node baseline/qa/publicnode-fixed-input-policy.test.cjs
+          node baseline/qa/publicnode-fixed-input-stream-state.test.cjs
+      - name: Watch real launches and time one funded dispatch
+        env:
+          TRIAL_EXPIRES: '2026-12-19T17:22:38.836Z'
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: node qa-home/qa/pump-creation-slot-once.cjs
+      - name: Finalized creation to buy audit
+        if: always() && hashFiles('results/timed.json') != ''
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request, hashlib, time
+          d=json.load(open('results/timed.json'))
+          if not d.get('launch') or not d.get('buy',{}).get('tokens'): quit()
+          pool=d['launch']['curve']; creation=d['launch']['signature']; own=d['buy']['signature']
+          def rpc(method, params):
+              for i in range(5):
+                  try:
+                      body=json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params)).encode()
+                      req=urllib.request.Request(os.environ['RPC_URL_2'],body,{'Content-Type':'application/json'})
+                      with urllib.request.urlopen(req,timeout=30) as response: obj=json.load(response)
+                      if 'error' in obj: raise ValueError(str(obj['error'].get('code')))
+                      return obj['result']
+                  except (OSError,ValueError):
+                      if i==4: raise
+                      time.sleep(i+1)
+          def decode(s):
+              n=0
+              for c in s: n=n*58+'123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'.index(c)
+              return b'\0'*(len(s)-len(s.lstrip('1')))+n.to_bytes((n.bit_length()+7)//8,'big')
+          tags={hashlib.sha256(('global:'+a).encode()).digest()[:8]:a for a in ['buy','buy_exact_sol_in','buy_v2','buy_exact_sol_in_v2','buy_v3','buy_exact_quote_in_v3','sell','sell_v2','sell_v3']}
+          cfg=dict(encoding='json',commitment='finalized',maxSupportedTransactionVersion=127)
+          tx=rpc('getTransaction',[own,cfg]); msg=tx['transaction']['message']; pid=None
+          for ix in msg['instructions']:
+              if decode(ix['data'])[:8] in tags: pid=msg['accountKeys'][ix['programIdIndex']]
+          assert pid
+          armed=False
+          buys=[]; uncertain=[]
+          for slot in rpc('getBlocks',[d['launch']['slot'],d['buy']['slot'],{'commitment':'finalized'}]):
+              block=rpc('getBlock',[slot,dict(cfg,transactionDetails='full',rewards=False)])
+              for index,row in enumerate(block['transactions']):
+                  sig=row['transaction']['signatures'][0]
+                  if sig==creation: armed=True
+                  if not armed or row['meta']['err']: continue
+                  msg=row['transaction']['message']; m=row['meta']; loaded=m.get('loadedAddresses') or {}
+                  keys=msg['accountKeys']+loaded.get('writable',[])+loaded.get('readonly',[])
+                  if pool not in keys: continue
+                  if m.get('innerInstructions') is None: uncertain.append(sig)
+                  inner={g['index']:g['instructions'] for g in (m.get('innerInstructions') or [])}
+                  for n,outer in enumerate(msg['instructions']):
+                      for ix in [outer]+inner.get(n,[]):
+                          if keys[ix['programIdIndex']]!=pid or keys.index(pool) not in ix['accounts']: continue
+                          typ=tags.get(decode(ix['data'])[:8])
+                          if typ and typ.startswith('buy'):
+                              buys.append(dict(slot=slot,index=index,signature=sig,payer=keys[0]))
+                              if sig==own:
+                                  print('RANK_RESULT='+json.dumps(dict(purchaseRank=len(buys),priorPurchases=len(buys)-1,first=buys[0],our=buys[-1],uncertain=uncertain)));quit()
+                          elif typ is None and sig!=creation: uncertain.append(sig)
+          raise RuntimeError('Missing buy in finalized block range')
+          PY
