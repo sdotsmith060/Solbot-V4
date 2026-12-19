@@ -8,6 +8,12 @@ _locked=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(_locked)
 account_filter,account_event,proof,relation,exact_key,write_key,POOL_TAG,CONFIG_TAG=(
     getattr(_locked,n) for n in ("account_filter","account_event","proof","relation","exact_key","write_key","POOL_TAG","CONFIG_TAG"))
 from raydium_cpmm_shadow_race_feed import parse_frame
+def launch_ineligibility(e):
+    if e["family"] not in ("CPMM","AMM","LaunchLab"):return "OBSERVE_ONLY_VENUE"
+    if not e.get("solPair"):return "NON_SOL_PAIR"
+    if any(x!=SPL for x in e["tokenPrograms"]):return "NON_CLASSIC_SPL"
+    if e["family"]=="CPMM" and e["variant"]=="initialize_with_permission":return "PERMISSIONED_INITIALIZE"
+    return "SIGNER_PROOF_UNAVAILABLE" if e["family"]=="CPMM" else "SIGNAL_UNAVAILABLE"
 def launch_signal(e,p,raw):
     # Same full account identity as the original fast path; include InitializeV2.
     if e["family"]!="CPMM" or e["type"]!="LAUNCH" or not e.get("solPair") or any(x!=SPL for x in e["tokenPrograms"]) or e["variant"]=="initialize_with_permission":return None
@@ -98,6 +104,9 @@ async def run(seconds):
                                     if s:sigs.append(s)
                                     ds=direct_signal(e)
                                     if ds:sigs.append(ds)
+                                    if not s and not ds:
+                                        reason=launch_ineligibility(e);counts[f+":LAUNCH_INELIGIBLE:"+reason]+=1
+                                        emit("LAUNCH_INELIGIBLE",family=f,pool=e["pool"],slot=e["slot"],reason=reason)
                                 elif t=="SWAP":
                                     if e.get("direction")=="BUY_SOL" and buy_n<15000:
                                         buys[(f,e["pool"])].append(e);buy_n+=1

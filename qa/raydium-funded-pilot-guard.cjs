@@ -13,6 +13,23 @@ function calculateGross({buyLamports,feeLamports,rentLamports,missingAtas,exitFe
  check(buyLamports===a.buyLamports&&feeLamports<=a.maxFeePerTxLamports&&exitFeeLamports<=a.maxFeePerTxLamports&&rentLamports<=a.maxAtaRentLamports&&missingAtas<=2,'COST_OVERRIDE');
  const gross=buyLamports+feeLamports+rentLamports*missingAtas+exitFeeLamports;check(gross<=a.maxGrossLamports,'GROSS_CAP_EXCEEDED');return gross;
 }
+// Use only payer balances from the same signed simulation. A separate balance
+// RPC (even on the same provider) can be from a different slot/bank.
+function simulationDebit(sim,payerAfter,accountCount){
+ const {preBalances,postBalances,fee}=sim;
+ check(Array.isArray(preBalances)&&Array.isArray(postBalances)&&preBalances.length===accountCount&&postBalances.length===accountCount,'SIM_BANK_BALANCES_UNAVAILABLE');
+ check([preBalances[0],postBalances[0],fee,payerAfter].every(v=>Number.isSafeInteger(v)&&v>=0)&&fee>0,'SIM_BANK_BALANCE_SCHEMA');
+ check(postBalances[0]===payerAfter,'SIM_PAYER_POST_MISMATCH');
+ return {payerBeforeLamports:preBalances[0],payerAfterLamports:postBalances[0],feeLamports:fee,debitLamports:preBalances[0]-postBalances[0]};
+}
+function assertBuyDebit(sim,gross,quotedFee,a){
+ check(sim.feeLamports===quotedFee&&sim.feeLamports<=a.maxFeePerTxLamports,'SIM_BUY_FEE_MISMATCH');
+ check(sim.payerBeforeLamports>=gross&&sim.debitLamports>=a.buyLamports+sim.feeLamports&&sim.debitLamports<=gross-a.maxFeePerTxLamports,'SIM_BUY_WALLET_DEBIT_CAP');
+}
+function assertExitDebit(sim,buyDebit,quotedFee,a){
+ check(sim.feeLamports===quotedFee&&sim.feeLamports<=a.maxFeePerTxLamports,'SIM_EXIT_FEE_MISMATCH');
+ check(Number.isSafeInteger(buyDebit)&&buyDebit>=0&&sim.payerBeforeLamports>=sim.feeLamports&&buyDebit+Math.max(sim.feeLamports,sim.debitLamports)<=a.maxGrossLamports,'SIM_EXIT_WALLET_DEBIT_CAP');
+}
 // The sender accepts only a previously validated byte-identical envelope and
 // monotonically burns its permit BEFORE the HTTP call. An uncertain call also
 // burns the permit; it cannot be retried with a new or identical signature.
@@ -22,4 +39,4 @@ function assertEnvelope(gate,kind,packet,approvedPacket){
  check(gate.sent===0&&kind==='buy'||gate.sent===1&&gate.finalizedBuy===true&&kind==='exit','SEND_STATE');
  gate.sent++;return gate.sent;
 }
-module.exports={validateApproval,calculateGross,assertEnvelope};
+module.exports={validateApproval,calculateGross,simulationDebit,assertBuyDebit,assertExitDebit,assertEnvelope};

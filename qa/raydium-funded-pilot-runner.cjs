@@ -10,7 +10,7 @@ const ROOT=process.cwd(), OUT=path.join(ROOT,'results');
 check(process.env.PAYMENT_AUTHORIZATION==='EXPLICIT_ONE_SHOT_RAYDIUM'&&process.env.DRY_RUN==='false'&&process.env.JITO_ENABLED==='false','EXPLICIT_APPROVAL_REQUIRED');
 check(process.env.GITHUB_EVENT_NAME==='push'&&process.env.GITHUB_RUN_ATTEMPT==='1'&&process.env.GITHUB_REF==='refs/heads/qa/raydium-cpmm-live-signing-2026-12-19','ONE_SHOT_BRANCH_OR_ATTEMPT');
 const approval=JSON.parse(fs.readFileSync(path.join(ROOT,'qa-home/qa/funded-pilot-approval.json'),'utf8'));
-const {validateApproval,calculateGross,assertEnvelope}=require('./raydium-funded-pilot-guard.cjs');
+const {validateApproval,calculateGross,simulationDebit,assertBuyDebit,assertExitDebit,assertEnvelope}=require('./raydium-funded-pilot-guard.cjs');
 validateApproval(approval,Date.now());
 check(!process.env.ADMIN_WALLET_PRIVATE_KEY,'ADMIN_KEY_FORBIDDEN');
 const helius=new URL(process.env.RPC_URL_2||'');
@@ -286,7 +286,8 @@ async function simBoth(b,slot,output,mint,before){
   const a=tokenAccount(r.value.accounts?.[0],output,mint,OWNER,'SIM_OUTPUT');
   check(a.amount-before>=b.minimum,'SIM_UNDER_FLOOR_'+provider);
   const payer=r.value.accounts?.[1];check(payer&&payer.owner===SystemProgram.programId.toBase58()&&Number.isSafeInteger(payer.lamports),'SIM_PAYER_STATE');
-  return {provider,slot:r.context.slot,ms:elapsed(t),min:b.minimum.toString(),out:(a.amount-before).toString(),payerAfterLamports:payer.lamports};
+  const debit=simulationDebit(r.value,payer.lamports,b.tx.message.staticAccountKeys.length);
+  return {provider,slot:r.context.slot,ms:elapsed(t),min:b.minimum.toString(),out:(a.amount-before).toString(),...debit};
  }));return sims;
 }
 async function sendOnce(b,kind,approvedPacket){
@@ -364,7 +365,8 @@ async function attempt(e,a){
   const missingAtas=Number(!s.wsExists)+Number(!s.outExists);
   const gross=calculateGross({buyLamports:1000000,feeLamports:cost.feeLamports,rentLamports:cost.rentLamports,missingAtas,exitFeeLamports:approval.maxFeePerTxLamports},approval);
   check(cost.balanceLamports>=gross,'INSUFFICIENT_QA_BALANCE');
-  check(sims.every(v=>cost.balanceLamports-v.payerAfterLamports<=gross-approval.maxFeePerTxLamports&&cost.balanceLamports-v.payerAfterLamports>=0),'SIM_BUY_WALLET_DEBIT_CAP');
+  row.cost={...cost,missingAtas,gross};row.simulations=sims;row.minimumOut=b.minimum.toString();save();
+  for(const sim of sims)assertBuyDebit(sim,gross,cost.feeLamports,approval);
   check(await rpc('helius','isBlockhashValid',[b.tx.message.recentBlockhash,{commitment:'confirmed'}]).then(x=>x.value===true),'BUY_HASH_INVALID');
   row.auditMs=+since(e.receivedNs).toFixed(3);row.status='APPROVED_EXACT_PACKET';row.cost={...cost,missingAtas,gross};row.simulations=sims;row.minimumOut=b.minimum.toString();
   report.buy={family,pool:e.pool,mint:e.mint,creationSignature:e.signature,creationSlot:e.slot,detectToVerifiedMs:row.detectToVerifiedMs,detectToSendReadyMs:row.auditMs,plannedGrossLamports:gross};
@@ -383,7 +385,8 @@ async function attempt(e,a){
   const [exitCost,exitSims]=await Promise.all([currentCosts(exit),simBoth(exit,s2.slot,WSOL,NATIVE_MINT,s2.preWSOL)]);
   check(exitCost.feeLamports<=approval.maxFeePerTxLamports&&report.buy.walletDebitLamports+exitCost.feeLamports<=approval.maxGrossLamports,'EXIT_GROSS_CAP');
   check(exitCost.balanceLamports>=exitCost.feeLamports,'EXIT_FEE_BALANCE');
-  check(exitSims.every(v=>report.buy.walletDebitLamports+Math.max(0,exitCost.balanceLamports-v.payerAfterLamports)<=approval.maxGrossLamports),'SIM_EXIT_WALLET_DEBIT_CAP');
+  report.exit={amount:bought.toString(),minimumWsol:exit.minimum.toString(),simulations:exitSims,feeQuoted:exitCost.feeLamports};save();
+  for(const sim of exitSims)assertExitDebit(sim,report.buy.walletDebitLamports,exitCost.feeLamports,approval);
   check(await rpc('helius','isBlockhashValid',[exit.tx.message.recentBlockhash,{commitment:'confirmed'}]).then(x=>x.value===true),'EXIT_HASH_INVALID');
   report.exit={amount:bought.toString(),minimumWsol:exit.minimum.toString(),simulations:exitSims,feeQuoted:exitCost.feeLamports};save();
   const exitSig=await sendOnce(exit,'exit',Buffer.from(exit.packet));const exitTx=await finalized(exitSig,'exit');
@@ -404,6 +407,7 @@ async function main(){
  else if(m.kind==='CONFIG_WRITE'){configs.delete(m.account);try{configs.set(m.account,{c:decoded(m.state,CpmmConfigInfoLayout,'AmmConfig'),slot:m.state.slot})}catch{}}
  else if((m.kind==='SIGNAL'||m.kind==='DIRECT_SIGNAL')&&m.signal.kind==='LAUNCH'&&approval.venues.includes(familyOf(m.signal))&&!active&&!halt){active=true;task=attempt(m.signal,m.status==='EXACT'?m.state:null).finally(()=>{active=false;if(halt)child.kill()});}
  else if(m.kind==='ALL_LAUNCH'){emit('PILOT_OBSERVED_LAUNCH',{family:m.event.family,pool:m.event.pool,slot:m.event.slot})}
+ else if(m.kind==='LAUNCH_INELIGIBLE'){(report.ineligibleLaunches??=[]).push({family:m.family,pool:m.pool,slot:m.slot,reason:m.reason});save();emit('PILOT_LAUNCH_INELIGIBLE',{family:m.family,pool:m.pool,slot:m.slot,reason:m.reason})}
  else if(m.kind==='FEED_SUMMARY'){report.feedSummary=m;emit('PILOT_FEED_SUMMARY',m);}
  }catch(err){report.streamError=safe(err)}});
  await new Promise(res=>{child.on('close',res);child.on('error',res)});clearInterval(timer);if(task)await task;

@@ -13,9 +13,9 @@
   "maxFeePerTxLamports": 35000,
   "maxAtaRentLamports": 754475,
   "watchSeconds": 600,
-  "id": "raydium-fresh-reserved-1797673874",
-  "approvedAtUtc": "2026-12-19T09:51:13.000Z",
-  "expiresUtc": "2026-12-19T10:05:14.000Z",
-  "previousClosedRun": 50472114908,
-  "scope": "user chose reserve one real purchase for next fresh launch only; no active pool control"
+  "id": "raydium-fresh-debit-1797675171",
+  "approvedAtUtc": "2026-12-19T10:12:51.871Z",
+  "expiresUtc": "2026-12-19T10:26:51.871Z",
+  "previousClosedRun": 50472907903,
+  "scope": "User requested continue with real purchase; fresh launch only, identical capped QA wallet authorization."
 }

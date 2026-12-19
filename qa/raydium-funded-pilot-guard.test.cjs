@@ -1,6 +1,16 @@
-const assert=require('node:assert/strict'),{validateApproval,calculateGross,assertEnvelope}=require('./raydium-funded-pilot-guard.cjs');
+const assert=require('node:assert/strict'),{validateApproval,calculateGross,simulationDebit,assertBuyDebit,assertExitDebit,assertEnvelope}=require('./raydium-funded-pilot-guard.cjs');
 const now=Date.now(),a={schema:'RAYDIUM_ONE_SHOT_V2',venues:['CPMM','AMM','LaunchLab'],wallet:'DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs',buyLamports:1000000,maxGrossLamports:3000000,maxSends:2,noJito:true,maxFeePerTxLamports:35000,maxAtaRentLamports:754475,id:'authorized-test-1',approvedAtUtc:new Date(now-1000).toISOString(),expiresUtc:new Date(now+60000).toISOString()};
 assert.equal(validateApproval(a,now),a);assert.throws(()=>validateApproval({...a,maxGrossLamports:3000001},now),/CAP/);assert.throws(()=>validateApproval(a,now+61000),/EXPIRED/);
 assert.equal(calculateGross({buyLamports:1000000,feeLamports:35000,rentLamports:754475,missingAtas:2,exitFeeLamports:35000},a),2578950);
 assert.throws(()=>calculateGross({buyLamports:1000000,feeLamports:35001,rentLamports:754475,missingAtas:2,exitFeeLamports:35000},a),/OVERRIDE/);
+const sim=simulationDebit({preBalances:[5000000,0],postBalances:[3210525,754475],fee:35000},3210525,2);
+assert.equal(sim.debitLamports,1789475);
+assert.doesNotThrow(()=>assertBuyDebit(sim,1824475,35000,a));
+assert.throws(()=>assertBuyDebit({...sim,debitLamports:1789476},1824475,35000,a),/DEBIT_CAP/);
+assert.throws(()=>assertBuyDebit({...sim,feeLamports:35001},1824475,35000,a),/FEE/);
+assert.throws(()=>assertBuyDebit({...sim,debitLamports:1000000},1824475,35000,a),/DEBIT_CAP/);
+assert.throws(()=>simulationDebit({fee:35000},3210525,2),/BALANCES_UNAVAILABLE/);
+assert.throws(()=>simulationDebit({preBalances:[5000000,0],postBalances:[3210525,754475],fee:35000},3210526,2),/MISMATCH/);
+assert.doesNotThrow(()=>assertExitDebit({...sim,debitLamports:-719475},1789475,35000,a));
+assert.throws(()=>assertExitDebit({...sim,debitLamports:-719475},2999999,35000,a),/DEBIT_CAP/);
 const gate={sent:0,finalizedBuy:false},b=Buffer.from('signed');assert.throws(()=>assertEnvelope(gate,'buy',b,Buffer.from('different')),/CHANGED/);assert.throws(()=>assertEnvelope(gate,'exit',b,b),/STATE/);assert.equal(assertEnvelope(gate,'buy',b,b),1);assert.throws(()=>assertEnvelope(gate,'buy',b,b),/STATE/);assert.throws(()=>assertEnvelope(gate,'exit',b,b),/STATE/);gate.finalizedBuy=true;assert.equal(assertEnvelope(gate,'exit',b,b),2);assert.throws(()=>assertEnvelope(gate,'exit',b,b),/STATE/);console.log('ONE_SHOT_FUNDED_GUARD_PASS');
