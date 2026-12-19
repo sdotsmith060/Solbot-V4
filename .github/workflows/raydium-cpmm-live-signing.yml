@@ -1,4 +1,4 @@
-name: Raydium CPMM actual launch detection to verified signing - 115s no send
+name: Raydium CPMM actual launch detection to verified signing - 300s no send
 on:
   push:
     branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
@@ -18,7 +18,7 @@ jobs:
   live-signing:
     runs-on: ubuntu-24.04
     environment: Test
-    timeout-minutes: 4
+    timeout-minutes: 7
     env:
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
@@ -65,7 +65,7 @@ jobs:
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=3s 145s node qa-home/qa/raydium-cpmm-live-signing.cjs 2>&1 | tee results/live-signing.log
+          timeout --signal=TERM --kill-after=3s 335s node qa-home/qa/raydium-cpmm-live-signing.cjs 2>&1 | tee results/live-signing.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

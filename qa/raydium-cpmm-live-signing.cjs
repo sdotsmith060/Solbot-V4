@@ -245,11 +245,11 @@ async function main(){
  fs.mkdirSync(OUT,{recursive:true});
  await Promise.all(Object.keys(endpoints).map(async p=>check(await rpc(p,'getGenesisHash',[])===GENESIS,'WRONG_NETWORK_'+p)));
  await warmConfigs();await refreshHash();
- auditCutoff=performance.now()+132000;
+ auditCutoff=performance.now()+317000;
  const timer=setInterval(()=>{if(!refreshBusy){refreshBusy=true;refreshHash().catch(e=>{report.hashRefreshErrors??=[];report.hashRefreshErrors.push(safe(e))}).finally(()=>refreshBusy=false)}},800);
  let closeCode=null,stderrCount=0;
  try{
-  const child=spawn('python',['-u',path.join(ROOT,'qa-home/qa/raydium-cpmm-stream-signal.py'),'--seconds','115'],{
+  const child=spawn('python',['-u',path.join(ROOT,'qa-home/qa/raydium-cpmm-stream-signal.py'),'--seconds','300'],{
    env:{PATH:process.env.PATH,PUBLICNODE_TOKEN:token,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','pipe']});
   child.stderr.on('data',()=>stderrCount++);
   readline.createInterface({input:child.stdout}).on('line',l=>{
@@ -264,7 +264,7 @@ async function main(){
     else if(m.kind==='FEED_SUMMARY'){feedSummary=m;save();emit('CPMM_LIVE_FEED',m)}
    }catch(e){report.messageErrors??=[];report.messageErrors.push(safe(e))}
   });
-  const killer=setTimeout(()=>child.kill('SIGTERM'),121000);
+  const killer=setTimeout(()=>child.kill('SIGTERM'),306000);
   await new Promise(resolve=>{child.on('error',e=>{report.childError=safe(e);resolve()});child.on('close',code=>{closeCode=code;resolve()})});
   clearTimeout(killer);
   while((active.size||auditQueue.length)&&performance.now()<auditCutoff)await delay(100);

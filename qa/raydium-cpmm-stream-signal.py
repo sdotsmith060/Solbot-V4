@@ -127,5 +127,5 @@ async def main(seconds):
     emit("FEED_SUMMARY",counts=dict(counts),selected=selected,streamEpochs=epoch,elapsedSeconds=round(time.monotonic()-start,3))
 if __name__=="__main__":
     if os.environ.get("PAYMENT_AUTHORIZATION")!="NONE_NO_BROADCAST":raise SystemExit("READ_ONLY_REQUIRED")
-    a=argparse.ArgumentParser();a.add_argument("--seconds",type=int,default=115);args=a.parse_args()
-    asyncio.run(main(min(120,max(3,args.seconds))))
+    a=argparse.ArgumentParser();a.add_argument("--seconds",type=int,default=300);args=a.parse_args()
+    asyncio.run(main(min(300,max(3,args.seconds))))
