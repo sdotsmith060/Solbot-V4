@@ -1,0 +1,43 @@
+name: Read-only Pump profitability cohort
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths: ['.github/workflows/pump-profitability-cohort.yml']
+permissions:
+  contents: read
+jobs:
+  study:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Watch 25 spaced fresh launches without wallet or trade
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          QA_SAMPLE_LIMIT: '25'
+          QA_COLLECTION_SECONDS: '360'
+        run: |
+          python -m pip install -q 'grpcio>=1.70,<2'
+          mkdir -p results
+          PYTHONUNBUFFERED=1 timeout 390s python qa/pump-profit-collector.py > results/launches.ndjson
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open('results/launches.ndjson')]
+          print('COLLECTOR_COUNTS='+json.dumps(rows[-1] if rows else {}))
+          PY
+      - name: Replay finalized 30 to 180 second prices without signing
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: |
+          python -m py_compile qa/pump-profit-cohort.py
+          PYTHONUNBUFFERED=1 python qa/pump-profit-cohort.py results/launches.ndjson
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pump-profitability-cohort
+          path: results/
+          retention-days: 7
