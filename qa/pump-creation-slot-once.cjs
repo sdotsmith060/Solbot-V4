@@ -25,6 +25,13 @@ const report={skips:{},observed:0};
 const save=()=>fs.writeFileSync('results/timed.json',JSON.stringify(report,null,2));
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 let cache,busy=false,child,opening,initialBalance;
+const slots=[];
+function observedAt(ns){
+ for(let i=slots.length-1;i>=0;i--){
+  if(slots[i].ns<=ns)return {slot:slots[i].slot,ageMs:Number(ns-slots[i].ns)/1e6};
+ }
+ return null;
+}
 async function warm(){
  if(busy)return;
  busy=true;
@@ -49,11 +56,16 @@ async function submit(tx,kind,event){
  assert(Date.now()<cutoff&&!report[kind],'ONE_SHOT');
  const sig=req('bs58');const signature=(sig.default??sig).encode(tx.signatures[0]);
  const body=JSON.stringify({jsonrpc:'2.0',id:1,method:'sendTransaction',params:[Buffer.from(tx.serialize()).toString('base64'),{encoding:'base64',skipPreflight:true,maxRetries:3}]});
+ const receiptSample=event?observedAt(BigInt(event.arrival_ns)):null;
+ const dispatchSample=event?observedAt(process.hrtime.bigint()):null;
+ if(event && (!receiptSample||!dispatchSample||dispatchSample.ageMs>900))throw Error('SLOT_OBSERVER_STALE');
+ if(event && dispatchSample.slot>event.slot)throw Error('CREATION_SLOT_ALREADY_PASSED');
  const now=process.hrtime.bigint(),ms=event?Number(now-BigInt(event.arrival_ns))/1e6:null;
  if(event && (ms<0||ms>=15))throw Error('OVER_15_MS');
  const request=fetch(url,{method:'POST',headers:{'content-type':'application/json'},body,signal:AbortSignal.timeout(3500)});
- report[kind]={signature,detectToSubmitMs:ms};save();console.log('DISPATCH',kind,JSON.stringify(report[kind]));
- try{const reply=await (await request).json();report[kind].ack=reply.result===signature;report[kind].rpcError=reply.error?.code}catch{report[kind].ack=false}
+ if(event)report.launch={slot:event.slot,signature:event.signature,curve:event.curve,mint:event.mint};
+ report[kind]={signature,detectToSubmitMs:ms,receiptSample,dispatchSample};save();console.log('DISPATCH',kind,JSON.stringify(report[kind]));
+ try{const reply=await (await request).json();report[kind].ackMs=Number(process.hrtime.bigint()-now)/1e6;report[kind].ack=reply.result===signature;report[kind].rpcError=reply.error?.code}catch{report[kind].ack=false}
  for(let i=0;i<90;i++){
   let receipt;try{receipt=await conn.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0})}catch{}
   if(receipt){report[kind].slot=receipt.slot;report[kind].error=receipt.meta.err;report[kind].fee=receipt.meta.fee;save();assert(!receipt.meta.err,'FINALIZED_FAILED');return receipt}
@@ -106,7 +118,12 @@ async function main(){
  assert(await conn.getGenesisHash()==='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d','NETWORK');
  initialBalance=await conn.getBalance(owner,'finalized');assert(initialBalance>maxDebit,'BALANCE');
  assert(typeof sdk.PUMP_SDK.getSellV3InstructionRaw==='function','EXIT_API');
+ const subscription=conn.onSlotChange(s=>{
+  if(slots.length&&s.slot<slots.at(-1).slot)return;
+  slots.push({slot:s.slot,ns:process.hrtime.bigint()});if(slots.length>100)slots.shift();
+ });
  await warm();
+ for(let i=0;i<30&&!slots.length;i++)await pause(100);
  const code=fs.readFileSync('baseline/qa/publicnode-fixed-input-stream-collector.py','utf8');
  const anchor='"arrival_wall_ms":wall/1e6,"stream_created_ms"';
  assert(code.split(anchor).length===2,'COLLECTOR_SCHEMA');
@@ -120,6 +137,6 @@ async function main(){
    try{await candidate(e);break}catch(err){if(report.buy)throw err;const reason=String(err.message).replace(/https?:\S+/g,'RPC').slice(0,110);report.skips[reason]=(report.skips[reason]||0)+1;}
   }
   assert(report.buy&&report.exit,'NO_COMPLETED_TRADE');
- }finally{clearInterval(timer);child.kill();save();console.log('RESULT',JSON.stringify(report))}
+ }finally{clearInterval(timer);child.kill();await conn.removeSlotChangeListener(subscription);save();console.log('RESULT',JSON.stringify(report))}
 }
 main().catch(err=>{console.log('STOP',String(err.message).replace(/https?:\S+/g,'RPC').slice(0,180));process.exitCode=1});
