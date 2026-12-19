@@ -1,0 +1,47 @@
+name: Read-only reconciliation of December 19 funded trial
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths: ['.github/workflows/raydium-pilot-reconcile-50476523555.yml']
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 3
+    env:
+      RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+    steps:
+      - name: Read finalized signature and wallet state (no signer, no send)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          sig = '3r68REEhD93WTsESqt7e2j3nKc57JtjWW75MGa7vJtEqeZcPBtbiHZ42gEP7b2SsTgA6AY81SAA1iVWu8HML13aQ'
+          wallet = 'DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs'
+          endpoints = [('configured', os.environ.get('RPC_URL_2')), ('public', 'https://api.mainnet-beta.solana.com')]
+          def rpc(url, method, params):
+              req = urllib.request.Request(url, json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode(), {'Content-Type':'application/json'})
+              with urllib.request.urlopen(req, timeout=10) as response:
+                  obj=json.load(response)
+              if 'error' in obj: return {'rpcErrorCode':obj['error'].get('code')}
+              return obj.get('result')
+          for label, url in endpoints:
+              if not url: continue
+              out={'provider':label}
+              for method, params in [
+                  ('getSignatureStatuses', [[sig], {'searchTransactionHistory':True}]),
+                  ('getTransaction', [sig, {'commitment':'finalized','maxSupportedTransactionVersion':0,'encoding':'json'}]),
+                  ('getBalance', [wallet, {'commitment':'finalized'}])]:
+                  try:
+                      val=rpc(url,method,params)
+                      if method=='getTransaction' and isinstance(val,dict) and 'meta' in val:
+                          m=val['meta']; keys=val['transaction']['message']['accountKeys']
+                          i=keys.index(wallet) if wallet in keys else None
+                          val={'slot':val['slot'],'err':m['err'],'fee':m['fee'],'walletPreLamports':m['preBalances'][i] if i is not None else None,'walletPostLamports':m['postBalances'][i] if i is not None else None,'postTokenBalances':[x for x in m.get('postTokenBalances',[]) if x.get('owner')==wallet]}
+                      out[method]=val
+                  except Exception as e:
+                      out[method]={'errorType':type(e).__name__}
+              print('READ_ONLY_RECONCILIATION='+json.dumps(out),flush=True)
+          PY
