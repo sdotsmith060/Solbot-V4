@@ -7,6 +7,7 @@ on:
       - 'qa/raydium-cpmm-cached-signing.cjs'
       - 'qa/raydium-cpmm-fast-policy.cjs'
       - 'qa/raydium-cpmm-fast-policy.test.cjs'
+      - 'qa/raydium-cpmm-fast-holdout.json'
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,14 +52,14 @@ jobs:
           set -euo pipefail
           npm --prefix bot ci --ignore-scripts --no-audit --no-fund
           npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
-      - name: 12 real CPMM pools cached signing and dual simulation
+      - name: Holdout: 12 liquidity-screened CPMM pools cached signing and dual simulation
         env:
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
           SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=3s 75s node qa-home/qa/raydium-cpmm-cached-signing.cjs 2>&1 | tee results/fast-signing.log
+          timeout --signal=TERM --kill-after=3s 75s node qa-home/qa/raydium-cpmm-cached-signing.cjs --holdout 2>&1 | tee results/fast-signing.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

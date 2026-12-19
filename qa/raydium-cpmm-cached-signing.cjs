@@ -151,19 +151,39 @@ function save(){report.rpcCounts=counts;report.providerAttempts=attempts;report.
 function emit(tag,v){console.log(tag+'='+JSON.stringify(v))}
 async function main(){
  fs.mkdirSync(OUT,{recursive:true});
- const fixture=JSON.parse(fs.readFileSync(path.join(ROOT,'qa-home/qa/raydium_cpmm_race_replay_cases.json'),'utf8')).cases;
- check(fixture.length===12,'FIXTURE_COUNT');
+ const holdout=process.argv.includes('--holdout');
+ const fixture=JSON.parse(fs.readFileSync(path.join(ROOT,'qa-home/qa',holdout?'raydium-cpmm-fast-holdout.json':'raydium_cpmm_race_replay_cases.json'),'utf8')).cases;
+ check(holdout?fixture.length>=12&&fixture.length<=30:fixture.length===12,'FIXTURE_COUNT');
+ report.holdout=holdout; report.sourceScreenCount=fixture.length;
  const start=performance.now();
  // Verify each provider separately; fail closed for genesis mismatch.
  await Promise.all(Object.keys(endpoints).map(async p=>check(await rpc(p,'getGenesisHash',[])===GENESIS,'WRONG_NETWORK_'+p)));
- const initial=await readPair('getMultipleAccounts',[fixture.map(c=>c.pool),{encoding:'base64',commitment:'confirmed'}],r=>check(r.value?.length===fixture.length&&Number.isSafeInteger(r.context.slot),'POOL_DISCOVERY_SCHEMA'));
+ const discoveryKeys=holdout?fixture.flatMap(c=>[c.pool,c.solVault]):fixture.map(c=>c.pool);
+ const initial=await readPair('getMultipleAccounts',[discoveryKeys,{encoding:'base64',commitment:'confirmed'}],r=>check(r.value?.length===discoveryKeys.length&&Number.isSafeInteger(r.context.slot),'POOL_DISCOVERY_SCHEMA'));
  report.discoveryMs=initial.ms;
- for(let i=0;i<fixture.length;i++){
-  const c=fixture[i], row={pool:c.pool,group:c.group,firstHistoricalBuyerLagSlots:c.firstHistoricalBuyerSlot-c.creationSlot};
+ let chosen=fixture.map((c,i)=>({c,raw:initial.value.value[holdout?2*i:i],vault:holdout?initial.value.value[2*i+1]:null}));
+ if(holdout){
+   report.screen=chosen.map(({c,raw,vault})=>{
+     try{
+       const m=poolMeta(raw,c),p=m.p;
+       const v=tokenAccount(vault,m.inVault,NATIVE_MINT,AUTH,'SCREEN_VAULT');
+       const fees=m.baseIn?[p.protocolFeesMintA,p.fundFeesMintA,p.creatorFeesMintA]:[p.protocolFeesMintB,p.fundFeesMintB,p.creatorFeesMintB];
+       const reserve=v.amount-fees.reduce((a,b)=>a+BigInt(b.toString()),0n);
+       check(reserve>=BUDGET,'SOL_RESERVE_TOO_SMALL');
+       check(m.openTime<=Math.floor(Date.now()/1000),'POOL_NOT_OPEN');
+       return {pool:c.pool,eligible:true,solReserve:reserve.toString()};
+     }catch(e){return {pool:c.pool,eligible:false,error:safe(e)}}
+   });
+   const keys=new Set(report.screen.filter(x=>x.eligible).slice(0,12).map(x=>x.pool));
+   chosen=chosen.filter(x=>keys.has(x.c.pool));
+   emit('CPMM_FAST_SCREEN',{screened:report.screen.length,eligible:report.screen.filter(x=>x.eligible).length,selected:chosen.length,rejected:report.screen.filter(x=>!x.eligible).reduce((a,x)=>(a[x.error]=(a[x.error]||0)+1,a),{})});
+ }
+ for(let i=0;i<chosen.length;i++){
+  const {c,raw}=chosen[i], row={pool:c.pool,group:c.group,firstHistoricalBuyerLagSlots:c.firstHistoricalBuyerSlot-c.creationSlot};
   report.rows.push(row);
   try{
    if(performance.now()-start>55000)throw Error('DEADLINE_UNATTEMPTED');
-   const m=poolMeta(initial.value.value[i],c);
+   const m=poolMeta(raw,c);
    const keys=[m.pool,m.p.configId,m.p.vaultA,m.p.vaultB,m.p.mintA,m.p.mintB,m.p.observationId,WSOL,m.userOut].map(k=>k.toBase58());
    const cacheT=performance.now();
    row.blockhashRefreshMs=await refreshHash();
@@ -182,7 +202,7 @@ async function main(){
  const rows=report.rows, quant=(a,q)=>a.length?a.slice().sort((x,y)=>x-y)[Math.ceil(a.length*q)-1]:null;
  const stats=a=>({n:a.length,min:quant(a,1/a.length),p50:quant(a,.5),p95:quant(a,.95),max:quant(a,1)});
  const signed=rows.filter(r=>Number.isFinite(r.signedMs)),verified=signed.filter(r=>Number.isFinite(r.verifiedPacketMs)),passed=rows.filter(r=>r.dualSimulationPass);
- report.summary={attempted:rows.length,signed:signed.length,under15:signed.filter(r=>r.signedMs<15).length,verifiedUnder15:verified.filter(r=>r.verifiedPacketMs<15).length,
+ report.summary={screened:report.sourceScreenCount,screenEligible:report.screen?.filter(x=>x.eligible).length??null,attempted:rows.length,signed:signed.length,under15:signed.filter(r=>r.signedMs<15).length,verifiedUnder15:verified.filter(r=>r.verifiedPacketMs<15).length,
  dualSimulationPassed:passed.length,signedMs:stats(signed.map(r=>r.signedMs)),verifiedPacketMs:stats(verified.map(r=>r.verifiedPacketMs)),
  cachePrepareMs:stats(rows.filter(r=>Number.isFinite(r.cachePrepareMs)).map(r=>r.cachePrepareMs)),
  qualifiedUnder15:passed.filter(r=>r.verifiedPacketMs<15).length,rateLimitResponses:Object.entries(counts).filter(([k])=>k.endsWith('_429')).reduce((a,[,v])=>a+v,0),

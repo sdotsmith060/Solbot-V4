@@ -1,0 +1,270 @@
+{
+  "sourceRun": 50416362457,
+  "selection": "Non-overlapping standard SPL entry-markable source cohorts, initial SOL >= 1, SHA256 pool key order; first 12 passing a current-state liquidity screen (no returns selected).",
+  "cases": [
+    {
+      "pool": "4CMzEZTK6gzTzuWXM7CHtKjk3G8dVtqDr9ceJMCtypfD",
+      "mint": "7QCdtBj8KhZ4UK7nwpi2meww3ZWBnH4arw5N4mEPPHB8",
+      "solVault": "HNM3Lpit4W6oLGHiaVXv5vpHeGWY59crBEpvC9QUu63e",
+      "baseVault": "DLNkuakMXXrf7CQhqedfuNTjUR93L1tSPELL919wv21L",
+      "creationSlot": 483009984,
+      "requestedOpenTime": 1797598251,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483010245,
+      "initialSolLamports": 15924680434
+    },
+    {
+      "pool": "7WZij4b1VC6X8MA8oQ1xu9ZZ7WZ8SWG1ckSsT5E3uMtT",
+      "mint": "CrPc7ab265c3YpKN1WxTdzF1G7rbYkqnfA7agSg5qVZ3",
+      "solVault": "8TnjfECkc3Mgo64yVY9YVAFdVPBDkKNSmS7Mq4B39oMQ",
+      "baseVault": "2DnuG6poxTEZXHazsNiBEnWASnFkaU2udwziAbiCsqKX",
+      "creationSlot": 483034104,
+      "requestedOpenTime": 1797603463,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483034247,
+      "initialSolLamports": 1000000000
+    },
+    {
+      "pool": "3HrTRu5fr8burrhopcsZNSL9BYxfWRhxA6ZdYqQqKULV",
+      "mint": "Ho85isANVZ1dN1P7qw7JYdG11GWheLpyHtTaCmGNxhLd",
+      "solVault": "2CNiXV9RtvQcy4JxcaCKScuAsG7dF9XLAm7o378ziE6o",
+      "baseVault": "FbGXzS2SKLDCJZA9MvvHBaNDfb2AnRMKKXcVsPWqdrx6",
+      "creationSlot": 482871467,
+      "requestedOpenTime": 1797568093,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482871670,
+      "initialSolLamports": 11000000000
+    },
+    {
+      "pool": "F4yRw9QB7YfZEKrRMi6bg5cWhXBE5GmTQEufqDV2bKwE",
+      "mint": "A9qYotq3dYrtyRKjTzaXTK1goLZWFgHc9Y9YJUauMNm8",
+      "solVault": "FJWySzXkqsxmbiuJE1ZJaqMDPtYo2MTDGVCCbwdQqW22",
+      "baseVault": "Coo7je7BQC6VQRj5RyyxzZuLwzkg5iRamAwXnkYTa7T4",
+      "creationSlot": 482875452,
+      "requestedOpenTime": 1797568972,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482875721,
+      "initialSolLamports": 11000000000
+    },
+    {
+      "pool": "DVSX6wYAXnvXEsFMju2ymGMegmrKZYmb9GuVSwF8AZBr",
+      "mint": "QwinXcU7VxNebfjA5zV3Uz77vft54zean8nyuKLGRK8",
+      "solVault": "EemaxdnSpBNytHkfVJjLbYkfwpkgj7kYmex9pbxMuGrc",
+      "baseVault": "CM17LnxCQRotWatkEXM5VN233Gbwh2BcZPaeNmJC6gDJ",
+      "creationSlot": 482914530,
+      "requestedOpenTime": 0,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482914534,
+      "initialSolLamports": 12000000000
+    },
+    {
+      "pool": "7NecwX1MLZd7P7A7xncWvfdjDuthHtUFZbJU2gtCHwdX",
+      "mint": "2dkKh4hyvbsRfhrD7xJ9n9pXW1nocE6aGuaRws8PtZzX",
+      "solVault": "4QAAJkm4WMy8Y9ALfa3Q1pmdvctXtwjW8BtrbikAwXhq",
+      "baseVault": "FxVWiT3JvLnuPyC2ANLw6soR4u3TUphopeV1FxtYzjnT",
+      "creationSlot": 482941186,
+      "requestedOpenTime": 0,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482941191,
+      "initialSolLamports": 4000000000
+    },
+    {
+      "pool": "BD3XWfDf1vma73XqK5Cfy3mp2FqL29b83k1LNaUYmUwK",
+      "mint": "GiDLy3eHwZGbzjV6k3xwnhBCGu4JbtNtjyPGLWLF6G7p",
+      "solVault": "BG3KjFR3jRdZTLeaH6wjDfHMqYGAEKYAqUBySH4UPCW1",
+      "baseVault": "5rpqCGKXetomDbnJc5ti7W9wvpdvb8RAptRwCP7cLCjz",
+      "creationSlot": 483099407,
+      "requestedOpenTime": 1797617617,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483099416,
+      "initialSolLamports": 11720000000
+    },
+    {
+      "pool": "EmWLvgTCN9KRYARQrfFvSsGJhFjTZnoyyptSV7oLnYyC",
+      "mint": "c4yDL8BnJQ53j5o7HYb7iJ61J7G5oMRmsheww2LZZHA",
+      "solVault": "D91hMi1yuPauudbFKEn993mwtSwA9gHdd7xa4NfemE2k",
+      "baseVault": "F6zYkDjmuVHMe4fTf4fG5yD5hRacdxxAhHR3JE2e13AW",
+      "creationSlot": 483161094,
+      "requestedOpenTime": 0,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483161095,
+      "initialSolLamports": 1900000000
+    },
+    {
+      "pool": "hJMPR96VuSiK32gKUSqT6yyaMoY7qun9US4ptdyQak8",
+      "mint": "H9Wzp3d5AA3ceTWRA6Gg3UaVRC3vdt8gxuHFJzJorion",
+      "solVault": "7EM5Tgar4LkH4LNWuSBumBCMoJxpZnQ1BMBYKBVBwGtm",
+      "baseVault": "28zoxp3ftF311d5i4xVdG2oB85Txnvp342yUVSaH5wNG",
+      "creationSlot": 482868539,
+      "requestedOpenTime": 1797567467,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482868796,
+      "initialSolLamports": 1682347379
+    },
+    {
+      "pool": "D7UedYdwMbQ5GkyebuHAHJi7FVR8UscsWeeGaLDLcoPr",
+      "mint": "EZiQ3vHVXNYzL3CG6LpCbw4a8GqEhXLneLqzJbALgrot",
+      "solVault": "B53xEQ2T7PER6en3gQeviX163SASg5hKEUDFoA5JGtG1",
+      "baseVault": "BhrHeJuxEdkgv3VfPg8od1YFgtgtG3pxE1BcqcanmY7A",
+      "creationSlot": 483093049,
+      "requestedOpenTime": 1797616295,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483093326,
+      "initialSolLamports": 20000000000
+    },
+    {
+      "pool": "ADhM7n2Lkodp79C6RKMfhSk7o6GV4FVvFU7JdfLUMYHT",
+      "mint": "C5zsw7H2TRT4hJDRvDvirVTXo3o4AxmDocKMEcAZf8g3",
+      "solVault": "G3uBWKVuytKRd1EGSsCZKofqUVXpxuMk4HzZzPTVWspu",
+      "baseVault": "Cpe1QEcG4Hr9hWF3jki8823sc5n1hxMtRq2mt7C7Z7nf",
+      "creationSlot": 482906590,
+      "requestedOpenTime": 0,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482906594,
+      "initialSolLamports": 10000000000
+    },
+    {
+      "pool": "EAqrN4FAYuK7GK8n69uwx3d8mLzRmsLN9GMm2sMDyrPo",
+      "mint": "8GTcgY7pN7Wm9tk8rMobsk6AX2GLWbdUgWkL4NtWPkDC",
+      "solVault": "HyFQjQWQ3hBs2KC9fH3n8psVRMz8ZTBisrQ7Bqns6dZ1",
+      "baseVault": "H2LSaGuC3aTkuAVb6BaDzch7xkDjT65tKnkFzamaYa2j",
+      "creationSlot": 483149187,
+      "requestedOpenTime": 1797628424,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483149192,
+      "initialSolLamports": 10120000000
+    },
+    {
+      "pool": "9nZ6XAJVbHrwi8EszzHC2MXaab2nAzfEFpxXjr95vhX3",
+      "mint": "EgTEuiwVpVbAybreuTPpR18pQ9QFR5pT3itekz7o5Waq",
+      "solVault": "AiM9mZC1RmMYw18Z8nmt6XwzhPDPACYDpQyQnmgry9oM",
+      "baseVault": "2EFPd9Dm2dFjizEGb96nxxj8BvrR3ZRBtapLHFEPPUt1",
+      "creationSlot": 482972964,
+      "requestedOpenTime": 0,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482972965,
+      "initialSolLamports": 6000000000
+    },
+    {
+      "pool": "BJjrBGUwykMJS1caqw2rsCLwdmfhdkxrYWWMFb6Kvvp5",
+      "mint": "D6W1vZczKFimSGBSLYFuHV28cudDawosZja8z8uHrDxQ",
+      "solVault": "CdzGiBxQgMVUuPU2W7LXPYcJMUcLkUTr4SNwua8zcWHD",
+      "baseVault": "AmxWfUgzDit3rNx4jJGAhQoVUgwfSf21w9XtsPxjfQ4K",
+      "creationSlot": 482925794,
+      "requestedOpenTime": 0,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482925795,
+      "initialSolLamports": 14000000000
+    },
+    {
+      "pool": "GoTov2omQXvQoPD9tLJNwinHpCWjdN3An3pSDKeWojSu",
+      "mint": "4Aqz1sLXKn2ryVd9WXQh1dm5JYu2ZVxU9rkf79TpjXkP",
+      "solVault": "CAJ3Z1DuFJbmzzdcWwWCx2G8ULrFgZwjiMTKXpPJLfja",
+      "baseVault": "Bt6EbUno8SWMKJeg3XPARUJ433ZY6ngm4bMVd9DguE8V",
+      "creationSlot": 483149336,
+      "requestedOpenTime": 1797628457,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483149343,
+      "initialSolLamports": 10070000000
+    },
+    {
+      "pool": "AqRHd4WGxSBYjdKUHmPGjUDpeq3W5db8YAjjo9LxJirA",
+      "mint": "DrTXK199AjTwtVn1fiR2cjPQPXrhtbtmWwUSxiuDHexu",
+      "solVault": "37zi7L7YsCektrfVA8mWReQ7KmhnwB4faK9GDqpsVhyK",
+      "baseVault": "137czNU11F241hgCGqbgqNEyzJ9VeHeTj7RqVmyVnRuC",
+      "creationSlot": 482946687,
+      "requestedOpenTime": 0,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482946691,
+      "initialSolLamports": 4000000000
+    },
+    {
+      "pool": "BQjbEQ8FEqpuBSBPFZoWwy7JkiTE4TAiH3J4uqPKSaGi",
+      "mint": "CX8AkifxygJWnijfBMuAAF2iQBns13u6btBVpbStnZ5v",
+      "solVault": "4hYT4aH2i6KuVVLy2JM9JDCcyC8UNDtkbEzatCucRVWA",
+      "baseVault": "H1kBHaH64RpdU7YxFFaSBgNPKS6oxjgh8TP69VSzkjUf",
+      "creationSlot": 482868667,
+      "requestedOpenTime": 1797567498,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482868940,
+      "initialSolLamports": 12000000000
+    },
+    {
+      "pool": "Fc5ay4DLBhpPnGQNVSid4kxR1aPeGkeaHHfixUuDqLg1",
+      "mint": "HF52fBZgz5AqWqxxfoSyv3NFxw4J6E6T7Kd1SheXwFTF",
+      "solVault": "EDKYTwTwhxy9nWftNf63PTTr6EdHy5FTjTStzXH2jvWS",
+      "baseVault": "KyeZwHyV7Kpuy33WZWdb38r55itVDtJnbxrm36d9oUH",
+      "creationSlot": 483154554,
+      "requestedOpenTime": 1797629648,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483154823,
+      "initialSolLamports": 4000000000
+    },
+    {
+      "pool": "37LbBC31Q5Louqp1qVmnut4PtTJ71Jd2odPPxoTM9FjX",
+      "mint": "7bqs93wvUu6qThUwehz3XZMLTBH6J5EdEV9SpS8pump",
+      "solVault": "5byFkouxqvYkNU3npZjkvk1Pj7L3DkQ3TtwnqtZvHvGS",
+      "baseVault": "6vzBwLwRyeNmp4TfsTpoHqdjcTJSK24qmcymQNpsDn91",
+      "creationSlot": 483073676,
+      "requestedOpenTime": 1797612077,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483073933,
+      "initialSolLamports": 20000000000
+    },
+    {
+      "pool": "49TCuws6ZthYuKyyJsC8PXkuEDV2HgWzHEJzyy42GTKX",
+      "mint": "9in6yXiuvADkxkvf88SGpC8gsbdwKxaC2p2QNSnhJkze",
+      "solVault": "A7yUyhbR4mSBMjeNFuh3L1azvV1uhSnGtEvBfpeKCdkn",
+      "baseVault": "HgEXtRSbCeJ8YyRa9E7VDnqNF7cvLEPXVAW5eea1yhRz",
+      "creationSlot": 482919857,
+      "requestedOpenTime": 0,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 482919858,
+      "initialSolLamports": 10000000000
+    },
+    {
+      "pool": "2Tca3AYNc8inh46nCHLtLGTVmx6jkkEY2cqprUx68YAM",
+      "mint": "EMUF2SrB9QWYVuHqM3vJbE5U3VP74Tf3yxmSoEtXfsNF",
+      "solVault": "H97TeffPGma5BHmjZNJ2MizUKyJMGCMEUMkYKdaNMAyr",
+      "baseVault": "APGUus5LnTJwvE5iUX75RHgnmmj7oGpPWJXKLvkGXBwT",
+      "creationSlot": 483144554,
+      "requestedOpenTime": 1797627474,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483144819,
+      "initialSolLamports": 8000000000
+    },
+    {
+      "pool": "YZJjpjLXSyKeRfFonGkQpQi3CjPpQSnXC2t45KmwcK2",
+      "mint": "4iZxC4EHF2Xb1DXvQ237aptynGdozZruwVzo38qR3cue",
+      "solVault": "JBL9xzCBEzJCAXMFRuZbkm8x6z27EhtDbr3ACQR3XtSe",
+      "baseVault": "CCPJp7tzsAHeWk8JisNaAXAhVhMpW4Ya6qExNRcK8fZ1",
+      "creationSlot": 483147600,
+      "requestedOpenTime": 0,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483147603,
+      "initialSolLamports": 2000000000
+    },
+    {
+      "pool": "DvfFgeR4eus9k69Y6K1TD2ooPzzpqAWWKXiMifVFkSYc",
+      "mint": "fy8qGUoEX8ZSveSB7SuDwibWKyyL47r28nYSf4Fg1sR",
+      "solVault": "JDzUi8F5vPPbSVehHDZt3Tai7QTcT64Moj5yWrXr1FjT",
+      "baseVault": "9woGranuqMCD8tTz4fDdR4HJL2qwnCQxU2RXBxk4ugvH",
+      "creationSlot": 483157953,
+      "requestedOpenTime": 1797630386,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483158227,
+      "initialSolLamports": 5000000000
+    },
+    {
+      "pool": "Cx3ywAMCzxu6TctatqBJ6UZHio4VLWokZMufGJHt9g7S",
+      "mint": "6B8AyLPSMVC3XS9wisfdRTn4a497cwWEAEB5PmAACmzV",
+      "solVault": "FSrBhoE68ibFK8aFRMC9CpVFqdtmGJrMK8hCqy3kvktb",
+      "baseVault": "4hKP4Q3c2kUCU2Q7g6iWdWVE763qzCZ4mEiJ4sW6mGZx",
+      "creationSlot": 483149476,
+      "requestedOpenTime": 1797628488,
+      "group": "holdout",
+      "firstHistoricalBuyerSlot": 483149483,
+      "initialSolLamports": 12890000000
+    }
+  ]
+}
