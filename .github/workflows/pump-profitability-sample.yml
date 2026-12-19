@@ -47,20 +47,31 @@ jobs:
             out.append(dict(ts=ts,vs=vs,vt=vt,buy=bool(b[56]),slot=row['slot']))
            return out
           cfg=dict(commitment='finalized',encoding='json',maxSupportedTransactionVersion=127,transactionDetails='full',sortOrder='desc',limit=1000)
+          HORIZONS=(30,60,120,180)
           for s in SAMPLES:
-           target=int(s['createdMs']/1000)+180
-           assert time.time()>=target+4,'THREE_MINUTE_NOT_ELAPSED'
-           opts=dict(cfg,filters={'status':'succeeded','slot':{'gte':s['slot']},'blockTime':{'lte':target}})
-           page=rpc('getTransactionsForAddress',[s['curve'],opts])
-           rows=page.get('data',[])
-           es=[e for row in rows for e in events(row,s['mint']) if e['ts']<=target]
-           raw=base64.b64decode(s['curveData']);vt,vs,realT,realS,supply=struct.unpack_from('<QQQQQ',raw,8)
-           amount=1000000*vt//(vs+1000000)
-           if es:
-            e=max(es,key=lambda x:(x['ts'],x['slot']))
-            gross=amount*e['vs']//(e['vt']+amount)
-            result=dict(mint=s['mint'],embeddedSol=s['embeddedLamports']/1e9,initialVirtualSol=vs,optimisticBuyTokens=amount,threeMinuteGrossUpperLamports=gross,threeMinuteNetUpperLamports=gross-1050000,ageSeconds=target-e['ts'],tradeSlot=e['slot'],rowsOnPage=len(rows),hasMore=bool(page.get('paginationToken')))
-           else:result=dict(mint=s['mint'],embeddedSol=s['embeddedLamports']/1e9,status='NO_TRADE_IN_PAGE',rowsOnPage=len(rows),hasMore=bool(page.get('paginationToken')))
-           print('SAMPLE='+json.dumps(result),flush=True)
+           created=int(s['createdMs']/1000)
+           assert time.time()>=created+184,'THREE_MINUTE_NOT_ELAPSED'
+           raw=base64.b64decode(s['curveData']);vt0,vs0,realT,realS,supply=struct.unpack_from('<QQQQQ',raw,8)
+           # Favor the fastest possible independent buy immediately after the creation transaction.
+           # This ignores buy/sell trading fees, competing buyers and execution failures.
+           amount=1000000*vt0//(vs0+1000000)
+           marks=[]
+           for h in HORIZONS:
+            target=created+h
+            opts=dict(cfg,filters={'status':'succeeded','slot':{'gte':s['slot']},'blockTime':{'lte':target}})
+            page=rpc('getTransactionsForAddress',[s['curve'],opts])
+            rows=page.get('data',[])
+            es=[e for row in rows for e in events(row,s['mint']) if e['ts']<=target]
+            if es:
+             e=max(es,key=lambda x:(x['ts'],x['slot']))
+             vs,vt=e['vs'],e['vt'];age=target-e['ts'];status='observed' if age<=15 else 'stale'
+            elif rows and min(row['slot'] for row in rows)<=s['slot']:
+             vs,vt=vs0,vt0;age=h;status='creation_state_only'
+            else:
+             marks.append(dict(seconds=h,status='incomplete_page',rowsOnPage=len(rows)))
+             continue
+            gross=amount*vs//(vt+amount)
+            marks.append(dict(seconds=h,status=status,ageSeconds=age,grossLamports=gross,noTradingFeeNetLamports=gross-1050000,tradeSlot=e['slot'] if es else s['slot'],rowsOnPage=len(rows)))
+           print('SAMPLE='+json.dumps(dict(mint=s['mint'],embeddedSol=s['embeddedLamports']/1e9,creationSlot=s['slot'],modeledTokensBeforeFees=amount,marks=marks)),flush=True)
           
           PY
