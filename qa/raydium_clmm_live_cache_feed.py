@@ -21,7 +21,7 @@ async def run(seconds,graph):
     import grpc
     sp=importlib.util.spec_from_file_location("proto",ROOT/"publicnode-launch-adaptive-collector.py");p=importlib.util.module_from_spec(sp);sp.loader.exec_module(p)
     keys=set(graph["keys"]);pools=set(graph["pools"]);counts=collections.Counter();seen=set();lastslot=0
-    request=p.sub(PROGRAMS["CLMM"])+p.field(1,p.field(1,"clmm_graph")+p.field(2,b"".join(p.field(2,k) for k in sorted(keys))+p.field(5,1)))
+    request=p.sub(PROGRAMS["CLMM"])+(p.field(1,p.field(1,"clmm_graph")+p.field(2,b"".join(p.field(2,k) for k in sorted(keys))+p.field(5,1))) if keys else b"")
     async with grpc.aio.secure_channel(p.HOST,grpc.ssl_channel_credentials(),options=[("grpc.max_receive_message_length",32*1024*1024)]) as ch:
         call=ch.stream_stream("/geyser.Geyser/Subscribe",request_serializer=lambda x:x,response_deserializer=lambda x:x)(metadata=(("x-token",os.environ["PUBLICNODE_TOKEN"]),),timeout=seconds)
         try:
@@ -47,6 +47,7 @@ async def run(seconds,graph):
                         if e["type"]=="LAUNCH":emit("LAUNCH",event=e)
                         if e["type"]!="SWAP" or e.get("direction")!="BUY_SOL" or e.get("evidence")!="VAULT_DELTA" or not e.get("solPair") or any(x!=SPL for x in e["tokenPrograms"]):continue
                         counts["classic_sol_buy"]+=1
+                        if not pools:emit("DISCOVER",pool=e["pool"],mint=e["mint"]);continue
                         if e["pool"] not in pools:counts["unprimed_buy"]+=1;continue
                         i=e["mints"].index(SOL);e.update(solVault=e["vaults"][i],baseVault=e["vaults"][1-i],receivedNs=str(ns))
                         writes,bank=writable(raw,p);e.update(writable=[k for k in writes if k in keys],bank=bank)

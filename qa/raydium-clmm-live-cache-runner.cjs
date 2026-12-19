@@ -28,14 +28,14 @@ const rawFetch=globalThis.fetch.bind(globalThis);
 const safe=e=>String(e?.message||e).replace(/https?:\/\/[^\s"'<>]+/g,'[URL]').replace(/[1-9A-HJ-NP-Za-km-z]{64,}/g,'[REDACTED]').slice(0,200);
 const check=(v,m)=>{if(!v)throw Error(m)};
 const keyOf=c=>JSON.stringify([c.method,c.params??[]]);
-async function direct(endpoint,body){
+async function direct(endpoint,body,timeout=2400){
  const arr=Array.isArray(body)?body:[body];if(!arr.length||arr.some(c=>!allow.has(c.method))||![url.href,secondary].includes(endpoint))deny();
- rpcCalls++;const r=await rawFetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(2400),redirect:'error'});
+ rpcCalls++;const r=await rawFetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout),redirect:'error'});
  if(!r.ok)throw Error('HTTP_'+r.status);
  const j=await r.json();return j;
 }
-async function rpc(method,params,endpoint=url.href){
- const id=++seq;const j=await direct(endpoint,{jsonrpc:'2.0',id,method,params});check(j.id===id&&!j.error&&Object.hasOwn(j,'result'),'RPC_'+method+'_'+j.error?.code);return j.result;
+async function rpc(method,params,endpoint=url.href,timeout=2400){
+ const id=++seq;const j=await direct(endpoint,{jsonrpc:'2.0',id,method,params},timeout);check(j.id===id&&!j.error&&Object.hasOwn(j,'result'),'RPC_'+method+'_'+j.error?.code);return j.result;
 }
 async function hedged(method,params){try{return await rpc(method,params)}catch(e){return rpc(method,params,secondary)}}
 function accountKeys(c){return c.method==='getAccountInfo'?[c.params[0]]:c.params[0]}
@@ -82,7 +82,7 @@ const file=path.join(out,'clmm-live-cache.json'),emit=(t,x)=>console.log(t+'='+J
 const elapsed=t=>+(performance.now()-t).toFixed(3),since=n=>+(Number(process.hrtime.bigint()-BigInt(n))/1e6).toFixed(3);
 function save(){result.rpcCalls=rpcCalls;result.blockedSubmissionAttempts=blocked;fs.writeFileSync(file,JSON.stringify(result,null,2))}
 const poolList=['8sLbNZoA1cfnvMJLPfp98ZLAnFSYCFApfJKMbiXNLwxj','42mCNap2Zq7wMEXwb6uC8FdTrj5iBze8bezz6HGxQuC7','H2ZuDrR5rvRuYkaqDXikLy1hmpc2Wqm57U9MyGXb1R1D','AnP2EUiCAGqpQ6sBgE966Y4ZPpHQ1JYHz3zdWQ9QQvHh','CYbD9RaToYMtWKA7QZyoLahnHdWq553Vm62Lh6qWtuxq'];
-const seed=new Map();
+const seed=new Map(),caches=new Map();
 function rawAccount(v){check(v&&v.data?.[1]==='base64'&&!v.executable,'BAD_ACCOUNT');return {data:Buffer.from(v.data[0],'base64'),owner:new PublicKey(v.owner),lamports:v.lamports,executable:false,rentEpoch:v.rentEpoch||0}}
 const disc=n=>createHash('sha256').update('global:'+n).digest().subarray(0,8);
 function verify(tx,s){
@@ -100,22 +100,32 @@ async function refreshHash(){
  try{const h=await hedged('getLatestBlockhash',[{commitment:'confirmed'}]);const v=await hedged('isBlockhashValid',[h.value.blockhash,{commitment:'confirmed'}]);check(v.value===true,'HASH_INVALID');hash={value:h,at:performance.now()}}
  catch(e){result.hashError=safe(e)}finally{refreshing=false}
 }
+async function discover(){
+ const graph=path.join(out,'clmm-discovery-graph.json');fs.writeFileSync(graph,JSON.stringify({keys:[],pools:[]}));
+ const env={PATH:process.env.PATH,PUBLICNODE_TOKEN:process.env.PUBLICNODE_TOKEN,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',PYTHONUNBUFFERED:'1'};
+ const c=spawn('python3',[path.join(__dirname,'raydium_clmm_live_cache_feed.py'),'--seconds','10','--graph',graph],{env,stdio:['ignore','pipe','inherit']});
+ const found=new Map();readline.createInterface({input:c.stdout}).on('line',line=>{try{const v=JSON.parse(line);if(v.kind==='DISCOVER')found.set(v.pool,(found.get(v.pool)||0)+1)}catch{}});
+ await new Promise((res,rej)=>{c.once('close',res);c.once('error',rej)});
+ const ranked=[...found].sort((a,b)=>b[1]-a[1]);emit('CLMM_DISCOVERY',{pools:ranked.length,top:ranked.slice(0,8)});return ranked.map(x=>x[0]);
+}
 async function prepare(){
+ const active=await discover(),allKeys=new Set();
  const sdk=await swap.getSDK();await sdk.account.fetchWalletTokenAccounts();
- for(const pool of poolList){
+ for(const pool of [...new Set([...active.slice(0,6),...poolList])]){
+  keys=new Set();
   try{
    const id=new PublicKey(pool),a=await conn.getAccountInfo(id);check(a?.owner.toBase58()===PROGRAM,'POOL_OWNER');
    const p=PoolInfoLayout.decode(a.data),mints=[p.mintA,p.mintB];check(mints.some(m=>m.equals(NATIVE_MINT)),'NOT_SOL');
    const mint=mints.find(m=>!m.equals(NATIVE_MINT));const ai=await conn.getMultipleAccountsInfo(mints);check(ai.every(x=>x?.owner.equals(TOKEN_PROGRAM_ID)),'NON_CLASSIC_SPL');
    const s={pool,mint:mint.toBase58(),out:getAssociatedTokenAddressSync(mint,signer.publicKey).toBase58(),solVault:(p.mintA.equals(NATIVE_MINT)?p.vaultA:p.vaultB).toBase58(),baseVault:(p.mintA.equals(NATIVE_MINT)?p.vaultB:p.vaultA).toBase58()};
-   await conn.getAccountInfo(new PublicKey(s.out));const tx=await build(s);verify(tx,s);seed.set(pool,s);result.seeds.push({pool,mint:s.mint,prepared:true});emit('CLMM_SEED',{pool,prepared:true,keys:keys.size});
+   await conn.getAccountInfo(new PublicKey(s.out));const tx=await build(s);verify(tx,s);s.keys=[...keys];for(const k of keys)allKeys.add(k);seed.set(pool,s);caches.set(pool,new LiveState(s.keys));result.seeds.push({pool,mint:s.mint,prepared:true});emit('CLMM_SEED',{pool,prepared:true,keys:keys.size});
   }catch(e){result.seeds.push({pool,prepared:false,error:safe(e)});emit('CLMM_SEED',result.seeds.at(-1))}
-  if(keys.size>80)break;
+  if(allKeys.size>75||seed.size>=4)break;
  }
- check(seed.size>0&&keys.size<=100,'NO_BOUNDED_SEED_GRAPH');await refreshHash();
+ keys=allKeys;check(seed.size>0&&keys.size<=100,'NO_BOUNDED_SEED_GRAPH');await refreshHash();
 }
 let baselinePromise=null,working=false,child=null,feedSummary=null,done=false;const pending=new Map(),sims=new Set();let selected=0,eligibleCount=0;
-function matches(e){return e.writable.includes(e.pool)&&e.writable.includes(e.solVault)&&e.writable.includes(e.baseVault)&&e.vaultProof&&e.bank!=null&&e.writable.every(k=>{const a=cache.writes.get(k);return a&&a.signature===e.signature&&a.slot===e.slot&&a.bank===e.bank})}
+function matches(e,c){return e.writable.includes(e.pool)&&e.writable.includes(e.solVault)&&e.writable.includes(e.baseVault)&&e.vaultProof&&e.bank!=null&&e.writable.every(k=>{const a=c.writes.get(k);return a&&a.signature===e.signature&&a.slot===e.slot&&a.bank===e.bank})}
 function record(r){result.rows.push(r);save();emit('CLMM_LIVE_ROW',r)}
 async function simulate(tx,e,s,min,pre){
  const cfg={encoding:'base64',commitment:'processed',sigVerify:true,replaceRecentBlockhash:false,minContextSlot:e.slot,accounts:{encoding:'base64',addresses:[s.out]}};
@@ -134,7 +144,7 @@ async function processEvent(e){
  const s=seed.get(e.pool),r={pool:e.pool,signature:e.signature,slot:e.slot,source:'LIVE_ACTIVE_POOL_CONTROL',status:'REFUSED'};
  try{
   check(s&&s.mint===e.mint&&s.solVault===e.solVault&&s.baseVault===e.baseVault,'POOL_IDENTITY');
-  const t=performance.now();mode='hot';event=e;
+  const t=performance.now();mode='hot';event=e;cache=caches.get(e.pool);
   // Require exact streamed SPL vaults to equal transaction post-balances.
   for(const v of e.vaultProof){const a=unpackAccount(new PublicKey(v.vault),rawAccount(cache.read(v.vault,e)),TOKEN_PROGRAM_ID);check(a.mint.toBase58()===v.mint&&a.owner.toBase58()===v.owner&&a.amount===BigInt(v.amount),'VAULT_PROOF_MISMATCH')}
   const prev=cache.read(s.out,e),pre=prev?unpackAccount(new PublicKey(s.out),rawAccount(prev),TOKEN_PROGRAM_ID).amount:0n;
@@ -147,29 +157,38 @@ async function processEvent(e){
  }catch(err){r.error=safe(err);record(r)}finally{mode='warm';event=null}
 }
 function pump(){
- if(!cache?.baseline||working||done||selected>=20||sims.size>=3)return;
+ if(working||done||selected>=20||sims.size>=3)return;
  for(const [k,e] of pending){
   if(since(e.receivedNs)>90){pending.delete(k);result.expired=(result.expired||0)+1;continue}
-  if(e.slot<=cache.baseline.slot){pending.delete(k);continue}
-  if(!matches(e))continue;
+  const c=caches.get(e.pool);if(!c?.baseline)continue;
+  if(e.slot<=c.baseline.slot){pending.delete(k);continue}
+  if(!matches(e,c))continue;
   pending.delete(k);selected++;working=true;processEvent(e).finally(()=>{working=false;pump()});break;
  }
 }
 async function main(){
- await prepare();cache=new LiveState([...keys]);const graph=path.join(out,'clmm-graph.json');fs.writeFileSync(graph,JSON.stringify({keys:[...keys],pools:[...seed.keys()]}));
+ await prepare();const graph=path.join(out,'clmm-graph.json');fs.writeFileSync(graph,JSON.stringify({keys:[...keys],pools:[...seed.keys()]}));
  const env={PATH:process.env.PATH,PUBLICNODE_TOKEN:process.env.PUBLICNODE_TOKEN,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',PYTHONUNBUFFERED:'1'};
  child=spawn('python3',[path.join(__dirname,'raydium_clmm_live_cache_feed.py'),'--seconds','80','--graph',graph],{env,stdio:['ignore','pipe','inherit']});
  const lines=readline.createInterface({input:child.stdout});let lastHash=performance.now();
  const timer=setInterval(()=>{pump();if(!working&&performance.now()-lastHash>1800){lastHash=performance.now();refreshHash()}},10);
  lines.on('line',line=>{try{const v=JSON.parse(line);
-  if(v.kind==='STARTED'&&!baselinePromise){baselinePromise=hedged('getMultipleAccounts',[[...keys],{encoding:'base64',commitment:'processed',minContextSlot:v.slot}]).then(r=>{cache.seed(r.context.slot,r.value);result.baselineSlot=r.context.slot;emit('CLMM_BASELINE',{slot:r.context.slot,keys:keys.size});save()}).catch(e=>{result.baselineError=safe(e);emit('CLMM_BASELINE_ERROR',safe(e))})}
-  else if(v.kind==='WRITE'){cache.write(v.state);pump()}
-  else if(v.kind==='SIGNAL'){eligibleCount++;const e=v.event;if(pending.size<150)pending.set(e.pool+':'+e.signature,e);pump()}
+  if(v.kind==='STARTED'&&!baselinePromise){
+   baselinePromise=Promise.allSettled([...seed.values()].map(async s=>{
+    for(let i=0;i<3;i++){try{
+     const params=[s.keys,{encoding:'base64',commitment:'processed',minContextSlot:v.slot}];
+     const r=await Promise.any([rpc('getMultipleAccounts',params,url.href,4800),rpc('getMultipleAccounts',params,secondary,4800)]);
+     caches.get(s.pool).seed(r.context.slot,r.value);emit('CLMM_BASELINE',{pool:s.pool,slot:r.context.slot,keys:s.keys.length});return;
+    }catch(e){if(i===2)emit('CLMM_BASELINE_ERROR',{pool:s.pool,error:safe(e)});else await new Promise(r=>setTimeout(r,250*(i+1)))}}
+   }));
+  }
+  else if(v.kind==='WRITE'){for(const c of caches.values())c.write(v.state);pump()}
+  else if(v.kind==='SIGNAL'){eligibleCount++;const e=v.event;const c=caches.get(e.pool);if(c){e.writable=e.writable.filter(k=>c.keys.has(k));if(pending.size<150)pending.set(e.pool+':'+e.signature,e);pump()}}
   else if(v.kind==='LAUNCH'){result.launches.push(v.event);emit('CLMM_LAUNCH',v.event)}
   else if(v.kind==='SUMMARY'){feedSummary=v.counts;emit('CLMM_FEED',v.counts)}
   else if(v.kind==='SUBSCRIBED')emit('CLMM_SUBSCRIBED',v);
  }catch(err){result.feedError=safe(err)}});
  await new Promise((res,rej)=>{child.once('error',rej);child.once('close',res)});done=true;clearInterval(timer);await baselinePromise;while(working)await new Promise(r=>setTimeout(r,10));await Promise.allSettled([...sims]);
- const good=result.rows.filter(r=>r.status==='DUAL_SIM_PASS'),signed=result.rows.filter(r=>Number.isFinite(r.detectToVerifiedMs));result.summary={seedPools:seed.size,subscribedAccounts:keys.size,eligibleCount,attempted:selected,verified:signed.length,dualPass:good.length,under15DualPass:good.filter(r=>r.detectToVerifiedMs<15).length,latencies:good.map(r=>r.detectToVerifiedMs),freshLaunches:result.launches.length,feedSummary,expired:result.expired||0,blocked,broadcasts:0,spentLamports:0,actualRankProven:false};save();emit('CLMM_LIVE_SUMMARY',result.summary)
+ const good=result.rows.filter(r=>r.status==='DUAL_SIM_PASS'),signed=result.rows.filter(r=>Number.isFinite(r.detectToVerifiedMs));result.summary={seedPools:seed.size,baselines:[...caches.values()].filter(c=>c.baseline).length,subscribedAccounts:keys.size,eligibleCount,attempted:selected,verified:signed.length,dualPass:good.length,under15DualPass:good.filter(r=>r.detectToVerifiedMs<15).length,latencies:good.map(r=>r.detectToVerifiedMs),freshLaunches:result.launches.length,feedSummary,expired:result.expired||0,blocked,broadcasts:0,spentLamports:0,actualRankProven:false};save();emit('CLMM_LIVE_SUMMARY',result.summary)
 }
 main().then(()=>process.exit(blocked?1:0)).catch(e=>{result.error=safe(e);save();emit('CLMM_FATAL',safe(e));child?.kill();process.exit(1)});
