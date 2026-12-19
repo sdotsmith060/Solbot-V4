@@ -13,10 +13,10 @@
   "maxFeePerTxLamports": 35000,
   "maxAtaRentLamports": 754475,
   "watchSeconds": 600,
-  "id": "raydium-fresh-rents-1797676223",
-  "approvedAtUtc": "2026-12-19T10:30:23.209Z",
-  "expiresUtc": "2026-12-19T10:44:23.209Z",
-  "previousClosedRun": 50474933932,
-  "scope": "User explicitly approved 0.0042 SOL aggregate maximum; one 0.001 SOL fresh-launch buy and at most one exit, two verified LaunchLab fee-vault rents.",
+  "id": "raydium-timed-1797697743",
+  "approvedAtUtc": "2026-12-19T16:29:03.922Z",
+  "expiresUtc": "2026-12-19T16:43:03.922Z",
+  "previousClosedRun": 50476523555,
+  "scope": "One authorized timed fresh-launch test, 0.001 SOL buy, at most one exit, 0.0042 SOL aggregate cap. Target <15 ms detection to submission, first buyer in creation slot.",
   "maxProgramVaultRents": 2
 }
