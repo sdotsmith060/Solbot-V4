@@ -7,11 +7,17 @@ const {acquireSnapshot}=require('./publicnode-snapshot-independent.cjs');
 const {BUDGET,check,floorOutput,checkSwap,fresh}=require('./raydium-cpmm-fast-policy.cjs');
 
 const ROOT=process.cwd(), OUT=path.join(ROOT,'results');
-check(process.env.PAYMENT_AUTHORIZATION==='EXPLICIT_ONE_SHOT_RAYDIUM'&&process.env.DRY_RUN==='false'&&process.env.JITO_ENABLED==='false','EXPLICIT_APPROVAL_REQUIRED');
+const closing=process.env.PAYMENT_AUTHORIZATION==='EXIT_ONLY_50512923954';
+check((closing||process.env.PAYMENT_AUTHORIZATION==='EXPLICIT_ONE_SHOT_RAYDIUM')&&process.env.DRY_RUN==='false'&&process.env.JITO_ENABLED==='false','EXPLICIT_APPROVAL_REQUIRED');
 check(process.env.GITHUB_EVENT_NAME==='push'&&process.env.GITHUB_RUN_ATTEMPT==='1'&&process.env.GITHUB_REF==='refs/heads/qa/raydium-cpmm-live-signing-2026-12-19','ONE_SHOT_BRANCH_OR_ATTEMPT');
 const approval=JSON.parse(fs.readFileSync(path.join(ROOT,'qa-home/qa/funded-pilot-approval.json'),'utf8'));
 const {validateApproval,calculateGross,simulationDebit,assertBuyDebit,assertExitDebit,assertEnvelope}=require('./raydium-funded-pilot-guard.cjs');
-validateApproval(approval,Date.now());
+function checkPermit(){
+ if(!closing)return validateApproval(approval,Date.now());
+ check(process.env.GITHUB_WORKFLOW_REF==='sdotsmith060/Solbot-V4/.github/workflows/exit-50512923954.yml@refs/heads/qa/raydium-cpmm-live-signing-2026-12-19' &&
+  Date.now()<Date.parse('2026-12-19T17:22:50.809Z'),'CLOSE_SCOPE');
+}
+checkPermit();
 check(!process.env.ADMIN_WALLET_PRIVATE_KEY,'ADMIN_KEY_FORBIDDEN');
 const helius=new URL(process.env.RPC_URL_2||'');
 check(helius.protocol==='https:'&&helius.hostname==='mainnet.helius-rpc.com'&&!helius.username&&!helius.password,'HELIUS_REQUIRED');
@@ -310,7 +316,7 @@ async function simBoth(b,slot,output,mint,before,fundingSpecs=[]){
 async function sendOnce(b,kind,approvedPacket,detectedNs){
  // All spending is through this one sender. Mark permit consumed and persist
  // signed signature before the request. Never retry, including HTTP ambiguity.
- validateApproval(approval,Date.now());check(blocked===0,'BLOCKED_ATTEMPT');
+ checkPermit();if(closing)check(kind==='exit','EXIT_ONLY');check(blocked===0,'BLOCKED_ATTEMPT');
  const packet=Buffer.from(b.tx.serialize());assertEnvelope(gate,kind,packet,approvedPacket);
  const signature=bs58.encode(b.tx.signatures[0]),startNs=hr();
  report[kind]={...report[kind],signature,submissionStartedNs:startNs.toString(),status:'SUBMISSION_ATTEMPTED'};save();emit('PILOT_SEND_JOURNAL',{kind,signature,attempt:gate.sent});
@@ -473,4 +479,36 @@ async function main(){
  if(gate.sent===0&&report.status==='WATCHING')report.status='NO_AUTHORIZED_ELIGIBLE_CANDIDATE';
  report.actualRankProven=false;report.selected=selected?{pool:selected.pool,mint:selected.mint,signature:selected.signature,slot:selected.slot,family:familyOf(selected),type:'LAUNCH'}:null;save();emit('PILOT_SUMMARY',{status:report.status,broadcasts:gate.sent,buy:report.buy,exit:report.exit,rows:report.rows.length,actualRankProven:false});
 }
-main().then(()=>{if(report.buy?.status!=='FINALIZED_SUCCESS')process.exitCode=1}).catch(e=>{report.status='FATAL_STOP';report.error=safe(e);save();emit('PILOT_FATAL',report.error);child?.kill();process.exitCode=1});
+async function closePosition(){
+ const e={family:'LaunchLab',pool:'HUoXVjnSyL3zboLVLJ2YLWE12ANamepipSPKsXRpAr1G',mint:'BSpYeRzoxEnVXSAeVsHaRpKTqP7XdcWB6xnoNXtBf1ow',slot:483473804};
+ const cfg={commitment:'finalized',encoding:'json',maxSupportedTransactionVersion:0};
+ check(await rpc('helius','getGenesisHash',[])===GENESIS,'WRONG_NETWORK');
+ const [buy,failed]=await Promise.all(['3CPFXffHTo7WTotSK2uRZbQroAmVWCbPd4fTPmVDJpFXoqkfPxTTGYPDx8PXdJTQGoUM6rHgcTrLjcPxiEm2Wkr8','3bUAhxxDcENAMYkfd5J68f6Sc751RAv9tzTqHgSjsPUsxgtRMrTsrnsmLu4Er14bbu6r4fvuVDk1AC2wyRCW1aSB'].map(sig=>rpc('helius','getTransaction',[sig,cfg])));
+ check(buy?.meta?.err===null&&failed?.meta?.err&&buy.slot===e.slot&&[buy,failed].every(t=>t.transaction.message.accountKeys[0]===OWNER.toBase58()),'SOURCE_RECEIPTS');
+ const originalDebit=buy.meta.preBalances[0]-buy.meta.postBalances[0]+failed.meta.fee;
+ const raw=await currentPool(e),info=directMeta(e,raw);
+ e.baseVault=info.vault0.toBase58();e.solVault=info.vault1.toBase58();
+ const [s]=await Promise.all([directSnapshot(e,raw),refreshHash()]);
+ const tokenIndex=buy.transaction.message.accountKeys.indexOf(s.userOut.toBase58());
+ const balance=(arr,index,mint)=>BigInt(arr.find(v=>v.accountIndex===index&&v.owner===OWNER.toBase58()&&v.mint===mint)?.uiTokenAmount.amount??0);
+ const acquired=balance(buy.meta.postTokenBalances,tokenIndex,e.mint)-balance(buy.meta.preTokenBalances,tokenIndex,e.mint);
+ check(acquired===21960272450n&&s.preOut===acquired,'POSITION_CHANGED');
+ const packet=directExitPacket(e,s,acquired,true);
+ const [cost,sims]=await Promise.all([currentCosts(packet),simBoth(packet,s.slot,WSOL,NATIVE_MINT,s.preWSOL)]);
+ for(const sim of sims)assertExitDebit(sim,originalDebit,cost.feeLamports,{maxFeePerTxLamports:35000,maxGrossLamports:4200000});
+ check(cost.feeLamports<=35000&&originalDebit+cost.feeLamports<=4200000,'CLOSE_COST');
+ // The original buy is proven above. Consume only the single exit permission.
+ gate.sent=1;gate.finalizedBuy=true;
+ const sig=await sendOnce(packet,'exit',Buffer.from(packet.packet));
+ const receipt=await finalized(sig,'exit');
+ check(receipt&&receipt.meta.err===null,'EXIT_UNCONFIRMED_OR_FAILED');
+ const wi=receipt.transaction.message.accountKeys.indexOf(WSOL.toBase58());
+ check(wi>=0,'WSOL_INDEX');
+ const proceeds=balance(receipt.meta.postTokenBalances,wi,NATIVE_MINT.toBase58())-balance(receipt.meta.preTokenBalances,wi,NATIVE_MINT.toBase58());
+ check(proceeds>=packet.minimum,'RECEIPT_PROCEEDS');
+ const tokenSold=receipt.transaction.message.accountKeys.indexOf(s.userOut.toBase58());
+ check(balance(receipt.meta.preTokenBalances,tokenSold,e.mint)-balance(receipt.meta.postTokenBalances,tokenSold,e.mint)===acquired,'EXIT_AMOUNT');
+ const fees=buy.meta.fee+failed.meta.fee+receipt.meta.fee;
+ emit('POSITION_CLOSED',{signature:sig,rawTokens:acquired.toString(),proceedsLamports:proceeds.toString(),feeLamports:fees,netPnlLamports:(proceeds-1000000n-BigInt(fees)).toString(),beforeRent:true});
+}
+(closing?closePosition():main()).then(()=>{if(!closing&&report.buy?.status!=='FINALIZED_SUCCESS')process.exitCode=1}).catch(e=>{report.status='FATAL_STOP';report.error=safe(e);save();emit('PILOT_FATAL',report.error);child?.kill();process.exitCode=1});
