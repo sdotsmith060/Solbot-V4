@@ -59,7 +59,7 @@ jobs:
             if sol and tok and vs and vt:out.append(dict(ts=ts,sol=sol,tok=tok,buy=bool(b[56]),vs=vs,vt=vt,slot=row['slot']))
            return out
           rows=[];cursor=None
-          for pageNo in range(10):
+          for pageNo in range(1):
            opts=dict(cfg,transactionDetails='full',sortOrder='asc',limit=100,filters={'status':'succeeded','slot':{'gte':START_SLOT}})
            if cursor:opts['paginationToken']=cursor
            page=rpc('getTransactionsForAddress',[CURVE,opts])
@@ -78,5 +78,14 @@ jobs:
            e=eligible[-1]
            upper=minimum*e['vs']//(e['vt']+minimum)
            show('HORIZON',dict(seconds=horizon,ageSeconds=target-e['ts'],slot=e['slot'],virtualSol=e['vs'],virtualToken=e['vt'],upperBoundGrossExitAtMinimum=upper,upperBoundNetBeforeSellFees=upper-budget-50000,events=len(eligible)))
+          
+          opts=dict(cfg,transactionDetails='full',sortOrder='desc',limit=1000,filters={'status':'succeeded','slot':{'gte':START_SLOT},'blockTime':{'lte':failed['blockTime']+180}})
+          atThree=rpc('getTransactionsForAddress',[CURVE,opts])
+          atEvents=[e for row in atThree.get('data',[]) for e in trades(row) if e['ts']<=failed['blockTime']+180]
+          if atEvents:
+           e=max(atEvents,key=lambda x:(x['ts'],x['slot']))
+           upper=minimum*e['vs']//(e['vt']+minimum)
+           show('THREE_MINUTE_BOUNDED',dict(target=failed['blockTime']+180,ageSeconds=failed['blockTime']+180-e['ts'],slot=e['slot'],upperBoundGrossExitAtMinimum=upper,upperBoundNetBeforeSellFees=upper-budget-50000,eventsOnPage=len(atEvents),rows=len(atThree.get('data',[])),hasMore=bool(atThree.get('paginationToken'))))
+          else:show('THREE_MINUTE_BOUNDED',dict(status='NO_TRADE_IN_PAGE',rows=len(atThree.get('data',[])),hasMore=bool(atThree.get('paginationToken'))))
           
           PY
