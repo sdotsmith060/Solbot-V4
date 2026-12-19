@@ -278,8 +278,9 @@ async function currentCosts(b){
  ]);
  return {rentLamports:rent.value.value,feeLamports:fee.value.value,balanceLamports:bal.value.value};
 }
-async function simBoth(b,slot,output,mint,before){
- const cfg={encoding:'base64',commitment:'processed',sigVerify:true,replaceRecentBlockhash:false,minContextSlot:slot,accounts:{encoding:'base64',addresses:[output.toBase58(),OWNER.toBase58()]}};
+async function simBoth(b,slot,output,mint,before,fundingSpecs=[]){
+ const addresses=[...new Set([output.toBase58(),OWNER.toBase58(),...fundingSpecs.map(x=>x.key.toBase58())])];
+ const cfg={encoding:'base64',commitment:'processed',sigVerify:true,replaceRecentBlockhash:false,minContextSlot:slot,accounts:{encoding:'base64',addresses}};
  const sims=await Promise.all(['helius','publicnode'].map(async provider=>{
   const t=performance.now(),r=await rpc(provider,'simulateTransaction',[Buffer.from(b.packet).toString('base64'),cfg]);
   check(r?.context?.slot>=slot&&r.value&&!r.value.err,'SIM_REJECTED_'+provider+'_'+JSON.stringify(r?.value?.err));
@@ -287,7 +288,23 @@ async function simBoth(b,slot,output,mint,before){
   check(a.amount-before>=b.minimum,'SIM_UNDER_FLOOR_'+provider);
   const payer=r.value.accounts?.[1];check(payer&&payer.owner===SystemProgram.programId.toBase58()&&Number.isSafeInteger(payer.lamports),'SIM_PAYER_STATE');
   const debit=simulationDebit(r.value,payer.lamports,b.tx.message.staticAccountKeys.length);
-  return {provider,slot:r.context.slot,ms:elapsed(t),min:b.minimum.toString(),out:(a.amount-before).toString(),...debit};
+  const rentAccounts=[],unexpectedFunding=[];
+  if(fundingSpecs.length){
+   const specs=new Map(fundingSpecs.map(x=>[x.key.toBase58(),x]));
+   for(let i=1;i<b.tx.message.staticAccountKeys.length;i++){
+    const pre=r.value.preBalances[i],post=r.value.postBalances[i],key=b.tx.message.staticAccountKeys[i].toBase58();
+    check([pre,post].every(x=>Number.isSafeInteger(x)&&x>=0),'SIM_FUNDING_SCHEMA');
+    if(pre!==0||post===0)continue;
+    const spec=specs.get(key);if(!spec){unexpectedFunding.push({key,lamports:post});continue;}
+    const raw=r.value.accounts?.[addresses.indexOf(key)];
+    const acc=unpackAccount(spec.key,account(raw,TOKEN_PROGRAM_ID,'SIM_RENT_'+spec.role),TOKEN_PROGRAM_ID);
+    check(raw.lamports===post&&acc.mint.equals(spec.mint)&&acc.isInitialized&&!acc.isFrozen&&(!spec.owner||acc.owner.equals(spec.owner)),'SIM_RENT_ACCOUNT_IDENTITY');
+    const rent=acc.isNative?post-Number(acc.amount):post;
+    check(Number.isSafeInteger(rent)&&rent>=0&&(!acc.isNative||BigInt(rent)===acc.rentExemptReserve),'SIM_RENT_ACCOUNT_BALANCE');
+    rentAccounts.push({role:spec.role,key,rentLamports:rent,programVault:spec.programVault===true});
+   }
+  }
+  return {provider,slot:r.context.slot,ms:elapsed(t),min:b.minimum.toString(),out:(a.amount-before).toString(),...debit,rentAccounts,unexpectedFunding};
  }));return sims;
 }
 async function sendOnce(b,kind,approvedPacket){
@@ -361,14 +378,21 @@ async function attempt(e,a){
    row.detectToVerifiedMs=+(Number(b.verifiedAtNs-BigInt(e.receivedNs))/1e6).toFixed(3);st=s;
   }
   check(s.preOut===0n,'PRIOR_TOKEN_INVENTORY');
-  const [cost,sims]=await Promise.all([currentCosts(b),simBoth(b,s.slot,s.userOut,s.mint,s.preOut)]);
-  const missingAtas=Number(!s.wsExists)+Number(!s.outExists);
-  const gross=calculateGross({buyLamports:1000000,feeLamports:cost.feeLamports,rentLamports:cost.rentLamports,missingAtas,exitFeeLamports:approval.maxFeePerTxLamports},approval);
-  check(cost.balanceLamports>=gross,'INSUFFICIENT_QA_BALANCE');
-  row.cost={...cost,missingAtas,gross};row.simulations=sims;row.minimumOut=b.minimum.toString();save();
-  for(const sim of sims)assertBuyDebit(sim,gross,cost.feeLamports,approval);
+  const fundingSpecs=[{role:'wallet_wsol',key:WSOL,mint:NATIVE_MINT,owner:OWNER},{role:'wallet_output',key:s.userOut,mint:s.mint,owner:OWNER}];
+  if(family==='LaunchLab')fundingSpecs.push({role:'platform_fee_vault',key:raySdk.getPdaPlatformVault(s.program,s.p.platformId,s.p.mintB).publicKey,mint:s.p.mintB,programVault:true},{role:'creator_fee_vault',key:raySdk.getPdaCreatorVault(s.program,s.p.creator,s.p.mintB).publicKey,mint:s.p.mintB,programVault:true});
+  const [cost,sims]=await Promise.all([currentCosts(b),simBoth(b,s.slot,s.userOut,s.mint,s.preOut,fundingSpecs)]);
+  row.cost=cost;row.simulations=sims;row.minimumOut=b.minimum.toString();save();
+  const grossBySimulation=sims.map(sim=>{
+   check(sim.unexpectedFunding.length===0,'SIM_UNEXPECTED_ACCOUNT_FUNDING');
+   check(sim.rentAccounts.every(x=>x.rentLamports===cost.rentLamports),'SIM_RENT_AMOUNT_MISMATCH');
+   const missingAtas=sim.rentAccounts.filter(x=>!x.programVault).length,missingProgramVaults=sim.rentAccounts.filter(x=>x.programVault).length;
+   const gross=calculateGross({buyLamports:1000000,feeLamports:cost.feeLamports,rentLamports:cost.rentLamports,missingAtas,missingProgramVaults,family,exitFeeLamports:approval.maxFeePerTxLamports},approval);
+   assertBuyDebit(sim,gross,cost.feeLamports,approval);return gross;
+  });
+  const gross=Math.max(...grossBySimulation);check(cost.balanceLamports>=gross,'INSUFFICIENT_QA_BALANCE');
+  row.cost={...cost,grossBySimulation,gross};save();
   check(await rpc('helius','isBlockhashValid',[b.tx.message.recentBlockhash,{commitment:'confirmed'}]).then(x=>x.value===true),'BUY_HASH_INVALID');
-  row.auditMs=+since(e.receivedNs).toFixed(3);row.status='APPROVED_EXACT_PACKET';row.cost={...cost,missingAtas,gross};row.simulations=sims;row.minimumOut=b.minimum.toString();
+  row.auditMs=+since(e.receivedNs).toFixed(3);row.status='APPROVED_EXACT_PACKET';
   report.buy={family,pool:e.pool,mint:e.mint,creationSignature:e.signature,creationSlot:e.slot,detectToVerifiedMs:row.detectToVerifiedMs,detectToSendReadyMs:row.auditMs,plannedGrossLamports:gross};
   selected=e;halt=true;save();emit('PILOT_BUY_READY',row);
   const sig=await sendOnce(b,'buy',Buffer.from(b.packet));const tx=await finalized(sig,'buy');

@@ -7,15 +7,16 @@
   ],
   "wallet": "DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs",
   "buyLamports": 1000000,
-  "maxGrossLamports": 3000000,
+  "maxGrossLamports": 4200000,
   "maxSends": 2,
   "noJito": true,
   "maxFeePerTxLamports": 35000,
   "maxAtaRentLamports": 754475,
   "watchSeconds": 600,
-  "id": "raydium-fresh-debit-1797675171",
-  "approvedAtUtc": "2026-12-19T10:12:51.871Z",
-  "expiresUtc": "2026-12-19T10:26:51.871Z",
-  "previousClosedRun": 50472907903,
-  "scope": "User requested continue with real purchase; fresh launch only, identical capped QA wallet authorization."
+  "id": "raydium-fresh-rents-1797676223",
+  "approvedAtUtc": "2026-12-19T10:30:23.209Z",
+  "expiresUtc": "2026-12-19T10:44:23.209Z",
+  "previousClosedRun": 50474933932,
+  "scope": "User explicitly approved 0.0042 SOL aggregate maximum; one 0.001 SOL fresh-launch buy and at most one exit, two verified LaunchLab fee-vault rents.",
+  "maxProgramVaultRents": 2
 }
