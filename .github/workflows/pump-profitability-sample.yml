@@ -1,0 +1,66 @@
+name: Read-only Pump three-minute profitability sample
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths: ['.github/workflows/pump-profitability-sample.yml']
+permissions:
+  contents: read
+jobs:
+  study:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 5
+    steps:
+      - name: Reconstruct optimistic three-minute returns from finalized curve trades
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+        run: |
+          python - <<'PY'
+          import base64,hashlib,json,os,struct,time,urllib.request
+          SAMPLES=json.loads("[{\"mint\":\"DajhFCuT2cWFZwzoQqxWncQ2rVu3wyjiUMuETzvXpump\",\"curve\":\"Hf45nQS2TWgk8RtvktKFk87eTqaa8HCfoVX9mXB8CFPc\",\"slot\":483492418,\"createdMs\":1797702845762.3884,\"embeddedLamports\":247076302,\"curveData\":\"F7f4N2DYrGBApI6K6scDAM7B3QoHAAAAQAx8PlnJAgDOFboOAAAAAACAxqR+jQMAAGzBDW8Q22F1FiDnY7pkajur+te7RKX/QD8UmqvCnfyIAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAEKC0RwAAAAAbMENbxDbYXUWIOdjumRqO6v617tEpf9APxSaq8Kd/Ig=\"},{\"mint\":\"8DJ95r8Sm6YPwFQoSf5dG9tyXiqL8iDzAPFV8X6spump\",\"curve\":\"6AZt3iwMZwJUy8BHXYtCVYmCqwZGcdZ8rWN1h6ZUj2KL\",\"slot\":483492434,\"createdMs\":1797702849219.8657,\"embeddedLamports\":21778469134,\"curveData\":\"F7f4N2DYrGAwzHvHazUCAA69PA4MAAAAMDRpe9o2AQAOERkSBQAAAACAxqR+jQMAAJitVxT2Or3N801CfQia2tGaqVWGOGwN1JqL+Lm/nFP9AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAFKC0RwAAAAAmK1XFPY6vc3zTUJ9CJra0ZqpVYY4bA3Umov4ub+cU/0=\"},{\"mint\":\"6QreZuqvn9VkfLNP2HZLxutZaosFz7QHwZ3dBKA4eEw8\",\"curve\":\"Dgf31WUeAL8fBzt3L8Bsyaj3z4fVj4Rfu7FPHVrAccEA\",\"slot\":483492450,\"createdMs\":1797702852660.333,\"embeddedLamports\":59259259,\"curveData\":\"F7f4N2DYrGD02HzE9s0DAHvlq/8GAAAA9EBqeGXPAgB7OYgDAAAAAACAxqR+jQMAAJVNvezWol+NHQ6KS+w7Ibe1RMxk/sna38CkQOnCegBAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABytgIAAAAAABOXCAAAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAGKC0RwAAAAAlU297NaiX40dDopL7Dsht7VEzGT+ydrfwKRA6cJ6AEA=\"},{\"mint\":\"AGDg5xbYTRv9nZhC52UfdyVwyMsh3c1jGN21SxT5pump\",\"curve\":\"7QnGDHsTYAvwqvFxxUxgLbG6CmxfppidD46nwsRenhT8\",\"slot\":483492473,\"createdMs\":1797702857665.3926,\"embeddedLamports\":98566630,\"curveData\":\"F7f4N2DYrGAVvcYlscwDAOatAwIHAAAAFSW02R/OAgDmAeAFAAAAAACAxqR+jQMAAJP5V8cYzRcteJKTx6Fg5eYDX5y0znosn1pohxxnZ+ecAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAHmC0RwAAAAAk/lXxxjNFy14kpPHoWDl5gNfnLTOeiyfWmiHHGdn55w=\"},{\"mint\":\"32xGJ6waen8o5KZ3vic4TZtXS4UtD8XSXawHoiEQSYjS\",\"curve\":\"GnLBD8Aiid64WWAndNRjteLmHQooqHsTLpPtNv3v4GZ2\",\"slot\":483492501,\"createdMs\":1797702863478.256,\"embeddedLamports\":53037036,\"curveData\":\"F7f4N2DYrGBJ5+BjKs4DAOzzTP8GAAAASU/OF5nPAgDsRykDAAAAAACAxqR+jQMAAAAVTDCt40Vz8WtQOhZ+Q4crJkc1DERWQQLE+Ozx8DXWAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACIbQIAAAAAACywBwAAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAJWC0RwAAAAAABVMMK3jRXPxa1A6Fn5DhysmRzUMRFZBAsT47PHwNdY=\"}]")
+          def rpc(method,params):
+           body=json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params)).encode()
+           for attempt in range(3):
+            try:
+             req=urllib.request.Request(os.environ['RPC_URL_2'],body,{'Content-Type':'application/json'})
+             with urllib.request.urlopen(req,timeout=25) as response:obj=json.load(response)
+             if 'error' in obj:raise ValueError(obj['error'])
+             return obj['result']
+            except Exception:
+             if attempt==2:raise
+             time.sleep(attempt+1)
+          ALPH='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+          def b58(s):
+           n=0
+           for c in s:n=n*58+ALPH.index(c)
+           return bytes([0])*(len(s)-len(s.lstrip('1')))+n.to_bytes((n.bit_length()+7)//8,'big')
+          TAG=hashlib.sha256(b'event:TradeEvent').digest()[:8]
+          def events(row,mint):
+           if row['meta']['err']:return []
+           out=[]
+           for line in row['meta'].get('logMessages') or []:
+            if not line.startswith('Program data: '):continue
+            try:b=base64.b64decode(line[14:])
+            except ValueError:continue
+            if len(b)<129 or b[:8]!=TAG or b[8:40]!=b58(mint):continue
+            ts,vs,vt=struct.unpack_from('<qQQ',b,89)
+            out.append(dict(ts=ts,vs=vs,vt=vt,buy=bool(b[56]),slot=row['slot']))
+           return out
+          cfg=dict(commitment='finalized',encoding='json',maxSupportedTransactionVersion=127,transactionDetails='full',sortOrder='desc',limit=1000)
+          for s in SAMPLES:
+           target=int(s['createdMs']/1000)+180
+           assert time.time()>=target+4,'THREE_MINUTE_NOT_ELAPSED'
+           opts=dict(cfg,filters={'status':'succeeded','slot':{'gte':s['slot']},'blockTime':{'lte':target}})
+           page=rpc('getTransactionsForAddress',[s['curve'],opts])
+           rows=page.get('data',[])
+           es=[e for row in rows for e in events(row,s['mint']) if e['ts']<=target]
+           raw=base64.b64decode(s['curveData']);vt,vs,realT,realS,supply=struct.unpack_from('<QQQQQ',raw,8)
+           amount=1000000*vt//(vs+1000000)
+           if es:
+            e=max(es,key=lambda x:(x['ts'],x['slot']))
+            gross=amount*e['vs']//(e['vt']+amount)
+            result=dict(mint=s['mint'],embeddedSol=s['embeddedLamports']/1e9,initialVirtualSol=vs,optimisticBuyTokens=amount,threeMinuteGrossUpperLamports=gross,threeMinuteNetUpperLamports=gross-1050000,ageSeconds=target-e['ts'],tradeSlot=e['slot'],rowsOnPage=len(rows),hasMore=bool(page.get('paginationToken')))
+           else:result=dict(mint=s['mint'],embeddedSol=s['embeddedLamports']/1e9,status='NO_TRADE_IN_PAGE',rowsOnPage=len(rows),hasMore=bool(page.get('paginationToken')))
+           print('SAMPLE='+json.dumps(result),flush=True)
+          
+          PY
