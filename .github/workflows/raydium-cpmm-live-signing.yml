@@ -1,0 +1,75 @@
+name: Raydium CPMM actual launch detection to verified signing - 115s no send
+on:
+  push:
+    branches: ['qa/raydium-cpmm-live-signing-2026-12-19']
+    paths:
+      - '.github/workflows/raydium-cpmm-live-signing.yml'
+      - 'qa/raydium-cpmm-live-signing.cjs'
+      - 'qa/raydium-cpmm-stream-signal.py'
+      - 'qa/test_raydium_cpmm_stream_signal.py'
+      - 'qa/raydium-cpmm-stream-configs.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raydium-cpmm-live-signing
+  cancel-in-progress: true
+jobs:
+  live-signing:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 4
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+      CI: 'true'
+      NODE_ENV: 'test'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline guard and source decoder tests
+        run: |
+          set -euo pipefail
+          node --check qa-home/qa/raydium-cpmm-live-signing.cjs
+          node qa-home/qa/raydium-cpmm-fast-policy.test.cjs
+          node qa-home/qa/publicnode-snapshot-independent.test.cjs
+          python -m unittest discover -s qa-home/qa -p 'test_raydium_cpmm_stream_signal.py' -v
+          python -m unittest discover -s qa-home/qa -p 'test_raydium_cpmm_shadow_race_feed.py' -v
+          mkdir -p results
+          git -C bot rev-parse HEAD > results/production-source.txt
+      - name: Install pinned dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          python -m pip install -q 'grpcio>=1.70,<2'
+      - name: Actual stream detection and signing pilot
+        env:
+          RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+          SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=3s 145s node qa-home/qa/raydium-cpmm-live-signing.cjs 2>&1 | tee results/live-signing.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raydium-cpmm-live-signing-${{ github.run_id }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
