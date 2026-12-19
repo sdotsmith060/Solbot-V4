@@ -2,7 +2,11 @@
 No wallet or RPC mutation. Selection caps never hide observed creation counts."""
 import argparse, asyncio, collections, importlib.util, json, os, time
 from raydium_all_market_scan import *
-from raydium_cpmm_stream_signal import account_filter,account_event,proof,relation,exact_key,write_key,POOL_TAG,CONFIG_TAG
+# Existing module name contains hyphens; load the exact file explicitly.
+_spec=importlib.util.spec_from_file_location("locked_cpmm_stream_signal",ROOT/"raydium-cpmm-stream-signal.py")
+_locked=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(_locked)
+account_filter,account_event,proof,relation,exact_key,write_key,POOL_TAG,CONFIG_TAG=(
+    getattr(_locked,n) for n in ("account_filter","account_event","proof","relation","exact_key","write_key","POOL_TAG","CONFIG_TAG"))
 from raydium_cpmm_shadow_race_feed import parse_frame
 def launch_signal(e,p,raw):
     # Same full account identity as the original fast path; include InitializeV2.

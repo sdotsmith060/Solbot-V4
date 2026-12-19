@@ -275,7 +275,7 @@ async function main(){
   clearTimeout(killer);
   while((active.size||auditQueue.length)&&performance.now()<auditCutoff)await delay(100);
  }finally{clearInterval(timer)}
- report.childExit=closeCode;report.stderrChunks=stderrCount;
+ report.childExit=closeCode;report.stderrChunks=stderrCount;emit('TOP_TWO_FEED_HEALTH',{childExit:closeCode,stderrChunks:stderrCount,subscribed:feedSubscribed,summary:!!feedSummary});
  const stat=rows=>{const xs=rows.filter(x=>Number.isFinite(x.detectToVerifiedMs)).map(x=>x.detectToVerifiedMs).sort((a,b)=>a-b);
   return {observed:rows.length,matched:rows.filter(x=>x.match==='EXACT').length,scheduled:rows.filter(x=>x.status==='SCHEDULED_NOT_OPEN').length,
    verified:xs.length,under15:rows.filter(x=>x.under15).length,dualSimPassed:rows.filter(x=>x.dualSimulationPass).length,
@@ -302,6 +302,6 @@ async function main(){
   strictReadinessRace:!!(counted&&compared.length>=3&&report.raceSummary.aheadAndDualSim===compared.length&&blocked===0),
   blockedSubmissionAttempts:blocked,broadcasts:0,spentLamports:0,actualBuyerRankProven:false};
  save();emit('TOP_TWO_FAST_SUMMARY',report.summary);
- if(blocked)process.exitCode=2; // acceptance results in report; no-broadcast guard failure is fatal
+ if(blocked||closeCode!==0||!feedSubscribed||!feedSummary)process.exitCode=2;
 }
 main().catch(e=>{report.fatal=safe(e);save();emit('CPMM_LIVE_FATAL',{error:report.fatal,broadcasts:0,blocked});process.exitCode=2});

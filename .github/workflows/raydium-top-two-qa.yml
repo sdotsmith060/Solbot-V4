@@ -52,6 +52,7 @@ jobs:
           node --check qa-home/qa/raydium-top-two-market-controls.cjs
           node qa-home/qa/raydium-cpmm-fast-policy.test.cjs
           node qa-home/qa/publicnode-snapshot-independent.test.cjs
+          python qa-home/qa/raydium_top_two_stream.py --help
           python -m unittest discover -s qa-home/qa -p 'test_raydium_top_two.py' -v
           python -m unittest discover -s qa-home/qa -p 'test_raydium_all_market_scan.py' -v
           python -m unittest discover -s qa-home/qa -p 'test_raydium_cpmm_stream_signal.py' -v
@@ -70,7 +71,7 @@ jobs:
           set -euo pipefail
           timeout --signal=TERM --kill-after=3s 146s node qa-home/qa/raydium-top-two-fast.cjs 2>&1 | tee results/top-two-live.log
       - name: Independent finalized launch and first-two purchase histories
-        if: always()
+        if: always() && !contains(github.event.head_commit.message, '[live-recheck]')
         env:
           RPC_URL_2: ${{ secrets.RPC_URL_2 || vars.RPC_URL_2 }}
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}

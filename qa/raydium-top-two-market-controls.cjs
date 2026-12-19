@@ -105,11 +105,11 @@ async function trial(e,source){
     r.status='CACHE_BUILD_VERIFIED_ONLY';
   }catch(err){r.cacheError=safe(err);r.status='COLD_PASS_CACHE_REFUSED'}
   finally{mode='live';http.request=oldHttp;https.request=oldHttps;http.get=oldHttpGet;https.get=oldHttpsGet;globalThis.fetch=oldFetch}
-  if(cached&&r.cacheMessageMatchesCold){
+  if(cached){
     const validity=await conn.isBlockhashValid(cached.message.recentBlockhash,{commitment:'confirmed'});
     if(!validity.value)throw Error('CACHE_BLOCKHASH_INVALID');
     const v=await conn.simulateTransaction(cached,{sigVerify:true,commitment:'confirmed'});
-    r.cacheSimulationPassed=!v.value.err;r.cacheSimulationError=v.value.err||null;r.status=r.cacheSimulationPassed?'COLD_AND_CACHE_SIM_PASS':'CACHE_SIMULATION_REFUSED';
+    r.cacheSimulationPassed=!v.value.err;r.cacheSimulationError=v.value.err||null;r.status=r.cacheSimulationPassed?'COLD_AND_INDEPENDENT_CACHE_SIM_PASS':'CACHE_SIMULATION_REFUSED';
   }
  }catch(err){r.error=safe(err)}finally{mode='live';save();emit('TOP_TWO_CONTROL_ROW',r)}
 }
