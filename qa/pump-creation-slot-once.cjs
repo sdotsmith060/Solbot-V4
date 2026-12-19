@@ -70,7 +70,7 @@ async function submit(tx,kind,event){
   assert(reply.result===signature,'ACK_MISMATCH');
   return name;
  }));
- if(event)report.launch={slot:event.slot,signature:event.signature,curve:event.curve,mint:event.mint};
+ if(event)report.launch={slot:event.slot,signature:event.signature,curve:event.curve,mint:event.mint,embeddedBuyCount:event.embedded_buy_count,embeddedBuyLamports:event.embedded_buy_lamports,creationLogsAvailable:event.creation_logs_available};
  report[kind]={signature,detectToSubmitMs:ms,receiptSample,dispatchSample};save();console.log('DISPATCH',kind,JSON.stringify(report[kind]));
  try{report[kind].firstAckRoute=await request;report[kind].ackMs=Number(process.hrtime.bigint()-now)/1e6;report[kind].ack=true}catch{report[kind].ack=false}
  for(let i=0;i<90;i++){
@@ -97,7 +97,7 @@ async function candidate(e){
  assert(instructions.length===3&&instructions[1].programId.equals(spl.ASSOCIATED_TOKEN_PROGRAM_ID)&&instructions[1].data[0]===1,'IX_ORDER');
  const buy=bounded([priority,...instructions],snapCache.blockhash,true);
  const receipt=await submit(buy,'buy',e);
- report.launch={slot:e.slot,signature:e.signature,curve:e.curve,mint:e.mint};save();
+ report.launch={slot:e.slot,signature:e.signature,curve:e.curve,mint:e.mint,embeddedBuyCount:e.embedded_buy_count,embeddedBuyLamports:e.embedded_buy_lamports,creationLogsAvailable:e.creation_logs_available};save();
  const keyIndex=receipt.transaction.message.staticAccountKeys.findIndex(k=>k.equals(userAta));
  const tokens=(rows)=>BigInt(rows.find(r=>r.accountIndex===keyIndex&&r.owner===owner.toBase58()&&r.mint===e.mint)?.uiTokenAmount.amount??0);
  const acquired=tokens(receipt.meta.postTokenBalances)-tokens(receipt.meta.preTokenBalances);
@@ -140,7 +140,7 @@ async function main(){
  });
  await warm();
  for(let i=0;i<30&&!slots.length;i++)await pause(100);
- const code=fs.readFileSync('baseline/qa/publicnode-fixed-input-stream-collector.py','utf8');
+ const code=fs.readFileSync('qa-home/qa/pump-profit-collector.py','utf8');
  const anchor='"arrival_wall_ms":wall/1e6,"stream_created_ms"';
  assert(code.split(anchor).length===2,'COLLECTOR_SCHEMA');
  fs.writeFileSync('baseline/qa/timed-collector.py',code.replace(anchor,'"arrival_ns":str(t),'+anchor));
@@ -149,7 +149,7 @@ async function main(){
  const timer=setInterval(()=>warm().catch(()=>{}),1000);
  try{
   for await(const line of readline.createInterface({input:child.stdout})){
-   const e=JSON.parse(line);if(e.kind!=='launch')continue;report.observed++;
+   const e=JSON.parse(line);if(e.kind!=='launch')continue;report.observed++;(report.creationSignals??=[]).push({slot:e.slot,mint:e.mint,embeddedBuyCount:e.embedded_buy_count,embeddedBuyLamports:e.embedded_buy_lamports,creationLogsAvailable:e.creation_logs_available});
    try{await candidate(e);break}catch(err){if(report.buy)throw err;const reason=String(err.message).replace(/https?:\S+/g,'RPC').slice(0,110);report.skips[reason]=(report.skips[reason]||0)+1;}
   }
   assert(report.buy&&report.exit,'NO_COMPLETED_TRADE');
