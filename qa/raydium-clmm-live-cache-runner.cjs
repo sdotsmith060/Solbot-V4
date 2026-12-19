@@ -125,7 +125,17 @@ async function prepare(){
  keys=allKeys;check(seed.size>0&&keys.size<=100,'NO_BOUNDED_SEED_GRAPH');await refreshHash();
 }
 let baselinePromise=null,working=false,child=null,feedSummary=null,done=false;const pending=new Map(),sims=new Set();let selected=0,eligibleCount=0;
-function matches(e,c){return e.writable.includes(e.pool)&&e.writable.includes(e.solVault)&&e.writable.includes(e.baseVault)&&e.vaultProof&&e.bank!=null&&e.writable.every(k=>{const a=c.writes.get(k);return a&&a.signature===e.signature&&a.slot===e.slot&&a.bank===e.bank})}
+const gateCounts={};let gateSamples=0;
+function exact(k,e,c){const a=c.writes.get(k);return a&&a.signature===e.signature&&a.slot===e.slot&&a.bank!=null&&a.bank===e.bank}
+function matches(e,c){return !!e.vaultProof&&e.bank!=null&&[e.pool,e.solVault,e.baseVault].every(k=>c.keys.has(k)&&exact(k,e,c))}
+function noteGate(e,c){
+ const missing=[['pool',e.pool],['solVault',e.solVault],['baseVault',e.baseVault]].map(([name,k])=>{
+  const a=c?.writes.get(k);return {name,subscribed:c?.keys.has(k),listedWritable:e.writable.includes(k),exists:!!a,slotMatch:a?.slot===e.slot,signatureMatch:a?.signature===e.signature,bankMatch:a?.bank===e.bank,bankPresent:a?.bank!=null}
+ });
+ const reason=!c?.baseline?'BASELINE_MISSING':!e.vaultProof?'VAULT_PROOF_MISSING':e.bank==null?'TX_BANK_MISSING':missing.filter(x=>!x.subscribed||!x.slotMatch||!x.signatureMatch||!x.bankMatch||!x.bankPresent).map(x=>x.name).join('+')||'OTHER';
+ gateCounts[reason]=(gateCounts[reason]||0)+1;
+ if(gateSamples++<8)emit('CLMM_GATE_REFUSAL',{pool:e.pool,reason,slot:e.slot,missing,requiredGraphWrites:e.writable.length,exactGraphWrites:e.writable.filter(k=>c&&exact(k,e,c)).length,receivedMs:since(e.receivedNs)});
+}
 function record(r){result.rows.push(r);save();emit('CLMM_LIVE_ROW',r)}
 async function simulate(tx,e,s,min,pre){
  const cfg={encoding:'base64',commitment:'processed',sigVerify:true,replaceRecentBlockhash:false,minContextSlot:e.slot,accounts:{encoding:'base64',addresses:[s.out]}};
@@ -159,7 +169,7 @@ async function processEvent(e){
 function pump(){
  if(working||done||selected>=20||sims.size>=3)return;
  for(const [k,e] of pending){
-  if(since(e.receivedNs)>90){pending.delete(k);result.expired=(result.expired||0)+1;continue}
+  if(since(e.receivedNs)>90){pending.delete(k);result.expired=(result.expired||0)+1;noteGate(e,caches.get(e.pool));continue}
   const c=caches.get(e.pool);if(!c?.baseline)continue;
   if(e.slot<=c.baseline.slot){pending.delete(k);continue}
   if(!matches(e,c))continue;
@@ -169,7 +179,7 @@ function pump(){
 async function main(){
  await prepare();const graph=path.join(out,'clmm-graph.json');fs.writeFileSync(graph,JSON.stringify({keys:[...keys],pools:[...seed.keys()]}));
  const env={PATH:process.env.PATH,PUBLICNODE_TOKEN:process.env.PUBLICNODE_TOKEN,PAYMENT_AUTHORIZATION:'NONE_NO_BROADCAST',PYTHONUNBUFFERED:'1'};
- child=spawn('python3',[path.join(__dirname,'raydium_clmm_live_cache_feed.py'),'--seconds','80','--graph',graph],{env,stdio:['ignore','pipe','inherit']});
+ child=spawn('python3',[path.join(__dirname,'raydium_clmm_live_cache_feed.py'),'--seconds','38','--graph',graph],{env,stdio:['ignore','pipe','inherit']});
  const lines=readline.createInterface({input:child.stdout});let lastHash=performance.now();
  const timer=setInterval(()=>{pump();if(!working&&performance.now()-lastHash>1800){lastHash=performance.now();refreshHash()}},10);
  lines.on('line',line=>{try{const v=JSON.parse(line);
@@ -183,12 +193,12 @@ async function main(){
    }));
   }
   else if(v.kind==='WRITE'){for(const c of caches.values())c.write(v.state);pump()}
-  else if(v.kind==='SIGNAL'){eligibleCount++;const e=v.event;const c=caches.get(e.pool);if(c){e.writable=e.writable.filter(k=>c.keys.has(k));if(pending.size<150)pending.set(e.pool+':'+e.signature,e);pump()}}
+  else if(v.kind==='SIGNAL'){eligibleCount++;const e=v.event;const c=caches.get(e.pool);if(c){e.writable=[...new Set([...e.writable.filter(k=>c.keys.has(k)),e.pool,e.solVault,e.baseVault])];if(pending.size<150)pending.set(e.pool+':'+e.signature,e);pump()}}
   else if(v.kind==='LAUNCH'){result.launches.push(v.event);emit('CLMM_LAUNCH',v.event)}
   else if(v.kind==='SUMMARY'){feedSummary=v.counts;emit('CLMM_FEED',v.counts)}
   else if(v.kind==='SUBSCRIBED')emit('CLMM_SUBSCRIBED',v);
  }catch(err){result.feedError=safe(err)}});
  await new Promise((res,rej)=>{child.once('error',rej);child.once('close',res)});done=true;clearInterval(timer);await baselinePromise;while(working)await new Promise(r=>setTimeout(r,10));await Promise.allSettled([...sims]);
- const good=result.rows.filter(r=>r.status==='DUAL_SIM_PASS'),signed=result.rows.filter(r=>Number.isFinite(r.detectToVerifiedMs));result.summary={seedPools:seed.size,baselines:[...caches.values()].filter(c=>c.baseline).length,subscribedAccounts:keys.size,eligibleCount,attempted:selected,verified:signed.length,dualPass:good.length,under15DualPass:good.filter(r=>r.detectToVerifiedMs<15).length,latencies:good.map(r=>r.detectToVerifiedMs),freshLaunches:result.launches.length,feedSummary,expired:result.expired||0,blocked,broadcasts:0,spentLamports:0,actualRankProven:false};save();emit('CLMM_LIVE_SUMMARY',result.summary)
+ const good=result.rows.filter(r=>r.status==='DUAL_SIM_PASS'),signed=result.rows.filter(r=>Number.isFinite(r.detectToVerifiedMs));result.summary={seedPools:seed.size,baselines:[...caches.values()].filter(c=>c.baseline).length,subscribedAccounts:keys.size,eligibleCount,attempted:selected,verified:signed.length,dualPass:good.length,under15DualPass:good.filter(r=>r.detectToVerifiedMs<15).length,latencies:good.map(r=>r.detectToVerifiedMs),freshLaunches:result.launches.length,feedSummary,gateCounts,expired:result.expired||0,blocked,broadcasts:0,spentLamports:0,actualRankProven:false};save();emit('CLMM_LIVE_SUMMARY',result.summary)
 }
 main().then(()=>process.exit(blocked?1:0)).catch(e=>{result.error=safe(e);save();emit('CLMM_FATAL',safe(e));child?.kill();process.exit(1)});
