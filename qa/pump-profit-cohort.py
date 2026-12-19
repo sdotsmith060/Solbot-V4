@@ -12,9 +12,10 @@ import urllib.request
 
 TAG = hashlib.sha256(b'event:TradeEvent').digest()[:8]
 ALPH = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
-HORIZONS = (30, 60, 120, 180)
+HORIZONS = (5, 10, 20, 30, 60, 120, 180)
 PRINCIPAL = 1_000_000
-NETWORK_FEES = 50_000  # Illustrative two-transaction budget; trading fees omitted.
+NETWORK_FEES = 50_000  # Two configured transactions at 25k lamports each.
+TRADING_FEE_BPS = 125  # Pump bonding-curve fee on each side; estimated from published rate.
 MAX_PAGES = 3
 
 def b58(s):
@@ -61,6 +62,8 @@ def sample(s):
     raw = base64.b64decode(s['stream_curve']['data_b64'])
     vt0, vs0 = struct.unpack_from('<QQ', raw, 8)
     amount = PRINCIPAL * vt0 // (vs0 + PRINCIPAL)
+    after_buy_fee = PRINCIPAL * (10_000 - TRADING_FEE_BPS) // 10_000
+    fee_tokens = after_buy_fee * vt0 // (vs0 + after_buy_fee)
     opts = dict(commitment='finalized', encoding='json', maxSupportedTransactionVersion=127,
                 transactionDetails='full', sortOrder='desc', limit=1000,
                 filters={'status': 'succeeded', 'slot': {'gte': s['slot']},
@@ -74,7 +77,7 @@ def sample(s):
         batch = page.get('data', [])
         rows.extend(batch)
         next_page = page.get('paginationToken')
-        if not next_page or not batch or min(r['blockTime'] for r in batch if r.get('blockTime')) <= created + 30:
+        if not next_page or not batch or min((r['blockTime'] for r in batch if r.get('blockTime')), default=created + 180) <= created + 5:
             break
     es = [e for row in rows for e in events(row, b58(mint))]
     marks = []
@@ -92,14 +95,17 @@ def sample(s):
             marks.append(dict(seconds=h, status='incomplete_history'))
             continue
         gross = amount * vs // (vt + amount)
+        fee_gross = fee_tokens * vs // (vt + fee_tokens)
+        fee_proceeds = fee_gross * (10_000 - TRADING_FEE_BPS) // 10_000
         marks.append(dict(seconds=h, status=status, markAgeSeconds=age,
-                          grossLamports=gross, noTradingFeeNetLamports=gross-PRINCIPAL-NETWORK_FEES))
+                          grossLamports=gross, noTradingFeeNetLamports=gross-PRINCIPAL-NETWORK_FEES,
+                          estimatedFeeNetLamports=fee_proceeds-PRINCIPAL-NETWORK_FEES))
     return dict(mint=mint, creationSlot=s['slot'],
                 embeddedBuyCount=s.get('embedded_buy_count'),
                 embeddedBuyLamports=s.get('embedded_buy_lamports'),
                 sourceMatched=not s.get('stream_superseded') and s.get('stream_curve', {}).get('signature') == s['signature'],
                 creationLogsAvailable=s.get('creation_logs_available'),
-                modeledTokensBeforeFees=amount, rowsRead=len(rows), pagesRead=i+1,
+                modeledTokensBeforeFees=amount, modeledTokensAfterBuyFee=fee_tokens, rowsRead=len(rows), pagesRead=i+1,
                 historyComplete=bool(rows and min(r['slot'] for r in rows) <= s['slot']),
                 marks=marks)
 
@@ -126,12 +132,12 @@ def main():
             print('SAMPLE=' + json.dumps(result), flush=True)
     aggregate = {}
     for h in HORIZONS:
-        values = [m['noTradingFeeNetLamports'] for s in samples for m in s.get('marks', [])
+        values = [m['estimatedFeeNetLamports'] for s in samples for m in s.get('marks', [])
                   if m['seconds'] == h and m['status'] == 'recent']
-        aggregate[str(h)] = dict(recent=len(values), winsBeforeTradingFees=sum(v > 0 for v in values),
+        aggregate[str(h)] = dict(recent=len(values), modeledWinsAfterFees=sum(v > 0 for v in values),
                                   medianNetLamports=statistics.median(values) if values else None)
-    report = dict(note='Modeled immediate creation fill, not actual execution. Buy and sell trading fees, competing buys, migration, and exit success omitted.',
-                  principalLamports=PRINCIPAL, assumedNetworkFeesLamports=NETWORK_FEES,
+    report = dict(note='Modeled immediate creation fill and published trading fee, not actual execution. Competing buys, variable fees, migration, execution risk, and exit success omitted.',
+                  principalLamports=PRINCIPAL, assumedNetworkFeesLamports=NETWORK_FEES, assumedTradingFeeBpsEachSide=TRADING_FEE_BPS,
                   cohortCount=len(cohort), aggregate=aggregate, samples=samples)
     os.makedirs('results', exist_ok=True)
     with open('results/pump-profit-cohort.json', 'w', encoding='utf-8') as f:
