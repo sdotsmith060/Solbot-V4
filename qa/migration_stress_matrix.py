@@ -227,7 +227,7 @@ def self_test():
           "same_bundle_simulated","pool_created","program_verified",
           "liquidity_verified","fresh_quote","v3_supported","fresh_curve_state",
           "would_complete"):
-          if random.random()<.17:s[key]=not s[key]
+          if random.random()<.17:s[key]=not s.get(key,False)
       for mode in ("synthetic_v3","migration_bundle","reactive"):
           verdict=decision(mode,s);counts[verdict]+=1
           if s.get("signed_unknown") or s.get("already_submitted"):
