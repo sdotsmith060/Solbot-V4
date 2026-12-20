@@ -23,6 +23,14 @@ assert(process.env.PAYMENT_AUTHORIZATION==='EXPLICIT_AUTOMATION_0_03_SOL'&&
   process.env.GITHUB_RUN_ATTEMPT==='1'&&process.env.GITHUB_EVENT_NAME==='push'&&
   process.env.DRY_RUN==='false'&&process.env.AUTOMATION_LIVE_ENABLED==='true'&&
   process.env.JITO_ENABLED==='false','PILOT_AUTHORIZATION_OR_ONE_SHOT_GUARD');
+const approval=JSON.parse(fs.readFileSync(path.join(root,
+  'qa-home/qa/automation-funded-approval.json'),'utf8'));
+assert(approval.capLamports===30_000_000&&approval.buyLamports===1_000_000&&
+  approval.featureCommit===SOURCE_COMMIT&&approval.oneCopyRoundTrip===true&&
+  approval.oneFreshCpmmRoundTrip===true&&
+  Number.isSafeInteger(approval.expiresAt)&&approval.expiresAt>Date.now()&&
+  approval.expiresAt<Date.now()+60*60*1000,
+  'PILOT_APPROVAL_EXPIRED_OR_CHANGED');
 assert(execFileSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).trim()===SOURCE_COMMIT,
   'PILOT_SOURCE_COMMIT_CHANGED');
 const rpc=new URL(process.env.RPC_URL||'');
