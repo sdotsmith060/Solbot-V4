@@ -27,7 +27,7 @@ MIGRATIONS={("pump",PUMP_OLD,ray.disc("migrate")),("pump",PUMP_OLD,ray.disc("mig
    ("launchlab",LAB,ray.disc("migrate_to_cpswap"))}
 CREATIONS={("pump",PUMPSWAP,ray.disc("create_pool")):(0,3,4),
     ("launchlab",CPMM,ray.disc("initialize_with_permission")):(4,5,6)}
-RPC=os.environ.get("PUBLIC_RPC_URL","https://solana-rpc.publicnode.com")
+RPC_ENDPOINT=os.environ.get("PUBLIC_RPC_URL","https://solana-rpc.publicnode.com")
 COUNTS=collections.Counter()
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def d58(x):
@@ -212,7 +212,7 @@ class RPC:
         payload=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode()
         for attempt in range(2):
             try:
-                req=urllib.request.Request(RPC,data=payload,method="POST",
+                req=urllib.request.Request(RPC_ENDPOINT,data=payload,method="POST",
                      headers={"Content-Type":"application/json","User-Agent":"Solbot-Migration-Readonly/1.0"})
                 with urllib.request.urlopen(req,timeout=15) as response:
                     j=json.load(response)
@@ -269,7 +269,7 @@ def recent_pools(pages=7):
                 dexref=(r.get("relationships",{}).get("dex",{}).get("data") or {}).get("id","")
                 dex=(included.get(dexref,{}) .get("name") or dexref).lower()
                 if not isinstance(id,str) or len(id)<30:continue
-                if any(k in dex for k in ("pump","raydium","cpmm")):
+                if "pumpswap" in dex or "pump amm" in dex or "raydium" in dex or "cpmm" in dex:
                     kind="pump" if "pump" in dex else "raydium"
                     pools.append({"pool":id,"dex":dex,"type":kind,
                       "created_at":r.get("attributes",{}).get("pool_created_at")})
@@ -282,6 +282,8 @@ def recent_pools(pages=7):
 def archive():
     rpc=RPC()
     pools,discovery_errors=recent_pools()
+    pools=[p for p in pools if p["dex"] not in ("pump.fun","pumpfun","raydium launchlab")]
+    # Curve listings are NOT migrated pool accounts; never use those as proof.
     print("MIGRATION_ARCHIVE_DISCOVERY="+json.dumps({
         "indexed_new_pools":len(pools),
         "by_dex":dict(collections.Counter(x["dex"] for x in pools)),
@@ -290,7 +292,7 @@ def archive():
         "at":now(),"pools":pools,"indexer_selection_bias":True,
         "source":"GeckoTerminal recent pools up to 7 pages"},indent=2))
     sampled=[];confirmed=[];counts=collections.Counter()
-    for i,pool in enumerate(pools[:75]):
+    for i,pool in enumerate(pools[:90]):
         if time.monotonic()>rpc.deadline:counts["budget_exhausted"]+=1;break
         counts["pool_checked"]+=1
         sigs=rpc.sigs(pool["pool"],100)
@@ -337,7 +339,7 @@ def archive():
                 "pools_checked":counts["pool_checked"],
                 "verified":len(confirmed),"rpc_calls":dict(rpc.count),
                 "migration_examples":[x["migration"][0]["venue"] for x in confirmed[-3:]]}),flush=True)
-        if len(confirmed)>=30:break
+        if len(confirmed)>=35:break
         time.sleep(.23)
     # Supplement one targeted unfiltered LaunchLab program scan to measure
     # program-history coverage; do NOT mislabel ordinary LaunchLab swaps as migrations.
@@ -353,6 +355,8 @@ def archive():
                     labhits.append({"signature":s["signature"],"slot":s["slot"],
                           "proof":bool(ev),"events":ev})
         counts["launchlab_program_txs_inspected"]=min(40,len(history))
+    if rpc.count["getSignaturesForAddress"]==0:
+        raise RuntimeError("ARCHIVE_RPC_ZERO_SUCCESSFUL_HISTORY_CALLS")
     report={"study":"bounded_recent_indexed_new_pool_migration_provenance",
        "no_funds":True,"no_signing":True,"no_wallet":True,
        "sampled_count":len(sampled),"verified_migrations":len(confirmed),
