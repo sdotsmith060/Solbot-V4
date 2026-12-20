@@ -1,0 +1,34 @@
+name: Read-only CPMM discovery diagnostic
+on:
+  push:
+    branches: ['qa/copy-sniper-receipt-diagnostic']
+    paths: ['qa/cpmm-diagnostic-trigger.json']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 5
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      DRY_RUN: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 54595e0f79da8b0eea4ea0fe0d8d322791b26842
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          node --check qa-home/qa/cpmm-discovery-diagnostic.cjs
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+          timeout 90s node qa-home/qa/cpmm-discovery-diagnostic.cjs
