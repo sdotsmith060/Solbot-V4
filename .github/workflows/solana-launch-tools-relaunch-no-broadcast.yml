@@ -1,0 +1,92 @@
+name: Solana Launch Tools relaunch verification - no broadcast
+on:
+  push:
+    branches: ['qa/solana-launch-tools-relaunch-2026-12-20']
+    paths: ['.github/workflows/solana-launch-tools-relaunch-no-broadcast.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: solana-launch-tools-relaunch-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      NEXT_TELEMETRY_DISABLED: '1'
+      PINATA_JWT: ''
+      SESSION_DIR: /tmp/relaunch-sessions
+      RECOVERY_DIR: /tmp/relaunch-recovery
+      TRADE_JOURNAL_DIR: /tmp/relaunch-trades
+      CUSTODY_JOURNAL_DIR: /tmp/relaunch-custody
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 8027a5d5afc60f0a862764350a68dce077dcb222
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify exact reviewed application commit and no-spend environment
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8027a5d5afc60f0a862764350a68dce077dcb222
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "$PINATA_JWT"
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+      - name: Install locked app and transaction dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix src ci --ignore-scripts --no-audit --no-fund
+      - name: Compile app and transaction source
+        run: |
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+      - name: Check read-only and local-only QA scripts
+        run: |
+          node --check qa/launchlab-graduated-clone-keys.cjs
+          node --check qa/real-launchlab-graduation-mainnet-readonly.cjs
+          node --check qa/real-launchlab-migrated-cpmm-local-bpf.cjs
+      - name: Run full no-broadcast unit suite
+        run: ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
+      - name: Produce optimized application build
+        run: npm run build
+      - name: Install browser and system libraries
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Public pages, crawl, disclosures and dashboard safety
+        run: |
+          ./node_modules/.bin/playwright test \
+            tests/e2e/free-seo-tools.spec.ts \
+            tests/e2e/relaunch-disclosures.spec.ts \
+            tests/e2e/relaunch-public-crawl.spec.ts \
+            tests/e2e/dashboard-launch-dryrun-safe.spec.ts \
+            tests/e2e/create-token-mint-funding-safe.spec.ts \
+            tests/e2e/volume-dashboard-activity.spec.ts \
+            --project=chromium --workers=1 --reporter=line
+      - name: Dry-run launch API contracts
+        run: |
+          ./node_modules/.bin/playwright test \
+            tests/integration/pump-launch-budget-no-spend.test.ts \
+            tests/integration/full-capability.test.ts \
+            --project=api --workers=1 --reporter=line --grep 'server dry-run|invalid launch|FC-3:'
+      - name: Metadata preflight with unreachable local RPC
+        run: bash scripts/run-metadata-preflight-no-broadcast.sh
+      - name: Save browser failure evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: solana-launch-tools-relaunch-qa-evidence
+          path: |
+            test-results/
+            artifacts/volume-dashboard-*.png
+          if-no-files-found: warn
