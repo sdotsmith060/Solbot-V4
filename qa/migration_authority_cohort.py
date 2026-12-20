@@ -95,7 +95,7 @@ def cohort():
         if not valid:
             METRICS["not_proven_migration"]+=1;continue
         for e in valid:
-            if any(x["pool"]==e["pool"] for x in rows):
+            if any(x["migration"]["pool"]==e["pool"] for x in rows):
                 METRICS["duplicate_pool"]+=1;continue
             e["source_account"]=WITHDRAW
             rows.append({"migration":e,"first_buy_status":"NOT_PROBED",
