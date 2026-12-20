@@ -1,0 +1,47 @@
+name: QA Pump curve impulse and exit holdout (no-send)
+on:
+  push:
+    branches: ['qa/pump-curve-impulse-fresh-2026-12-20']
+    paths:
+      - '.github/workflows/pump-curve-impulse-holdout.yml'
+      - 'qa/pump_curve_impulse_holdout.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prospective:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 11
+    env:
+      PYTHONUNBUFFERED: '1'
+      CURVE_MAX_POOLS: '360'
+      CURVE_DISCOVERY_SECONDS: '300'
+      CURVE_TAIL_SECONDS: '105'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and verify the on-chain price study
+        run: |
+          python3 -m py_compile qa/pump_curve_impulse_holdout.py
+          python3 -m pip install -q 'grpcio>=1.70,<2'
+          python3 qa/pump_curve_impulse_holdout.py --self-test
+      - name: "Fresh Pump mainnet stream - read only"
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 530s python3 -u qa/pump_curve_impulse_holdout.py | tee results/stream.log
+      - name: Print raw cohort outcomes
+        if: always()
+        run: |
+          if test -f results/pump_curve_impulse_summary.md; then cat results/pump_curve_impulse_summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if test -f results/pump_curve_impulse_holdout.json; then python3 -c "import json;d=json.load(open('results/pump_curve_impulse_holdout.json'));print('IMPULSE_METRICS='+json.dumps(d['metrics']));print('IMPULSE_DYNAMIC='+json.dumps(d['dynamic_exit_groups']))"; fi
+      - name: Upload full entry and exit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pump-curve-impulse-fresh-evidence
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
