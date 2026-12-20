@@ -1,0 +1,40 @@
+name: QA Solana Quote Friction Gate Forward (No Spend)
+on:
+  push:
+    branches: ['qa/solana-friction-aware-holdout-2026-12-20']
+    paths:
+      - 'qa/solana_friction_gate_forward.py'
+      - '.github/workflows/solana-friction-gate-holdout.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  friction-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Compile and self-test quote pairing, gate thresholds, and PnL"
+        run: |
+          python3 -m py_compile qa/solana_friction_gate_forward.py
+          python3 qa/solana_friction_gate_forward.py --self-test
+      - name: "Run read-only immediate reverse quotes and frozen-gate holdout"
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 920s python3 -u qa/solana_friction_gate_forward.py | tee results/run.log
+      - name: "Print transparent results, including no-trades and missing exits"
+        if: always()
+        run: |
+          if test -f results/SUMMARY.md; then cat results/SUMMARY.md; cat results/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if test -f results/friction_forward.json; then python3 -c "import json;d=json.load(open('results/friction_forward.json'));print('GATE_FINAL='+json.dumps(d['results']));print('COUNTS='+json.dumps(d['request_counts']))"; fi
+      - name: "Upload complete raw quote evidence"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: solana-frozen-friction-gate-evidence
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
