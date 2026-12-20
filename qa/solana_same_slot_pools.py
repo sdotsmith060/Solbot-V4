@@ -129,11 +129,27 @@ def pool_meta(id,owner,raw):
             return None,"TRUNCATED_PUMP_VIRTUAL_RESERVE_FIELD"
         if len(raw)>243 and (raw[243]!=0 or raw[244] not in (0,1)):
             return None,"MAYHEM_OR_INVALID_PUMP_FLAGS"
+        if quote==WSOL and base!=WSOL:
+            normalized_base,normalized_base_v=base,base_v
+            normalized_quote_v=quote_v
+            virtual_base,virtual_sol=0,virt
+            orientation="TOKEN_BASE"
+        elif base==WSOL and quote!=WSOL:
+            normalized_base,normalized_base_v=quote,quote_v
+            normalized_quote_v=base_v
+            # PumpSwap virtual reserves belong to its ORIGINAL quote side,
+            # which is the token side for a reversed WSOL-base pool.
+            virtual_base,virtual_sol=virt,0
+            orientation="WSOL_BASE"
+        else:
+            return None,"POOL_NOT_TOKEN_WSOL_PAIR"
         return {
-           "id":id,"program":PUMP,"base":base,"quote":quote,
-           "base_vault":base_v,"quote_vault":quote_v,
-           "virtual_quote_raw":virt,"base_fee_raw":0,
-           "quote_fee_raw":0,"account_bytes":len(raw),
+           "id":id,"program":PUMP,"base":normalized_base,"quote":WSOL,
+           "base_vault":normalized_base_v,"quote_vault":normalized_quote_v,
+           "virtual_base_raw":virtual_base,
+           "virtual_quote_raw":virtual_sol,
+           "quote_orientation":orientation,
+           "base_fee_raw":0,"quote_fee_raw":0,"account_bytes":len(raw),
            "unverified_creator_fee_accumulation":False,
         },None
     if owner==CPMM:
@@ -151,13 +167,13 @@ def pool_meta(id,owner,raw):
             return {"id":id,"program":CPMM,"base":m1,"quote":m0,
                "base_vault":v1,"quote_vault":v0,
                "base_fee_raw":fees1,"quote_fee_raw":fees0,
-               "virtual_quote_raw":0,"account_bytes":len(raw),
+               "virtual_base_raw":0,"virtual_quote_raw":0,"account_bytes":len(raw),
                "unverified_creator_fee_accumulation":True},None
         if m1==WSOL:
             return {"id":id,"program":CPMM,"base":m0,"quote":m1,
                "base_vault":v0,"quote_vault":v1,
                "base_fee_raw":fees0,"quote_fee_raw":fees1,
-               "virtual_quote_raw":0,"account_bytes":len(raw),
+               "virtual_base_raw":0,"virtual_quote_raw":0,"account_bytes":len(raw),
                "unverified_creator_fee_accumulation":True},None
         return None,"CPMM_NOT_WSOL_QUOTE"
     return None,"UNSUPPORTED_AMM_PROGRAM"
@@ -185,7 +201,7 @@ def snapshot(meta,slot,accounts):
     a=vault_amount(accounts.get(meta["base_vault"]),meta["base"])
     b=vault_amount(accounts.get(meta["quote_vault"]),WSOL)
     if a is None or b is None:return None,"VAULT_MINT_OR_OWNER_MISMATCH"
-    base=a-updated["base_fee_raw"]
+    base=a-updated["base_fee_raw"]+updated["virtual_base_raw"]
     quote=b-updated["quote_fee_raw"]+updated["virtual_quote_raw"]
     if base<=0 or quote<=0:return None,"NONPOSITIVE_EFFECTIVE_RESERVES"
     return {**updated,"slot":slot,"base_reserve":base,"sol_reserve":quote,
@@ -344,7 +360,9 @@ def observed(rows,iteration):
           "pools":[{"id":s["id"],"program":s["program"],
                     "raw_base":s["raw_base"],"raw_quote":s["raw_quote"],
                     "base_reserve":s["base_reserve"],"sol_reserve":s["sol_reserve"],
+                    "virtual_base_raw":s["virtual_base_raw"],
                     "virtual_quote_raw":s["virtual_quote_raw"],
+                    "quote_orientation":s.get("quote_orientation"),
                     "unverified_creator_fees":s["unverified_creator_fee_accumulation"],
                     "pool_size":s["account_bytes"]} for s in snapshots],
           "comparisons":comparisons})
@@ -395,6 +413,11 @@ def selftest():
     b[245:261]=(-123456).to_bytes(16,"little",signed=True)
     m,error=pool_meta("pool",PUMP,bytes(b))
     assert not error and m["virtual_quote_raw"]==-123456
+    b[43:75],b[75:107]=b58dec(WSOL),b58dec("11111111111111111111111111111112")
+    m,error=pool_meta("reversed",PUMP,bytes(b))
+    assert not error and m["base"]=="11111111111111111111111111111112"
+    assert m["virtual_base_raw"]==-123456 and m["virtual_quote_raw"]==0
+    assert m["quote_orientation"]=="WSOL_BASE"
     c=bytearray(637);c[:8]=CPMM_DISC
     c[168:200]=b58dec(WSOL)
     c[200:232]=b58dec("11111111111111111111111111111112")
