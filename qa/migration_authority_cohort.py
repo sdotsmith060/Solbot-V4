@@ -20,7 +20,7 @@ PUMP_BUY_TAGS={mod.ray.disc(s) for s in (
     "buy","buy_v2","buy_exact_quote_in","buy_exact_quote_in_v2",
     "buy_v3","buy_exact_quote_in_v3")}
 EXTRA_BUY_TAGS={mod.ray.disc(s) for s in ("buy_exact_in","buy_exact_out")}
-MAX_PUMP_TX=120
+MAX_PUMP_TX=110
 MAX_LAB_TX=55
 MAX_POOL_HISTORIES=55
 MAX_POOL_FOLLOWUP_TX=9
@@ -162,7 +162,7 @@ def cohort():
         "source_unknown":METRICS["source_tx_unavailable"]}
     result={"study":"finalized_authority_account_migration_and_first_pool_buy",
        "no_funds":True,"no_signing":True,"no_broadcast":True,
-       "source_universe":"last 120 signatures touching Pump withdraw/migration account",
+       "source_universe":"last 110 signatures touching Pump withdraw/migration account",
        "source_sampling_bias":"Account address sample, not all Pump or LaunchLab migrations; recent time range only",
        "none_of_the_observations_are_our_fills":True,
        "no_proven_user_executable_speed":True,
