@@ -25,7 +25,7 @@ jobs:
           python3 -m py_compile qa/pump_curve_organic_holdout.py
           python3 -m pip install -q 'grpcio>=1.70,<2'
           python3 qa/pump_curve_organic_holdout.py --self-test
-      - name: Fresh forward observation: no wallet, no broadcasts
+      - name: "Fresh forward observation - no wallet, no broadcasts"
         env:
           PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
         run: |
