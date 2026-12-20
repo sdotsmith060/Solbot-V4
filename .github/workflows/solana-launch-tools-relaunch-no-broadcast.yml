@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 8027a5d5afc60f0a862764350a68dce077dcb222
+          ref: b0b4794e409d59aef82836ebcf1bff37aea23877
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -38,7 +38,7 @@ jobs:
       - name: Verify exact reviewed application commit and no-spend environment
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 8027a5d5afc60f0a862764350a68dce077dcb222
+          test "$(git rev-parse HEAD)" = b0b4794e409d59aef82836ebcf1bff37aea23877
           test "$DRY_RUN" = true
           test "$JITO_ENABLED" = false
           test -z "$PINATA_JWT"
@@ -81,6 +81,32 @@ jobs:
             --project=api --workers=1 --reporter=line --grep 'server dry-run|invalid launch|FC-3:'
       - name: Metadata preflight with unreachable local RPC
         run: bash scripts/run-metadata-preflight-no-broadcast.sh
+      - name: Check generated brand image routes
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3106 > /tmp/relaunch-brand-next.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --silent --max-time 2 --output /dev/null http://127.0.0.1:3106/; then break; fi
+            sleep 1
+          done
+          for route in favicon.svg icon2 icon icon3 apple-icon opengraph-image twitter-image; do
+            curl --fail --silent --show-error --max-time 45 "http://127.0.0.1:3106/$route" --output "/tmp/relaunch-$route"
+            test -s "/tmp/relaunch-$route"
+          done
+          node <<'NODE'
+          const fs=require('node:fs'),sharp=require('sharp');
+          (async()=>{
+            const svg=fs.readFileSync('/tmp/relaunch-favicon.svg','utf8');
+            if(!svg.includes('M25 4H82L67 21H10Z')||!svg.includes('#07131d'))throw Error('Favicon mark mismatch');
+            for(const [route,width,height] of [['icon2',48,48],['icon',192,192],['icon3',512,512],['apple-icon',180,180],['opengraph-image',1200,630],['twitter-image',1200,630]]){
+              const m=await sharp('/tmp/relaunch-'+route).metadata();
+              if(m.format!=='png'||m.width!==width||m.height!==height)throw Error('Brand image invalid: '+route);
+            }
+            console.log('All favicon, app icon, and social image routes render at expected sizes');
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          NODE
       - name: Save browser failure evidence
         if: always()
         uses: actions/upload-artifact@v4
