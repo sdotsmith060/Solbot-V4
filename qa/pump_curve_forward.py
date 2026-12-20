@@ -19,6 +19,10 @@ import time
 
 # Import the already-validated protobuf and Yellowstone helpers from the
 # existing Solbot pump mainnet research collector without running its main.
+# The reused collector validates its stream token at import time. Unit tests
+# never open a network connection, so a dummy value is safe there only.
+if "--self-test" in sys.argv:
+    os.environ.setdefault("PUBLICNODE_TOKEN","SELFTEST")
 source = runpy.run_path("qa/pump-profit-collector.py")
 for sym in ("parse","one","sub","account_sub","get_curve","b58","b58decode","field","disc","PROGRAM_RAW"):
     globals()[sym] = source[sym]
