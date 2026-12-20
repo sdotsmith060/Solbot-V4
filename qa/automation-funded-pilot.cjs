@@ -9,6 +9,7 @@ const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const PAYEE='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
 const SOURCE_COMMIT='0d80980ead01179b1feb803d0ad00c058ee58ffe';
 const CAP=30_000_000n,BUY=1_000_000n;
+const PRIOR_FUNDING='3aDPKBMnVyExrXVPtRCREgBKZEGZ4WkAj8LkwuXytKJWKoYStaAxcdsjTLWTu6q7Z4TSA3Jce6kJLqkEKSEyMCsp';
 function assert(ok,code){if(!ok)throw Error(code)}
 function redact(e){return String(e?.message||e).replace(/https?:\/\/[^\s"'<>]+/g,'[RPC]')
   .replace(/[1-9A-HJ-NP-Za-km-z]{60,}/g,'[REDACTED]').slice(0,140)}
@@ -118,6 +119,9 @@ async function main(){
   assert(start>=30_000_000n,'PILOT_SOURCE_BALANCE_TOO_LOW');
   const oldFollower=await balance(follower.publicKey);
   assert(oldFollower===0n,'PILOT_FOLLOWER_NOT_FRESH');
+  const oldStatus=await conn.getSignatureStatuses([PRIOR_FUNDING],
+    {searchTransactionHistory:true});
+  assert(oldStatus.value[0]===null,'PILOT_PRIOR_FUNDING_OUTCOME_CHANGED');
   const sourceUsdc=getAssociatedTokenAddressSync(new PublicKey(USDC),source.publicKey);
   const sourceWsol=getAssociatedTokenAddressSync(NATIVE_MINT,source.publicKey);
   const [usdcAccount,wsolAccount]=await Promise.all([
@@ -135,8 +139,12 @@ async function main(){
     featureCommit:SOURCE_COMMIT,noRetry:true});
 
   reserve('follower-funding',17_200_000n);
-  const latest=await conn.getLatestBlockhash('confirmed');
-  const funding=new Transaction({feePayer:source.publicKey,recentBlockhash:latest.blockhash})
+  const latest=await conn.getLatestBlockhashAndContext('confirmed');
+  const currentHeight=await conn.getBlockHeight('confirmed');
+  assert(latest.value.lastValidBlockHeight-currentHeight>=100,
+    'PILOT_FUNDING_BLOCKHASH_TOO_OLD_NO_SEND');
+  const funding=new Transaction({feePayer:source.publicKey,
+    recentBlockhash:latest.value.blockhash})
     .add(SystemProgram.transfer({fromPubkey:source.publicKey,
       toPubkey:follower.publicKey,lamports:17_100_000}));
   funding.sign(source);
@@ -144,14 +152,30 @@ async function main(){
   assert(fundingFee.value!==null&&fundingFee.value<=100_000,
     'PILOT_FUNDING_FEE_TOO_HIGH');
   const fundingSig=r('bs58').encode(funding.signature);
+  const fundingPacket=funding.serialize();
   record('follower-funding-prepared',{signature:fundingSig,
     lamports:17_100_000});
-  const actual=await conn.sendRawTransaction(funding.serialize(),{
-    skipPreflight:false,maxRetries:0});
-  assert(actual===fundingSig,'PILOT_FUNDING_SIGNATURE_CHANGED');
-  const finalized=await conn.confirmTransaction({signature:fundingSig,
-    blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight},'finalized');
-  assert(!finalized.value.err,'PILOT_FUNDING_FAILED');
+  // Repropagate only these identical signed bytes. No replacement signature,
+  // changed amount, or second transfer is allowed after a timeout.
+  let landed=false;
+  for(let i=0;i<75;i++){
+    const status=await conn.getSignatureStatuses([fundingSig],
+      {searchTransactionHistory:true});
+    const state=status.value[0];
+    if(state?.err)throw Error('PILOT_FUNDING_ONCHAIN_FAILED');
+    if(state?.confirmationStatus==='finalized'){landed=true;break}
+    if(await conn.getBlockHeight('confirmed')>latest.value.lastValidBlockHeight)
+      break;
+    if(!state&&i%3===0){
+      try{
+        const submitted=await timeout(conn.sendRawTransaction(fundingPacket,{
+          skipPreflight:false,maxRetries:4}),6000,'PILOT_FUNDING_SEND_TIMEOUT');
+        assert(submitted===fundingSig,'PILOT_FUNDING_SIGNATURE_CHANGED');
+      }catch(e){record('follower-funding-transport-'+i,{reason:redact(e)})}
+    }
+    await new Promise(resolve=>setTimeout(resolve,1000));
+  }
+  assert(landed,'PILOT_FUNDING_OUTCOME_UNKNOWN_NO_REPLACEMENT');
   assert(await balance(follower.publicKey)>=17_100_000n,'PILOT_FOLLOWER_UNFUNDED');
   await boundedDebit(start,source.publicKey,17_200_000n,'FOLLOWER_FUNDING');
   await checkedSourceBalance(start);
