@@ -6,7 +6,7 @@ const {createRequire}=require('node:module');
 const root=process.cwd(),bot=path.join(root,'bot'),out=path.join(root,'results');
 const req=createRequire(path.join(bot,'src/package.json'));
 process.env.TS_NODE_PROJECT=path.join(bot,'src/tsconfig.json');req('ts-node/register/transpile-only');
-const {Connection,Keypair,PublicKey}=req('@solana/web3.js');
+const {Connection,Keypair,PublicKey,VersionedTransaction}=req('@solana/web3.js');
 const {watchNewCpmmPools}=require(path.join(bot,'src/automation/watchers.ts'));
 const {executeSniperCycle}=require(path.join(bot,'src/automation/sniperExecution.ts'));
 const {executeApprovedUnifiedSpotPlan}=require(path.join(bot,'src/unifiedSpotRouter.ts'));
@@ -47,6 +47,33 @@ const seed=crypto.createHash('sha256').update(Buffer.from(signer.secretKey))
 const follower=Keypair.fromSeed(seed);seed.fill(0);
 assert(follower.publicKey.toBase58()===FOLLOWER,'FOLLOWER_CHANGED');
 const conn=new Connection(process.env.RPC_URL,'confirmed');
+let newReserved=0n;
+const originalSend=Connection.prototype.sendRawTransaction;
+Connection.prototype.sendRawTransaction=async function(packet,options){
+ // Every signed packet on this runner, including platform-fee transfers, is
+ // simulated against the current wallet state before its sole broadcast.
+ const tx=VersionedTransaction.deserialize(Buffer.from(packet));
+ assert(tx.message.staticAccountKeys[0]?.toBase58()===OWNER&&
+   tx.signatures[0]?.some(x=>x!==0),'UNEXPECTED_SIGNED_PAYER_NO_SEND');
+ const before=BigInt(await this.getBalance(signer.publicKey,'confirmed'));
+ const proof=await this.simulateTransaction(tx,{commitment:'confirmed',
+   sigVerify:true,replaceRecentBlockhash:false,
+   accounts:{encoding:'base64',addresses:[OWNER]}});
+ const after=proof.value.accounts?.[0]?.lamports;
+ assert(proof.value.err===null&&Number.isSafeInteger(after)&&after>=0,
+   'SIGNED_PACKET_BUDGET_SIMULATION_UNAVAILABLE_NO_SEND');
+ // Reserve an extra 50k for a possible failed execution fee; never release
+ // a reservation if transport outcome becomes unknown.
+ const debit=before>BigInt(after)?before-BigInt(after):0n;
+ const guarded=debit+50000n;
+ assert(PRIOR_RESERVED+newReserved+guarded<=CAP,
+   'COMBINED_GROSS_OUTFLOW_CAP_NO_SEND');
+ newReserved+=guarded;
+ record('signed-packet-budget-'+newReserved,{signature:req('bs58').encode(
+   Buffer.from(tx.signatures[0])),projectedDebitLamports:debit.toString(),
+   reservedNewLamports:newReserved.toString(),combinedCeilingLamports:CAP.toString()});
+ return originalSend.call(this,packet,options);
+};
 const journal=path.join(process.env.HOME||'/home/runner',
  '.solbot-sniper-one-shot-'+process.env.GITHUB_RUN_ID);
 for(const [env,sub] of Object.entries({AUTOMATION_JOURNAL_DIR:'automation',
