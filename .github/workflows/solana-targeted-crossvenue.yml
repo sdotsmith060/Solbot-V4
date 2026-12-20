@@ -1,0 +1,39 @@
+name: QA Targeted Cross Venue Price Gap Challenge (No Spend)
+on:
+  push:
+    branches: ['qa/solana-crossvenue-targeted-holdout-2026-12-20']
+    paths:
+      - 'qa/solana_targeted_crossvenue.py'
+      - '.github/workflows/solana-targeted-crossvenue.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  challenge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Verify precommitted tokens and costs"
+        run: |
+          python3 -m py_compile qa/solana_targeted_crossvenue.py
+          python3 qa/solana_targeted_crossvenue.py --self-test
+      - name: "Live Jupiter route challenge of 5 tokens and 50/250 dollar sizes"
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 480s python3 -u qa/solana_targeted_crossvenue.py | tee results/run.log
+      - name: "Print results"
+        if: always()
+        run: |
+          if test -f results/SUMMARY.md; then cat results/SUMMARY.md; cat results/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: "Archive all evidence"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossvenue-5-mint-2-size-live-evidence
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
