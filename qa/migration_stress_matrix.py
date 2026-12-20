@@ -34,8 +34,9 @@ MAX_PUMP_SIGS=110
 MAX_LAB_SIGS=180
 MAX_LAB_CANDIDATES=90
 MAX_V3_MINTS=12
-MAX_MINT_SIGS=250
-MAX_MINT_TXS=18
+MAX_MINT_SIGS=1000
+MAX_MINT_HISTORY_PAGES=8
+MAX_MINT_TXS=30
 MAX_RUN_SECS=340
 STATS=collections.Counter()
 def dump(name,obj):
@@ -255,8 +256,16 @@ def run():
           "pre_migration_mint_samples":MAX_V3_MINTS},}
     pump_candidates=rpc.sigs(PUMP_MIGRATION_ACCOUNT,MAX_PUMP_SIGS)
     lab_candidates=rpc.sigs(LAB_CRANK,MAX_LAB_SIGS)
+    lab_source=LAB_CRANK
+    if not lab_candidates:
+        STATS["lab_crank_history_unavailable"]+=1
+        # Official authorized crank address may have rotated. The program's
+        # own recent signatures provide a wider unbiased fallback; these
+        # are *program calls*, not proof that a migration occurred.
+        lab_candidates=rpc.sigs(mod.LAB,MAX_LAB_SIGS)
+        lab_source=mod.LAB
+        STATS["lab_program_history_fallback_used"]+=1
     if not pump_candidates:raise RuntimeError("PUMP_MIGRATION_ACCOUNT_HISTORY_MISSING")
-    if not lab_candidates:STATS["lab_crank_history_unavailable"]+=1
     frozen={"pump":pump_candidates,"lab":lab_candidates,
        "launchlab_historic_sentinels":LAB_SENTINELS}
     dump("source_locked_before_decode.json",frozen)
@@ -303,7 +312,19 @@ def run():
       mint=e["mint"]
       if not e["sol_pair"] or mint in checked_mints:continue
       checked_mints.add(mint)
-      sigs=rpc.sigs(mint,MAX_MINT_SIGS)
+      sigs=[];before=None;pages=0;reached_migration_slot=False
+      for page in range(MAX_MINT_HISTORY_PAGES):
+          if time.monotonic()>rpc.deadline-35:break
+          args={"limit":MAX_MINT_SIGS,"commitment":"finalized"}
+          if before:args["before"]=before
+          chunk=rpc.call("getSignaturesForAddress",[mint,args]) or []
+          pages+=1
+          if not chunk:break
+          sigs.extend(chunk)
+          if min(z["slot"] for z in chunk)<=e["slot"]:
+              reached_migration_slot=True;break
+          if len(chunk)<MAX_MINT_SIGS:break
+          before=chunk[-1]["signature"]
       pre=[s for s in sigs if s.get("err") is None and
            e["slot"]-20<=s["slot"]<=e["slot"] and
            s["signature"]!=e["signature"]]
@@ -321,7 +342,9 @@ def run():
           "eligible_sig_window":len(pre),"examined":inspected,
           "v3_trades":seen_v3,"post_complete_events":synthetic,
           "nearby_v3_earliest_slot":earliest,
-          "censored":len(pre)>MAX_MINT_TXS or len(sigs)>=MAX_MINT_SIGS,
+          "history_pages":pages,"history_signatures":len(sigs),
+          "reached_migration_slot":reached_migration_slot,
+          "censored":not reached_migration_slot or len(pre)>MAX_MINT_TXS,
           "unknown_if_no_match":True})
       print("STRESS_V3_SAMPLE="+json.dumps(v3[-1]),flush=True)
     reports={
@@ -334,10 +357,12 @@ def run():
                 counts["pump:history_unavailable"]-counts["pump:decoder_rejected"]-len(pump),
          "proven":pump},
        "launchlab":{"source_tx_count":counts["lab:examined"],
-         "source_crank":LAB_CRANK,
+         "source_crank":LAB_CRANK,"actual_history_source":lab_source,
          "verified_recent_cpmm_migrations":len(lab),
          "proven":lab,"historic_sentinels":sentinel_out},
        "synthetic_v3":{"sampled":len(v3),
+           "history_reached_migration_slot":sum(x["reached_migration_slot"] for x in v3),
+           "history_censored":sum(x["censored"] for x in v3),
            "any_v3_near_migration":sum(x["v3_trades"]>0 for x in v3),
            "any_synthetic_event":sum(x["post_complete_events"]>0 for x in v3),
            "rows":v3},
@@ -381,7 +406,10 @@ def run():
       "pump":{k:v for k,v in reports["pump"].items() if k!="proven"},
       "launchlab":{k:v for k,v in reports["launchlab"].items() if k not in ("proven","historic_sentinels")},
       "sentinels":sentinel_out,
-      "v3_sampled":len(v3),"v3_candidates":reports["synthetic_v3"]["any_v3_near_migration"],
+      "v3_sampled":len(v3),
+      "v3_history_reached_migration_slot":reports["synthetic_v3"]["history_reached_migration_slot"],
+      "v3_censored":reports["synthetic_v3"]["history_censored"],
+      "v3_candidates":reports["synthetic_v3"]["any_v3_near_migration"],
       "synthetic_events":reports["synthetic_v3"]["any_synthetic_event"],
       "rpc":dict(rpc.count),"errors":rpc.errors[:3]}),flush=True)
 if __name__=="__main__":
