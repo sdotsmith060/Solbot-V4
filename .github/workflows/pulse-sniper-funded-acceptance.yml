@@ -18,7 +18,7 @@ jobs:
       CI: 'true'
       PULSE_TEST_AUTH: SEPARATE_0_03_SOL
       SNIPER_LIVE_TRADING_ENABLED: 'true'
-      SNIPER_DATA_DIR: ${{ runner.temp }}/pulse-qa-data-${{ github.run_id }}
+      SNIPER_DATA_DIR: /tmp/pulse-qa-data-${{ github.run_id }}
       RPC_URL: ${{ secrets.RPC_URL_2 }}
       SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
     steps:
