@@ -156,7 +156,6 @@ class Study:
         for threshold in BANDS:
             if threshold in r["bands"] or not threshold<=s["progress"]<min(threshold+20,100):
                 continue
-            r["bands"].add(threshold)
             if len(buys)<5 or unique<4 or ratio<0.65:
                 self.metrics["rejected_weak_buying"]+=1
                 continue
@@ -165,6 +164,7 @@ class Study:
             if growth<300_000_000:
                 self.metrics["rejected_no_net_sol"]+=1
                 continue
+            r["bands"].add(threshold)
             key=(r["curve"],threshold)
             event={"mint":r["mint"],"curve":r["curve"],"signal_wall":when,
                    "band":threshold,"progress":s["progress"],"prior_sol_delta":growth/1e9,
