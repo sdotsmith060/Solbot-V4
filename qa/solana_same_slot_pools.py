@@ -293,8 +293,9 @@ def discover_pairs():
 def validate_candidate(row):
     pids=[x["pair"] for x in row["pairs"]]
     slot,acc=multi(pids)
-    if slot is None:return [],{"no_rpc_accounts":len(pids)}
+    if slot is None:return [],{"no_rpc_accounts":len(pids)},[]
     valid=[];excluded=Counter()
+    evidence=[]
     for pid in pids:
         a=acc.get(pid)
         if not a:
@@ -303,12 +304,18 @@ def validate_candidate(row):
         if not raw:
             excluded["pool_unreadable"]+=1;continue
         meta,error=pool_meta(pid,a.get("owner"),raw)
+        evidence.append({"pool":pid,"owner":a.get("owner"),
+          "listed_token":row["mint"],"listed_dex":next((x["dex"] for x in row["pairs"]
+                              if x["pair"]==pid),None),
+          "onchain_base":meta.get("base") if meta else None,
+          "onchain_quote":meta.get("quote") if meta else None,
+          "error":error})
         if error:
             excluded[error]+=1;continue
         if meta["base"]!=row["mint"] or meta["quote"]!=WSOL:
             excluded["different_base_or_non_wsol_quote"]+=1;continue
         valid.append(meta)
-    return valid,dict(excluded)
+    return valid,dict(excluded),evidence
 
 def observed(rows,iteration):
     # Only include verified pool account IDs and their stored vaults.
@@ -406,10 +413,13 @@ def main():
         json.dumps({"at":clock(),"discovery":discovery,"candidates":row},indent=2))
     if not row:
         raise RuntimeError("NO_MULTI_POOL_CANDIDATES: no supported overlap from keyless discovery")
-    allselected=[];exclusions=Counter()
+    allselected=[];exclusions=Counter();owner_audit=[]
     # Lock token list before any on-chain forward sample outcome.
     for x in row[:MAX_CANDIDATES*3]:
-        pools,exclude=validate_candidate(x)
+        pools,exclude,detail=validate_candidate(x)
+        owner_audit.append({"mint":x["mint"],"symbol":x["pairs"][0]["symbol"],
+            "listed_pair_count":len(x["pairs"]),"pool_details":detail,
+            "supported_count":len(pools)})
         exclusions.update(exclude)
         if len(pools)>=2:
             allselected.append({**x,"verified_pools":pools})
@@ -417,6 +427,20 @@ def main():
     print("VALIDATED="+json.dumps({"checked":min(len(row),MAX_CANDIDATES*3),
          "verified_multi_pool_tokens":len(allselected),
          "rejections":dict(exclusions)}),flush=True)
+    OUT.joinpath("owner_and_mint_audit.json").write_text(json.dumps({
+        "at":clock(),"all":owner_audit,"rejections":dict(exclusions)},indent=2))
+    print("OWNER_AUDIT="+json.dumps({
+        "onchain_programs":dict(Counter(
+          p["owner"] for x in owner_audit for p in x["pool_details"])),
+        "same_program_dual_mints":sum(len([p for p in x["pool_details"]
+                        if p["owner"]==PUMP])>=2 for x in owner_audit),
+        "mismatched_pairs":[
+            {"mint":x["mint"][:10],"pairs":[{"owner":p["owner"],
+               "base":p["onchain_base"],"quote":p["onchain_quote"]}
+                        for p in x["pool_details"] if p["error"] is None]}
+            for x in owner_audit if len(x["pool_details"])>=2 and
+               any(p["error"] is None for p in x["pool_details"])]:
+              10]}),flush=True)
     OUT.joinpath("locked_onchain_pool_universe.json").write_text(json.dumps({
         "at":clock(),"tokens":allselected,"rejections":dict(exclusions)},indent=2))
     if not allselected:
