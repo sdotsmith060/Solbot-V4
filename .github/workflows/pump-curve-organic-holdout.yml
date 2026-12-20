@@ -1,0 +1,46 @@
+name: QA Pump curve organic momentum holdout (no-send)
+on:
+  push:
+    branches: ['qa/pump-curve-organic-holdout-2026-12-20']
+    paths:
+      - '.github/workflows/pump-curve-organic-holdout.yml'
+      - 'qa/pump_curve_organic_holdout.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  forward-holdout:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 12
+    env:
+      PYTHONUNBUFFERED: '1'
+      CURVE_MAX_POOLS: '260'
+      CURVE_DISCOVERY_SECONDS: '320'
+      CURVE_TAIL_SECONDS: '190'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate public-chain study and frozen policy config
+        run: |
+          python3 -m py_compile qa/pump_curve_organic_holdout.py
+          python3 -m pip install -q 'grpcio>=1.70,<2'
+          python3 qa/pump_curve_organic_holdout.py --self-test
+      - name: Fresh forward observation: no wallet, no broadcasts
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 560s python3 -u qa/pump_curve_organic_holdout.py | tee results/stream.log
+      - name: Surface entry and exit outcomes
+        if: always()
+        run: |
+          if test -f results/pump_curve_organic_summary.md; then cat results/pump_curve_organic_summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if test -f results/pump_curve_organic_holdout.json; then python3 -c "import json;d=json.load(open('results/pump_curve_organic_holdout.json'));print('HOLDOUT_METRICS='+json.dumps(d['metrics']));print('HOLDOUT_GROUPS='+json.dumps(d['groups']))"; fi
+      - name: Save full raw signals and cost-sensitivity report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pump-curve-organic-holdout-evidence
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
