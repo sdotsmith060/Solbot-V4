@@ -1,0 +1,9 @@
+{
+  "capLamports": 30000000,
+  "buyLamports": 1000000,
+  "featureCommit": "0d80980ead01179b1feb803d0ad00c058ee58ffe",
+  "oneCopyRoundTrip": true,
+  "oneFreshCpmmRoundTrip": true,
+  "expiresAt": 1797791025873,
+  "scope": "One S. Smith QA wallet, one derived copy wallet, no retry"
+}
