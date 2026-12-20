@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 3d15afe19a86b2a079e1004f9e2e371b1fca9350
+          ref: c5a70759b8094248f0a437f68463665baced573c
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
           cache: npm
       - name: Verify pinned code and no-spend environment
         run: |
-          test "$(git rev-parse HEAD)" = 3d15afe19a86b2a079e1004f9e2e371b1fca9350
+          test "$(git rev-parse HEAD)" = c5a70759b8094248f0a437f68463665baced573c
           test "$DRY_RUN" = true
           test "$AUTOMATION_LIVE_ENABLED" = false
           test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
@@ -43,7 +43,9 @@ jobs:
         run: |
           ./node_modules/.bin/tsc --noEmit
           (cd src && ./node_modules/.bin/tsc --noEmit)
-          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent tests/unit/copy-signal.test.ts tests/unit/copy-execution.test.ts tests/unit/automation-signal-journal.test.ts tests/unit/sniper-plan.test.ts tests/unit/sniper-execution.test.ts tests/unit/automation-session-store.test.ts
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent --runTestsByPath tests/unit/copy-signal.test.ts tests/unit/copy-execution.test.ts tests/unit/automation-signal-journal.test.ts tests/unit/sniper-plan.test.ts tests/unit/sniper-execution.test.ts tests/unit/automation-session-store.test.ts tests/unit/automation-api-ownership.test.ts
+      - name: Build production site with automation disabled
+        run: NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build
       - name: Replay two finalized funded mainnet swaps without keys or sends
         run: |
           ./src/node_modules/.bin/ts-node --project src/tsconfig.json src/automation/observe.ts --mode copy-replay --source DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs --signature 3CPFXffHTo7WTotSK2uRZbQroAmVWCbPd4fTPmVDJpFXoqkfPxTTGYPDx8PXdJTQGoUM6rHgcTrLjcPxiEm2Wkr8
