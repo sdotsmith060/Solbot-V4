@@ -22,8 +22,8 @@ PUMP_BUY_TAGS={mod.ray.disc(s) for s in (
 EXTRA_BUY_TAGS={mod.ray.disc(s) for s in ("buy_exact_in","buy_exact_out")}
 MAX_PUMP_TX=110
 MAX_LAB_TX=55
-MAX_POOL_HISTORIES=55
-MAX_POOL_FOLLOWUP_TX=9
+MAX_POOL_HISTORIES=42
+MAX_POOL_FOLLOWUP_TX=28
 MAX_RPC_SECS=365
 METRICS=collections.Counter()
 def pubkeys_tx(tx):
@@ -108,22 +108,34 @@ def cohort():
               "invalid_noop_or_unverified":METRICS["not_proven_migration"],
               "rpc_counts":dict(rpc.count)}),flush=True)
     # Phase 2: bounded first verified BUY detection on the actual new pool.
-    sampled=rows[:MAX_POOL_HISTORIES]
+    # Predeclared only SOL-quoted, recent verified creations; no selection by buy timing.
+    sampled=[r for r in rows if r["migration"]["sol_quoted"]][:MAX_POOL_HISTORIES]
     for j,row in enumerate(sampled):
         if time.monotonic()>rpc.deadline-15:
             METRICS["followup_budget_exhausted"]+=1;break
         e=row["migration"]
-        seq=rpc.sigs(e["pool"],300)
-        found=next((i for i,s in enumerate(seq)
-                  if s["signature"]==e["signature"]),None)
+        seq=[];before=None;found=None;page_count=0
+        for page in range(8):
+            options={"limit":1000,"commitment":"finalized"}
+            if before:options["before"]=before
+            batch=rpc.call("getSignaturesForAddress",[e["pool"],options]) or []
+            page_count+=1
+            if not batch:break
+            seq+=batch
+            found=next((i for i,item in enumerate(seq)
+                        if item["signature"]==e["signature"]),None)
+            if found is not None or len(batch)<1000:break
+            before=batch[-1]["signature"]
+        row["history_pages"]=page_count
         row["pool_history_length"]=len(seq)
         row["pool_history_complete"]=found is not None
         if found is None:
-            row["first_buy_status"]="POOL_HISTORY_TRUNCATED_NO_BUY_RANK"
+            row["first_buy_status"]="POOL_HISTORY_CENSORED_AFTER_8000_TRANSACTIONS"
             METRICS["truncated_history"]+=1;continue
         # newest->oldest; keep only more recent than migration.
         after=list(reversed(seq[:found]))
         row["post_migration_signatures_in_window"]=len(after)
+        row["first_buy_search_limit"]=MAX_POOL_FOLLOWUP_TX
         bought=False;inspected=0
         for s in after[:MAX_POOL_FOLLOWUP_TX]:
             if s.get("err") is not None:continue
@@ -133,13 +145,13 @@ def cohort():
                    "slot":s["slot"],"slot_gap":s["slot"]-e["slot"],
                    "observed_buy_rank_within_probed_prefix":None,
                    "block_time":s.get("blockTime")}
-                row["first_buy_status"]="VERIFIED_BUY_IN_FIRST_9_TRANSACTIONS"
+                row["first_buy_status"]="VERIFIED_BUY_IN_FIRST_28_TRANSACTIONS"
                 METRICS["verified_buy_followups"]+=1
                 if s["slot"]==e["slot"]:METRICS["same_slot_first_observed_buy"]+=1
                 bought=True;break
         row["followup_txs_inspected"]=inspected
         if not bought:
-            row["first_buy_status"]="NO_VERIFIED_BUY_IN_BOUNDED_PREFIX"
+            row["first_buy_status"]="NO_VERIFIED_BUY_IN_FIRST_28_TRANSACTIONS"
             METRICS["no_buy_in_prefix"]+=1
         if j%10==9:
             print("MIGRATION_FOLLOWUP_PROGRESS="+json.dumps({
@@ -167,6 +179,8 @@ def cohort():
        "none_of_the_observations_are_our_fills":True,
        "no_proven_user_executable_speed":True,
        "sufficient_sample_for_migration_frequency":len(rows)>=40,
+       "buy_histories_max_pages":8,"buy_history_page_limit":1000,
+       "sol_quoted_only_first_buy_cohort":True,
        "not_fully_verified_first_buyer_rank":True,
        "metrics":dict(METRICS),"summary":stat,
        "rpc_counts":dict(rpc.count),"rpc_errors":rpc.errors,
@@ -177,7 +191,7 @@ def cohort():
          "No processed feed capture time in archival transactions",
          "Same-slot buy proof only if pool history includes launch signature",
          "No true purchase rank because could be more buys than 9 probed; transaction index might be absent",
-         "Pools with >300 more recent signatures are censored, not treated as late",
+         "Pools with >8000 more recent signatures are censored, not treated as late",
          "First verified buy is not necessarily independent or profitable",
          "LaunchLab protocol requires separate graduation authority, not in Pump cohort",
          "No actual spending, route preparation, Jito bundle or settled trade"
