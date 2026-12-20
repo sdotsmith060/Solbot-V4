@@ -1,0 +1,79 @@
+name: QA Pump v3 History Depth and Fresh Reactive Migration Test (No Spend)
+on:
+  push:
+    branches: ['qa/migration-v3-launchlab-history-expand-2026-12-20']
+    paths:
+      - 'qa/migration_stress_matrix.py'
+      - '.github/workflows/migration-v3-launchlab-expanded.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  v3-archive-expanded:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 8
+    env:
+      PYTHONUNBUFFERED: '1'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+      - name: 'Adversarial self-tests and static provenance safety'
+        run: |
+          python3 -m py_compile qa/migration_stress_matrix.py
+          python3 qa/migration_stress_matrix.py --self-test
+      - name: 'Deep mainnet historical v3 pagination and LaunchLab fallback'
+        env:
+          PUBLIC_RPC_URL: https://solana-rpc.publicnode.com/${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 385s python3 -u qa/migration_stress_matrix.py | tee results/deep.log
+      - name: 'Report complete and censored history distinctly'
+        if: always()
+        run: |
+          if test -f results/SUMMARY.md; then cat results/SUMMARY.md; cat results/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: 'Store frozen candidate list and historical v3/migration details'
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-v3-depth-launchlab-archive-evidence
+          path: results/
+          retention-days: 14
+          if-no-files-found: warn
+  fresh-reactive-stream:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 6
+    env:
+      PYTHONUNBUFFERED: '1'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 'Install Yellowstone client and self-test strict migration provenance'
+        run: |
+          python3 -m pip install -q 'grpcio>=1.70,<2'
+          python3 -m py_compile qa/migration_mainnet_study.py
+          python3 qa/migration_mainnet_study.py --self-test
+      - name: 'Fresh 240-second raw migration feed; no token purchase or secret wallet'
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 270s python3 -u qa/migration_mainnet_study.py --live-seconds 240 | tee results/live.log
+      - name: 'Summarize every verified pool and skipped migration'
+        if: always()
+        run: |
+          if test -f results/migration_live_results.json; then python3 -c "import json;r=json.load(open('results/migration_live_results.json'));print('MIGRATION_LIVE='+json.dumps({'migrations':len(r['events']),'total_frames':r['frame_counts'].get('TX'),'counts':r['frame_counts'],'errors':r['errors']}))" | tee results/LIVE_SUMMARY.txt; fi
+      - name: 'Upload fresh processed feed events'
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-reactive-fresh-stream-4min
+          path: results/
+          retention-days: 14
+          if-no-files-found: warn
