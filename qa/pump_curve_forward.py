@@ -82,7 +82,8 @@ def evaluate(entry, mark):
 def trade_events(raw):
     """Signer's first key is a buyer/seller proxy; do not call it independent."""
     try:
-        u=parse(one(raw,4)); info=parse(one(u,1))
+        update=parse(raw) if isinstance(raw,(bytes,bytearray)) else raw
+        u=parse(one(update,4)); info=parse(one(u,1))
         if one(info,2,0) or 4 not in info:return []
         sig=one(info,1)
         if len(sig)!=64:return []
