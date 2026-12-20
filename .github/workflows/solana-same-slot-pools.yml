@@ -1,0 +1,40 @@
+name: QA Same-slot PumpSwap Raydium CPMM Pool-State Feasibility (No Spend)
+on:
+  push:
+    branches: ['qa/solana-same-slot-pool-arb-2026-12-20']
+    paths:
+      - 'qa/solana_same_slot_pools.py'
+      - '.github/workflows/solana-same-slot-pools.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  same-slot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Self-test onchain binary layouts and local CPMM impact calculations"
+        run: |
+          python3 -m py_compile qa/solana_same_slot_pools.py
+          python3 qa/solana_same_slot_pools.py --self-test
+      - name: "Discover real overlapping liquidity pools and sample same RPC slots"
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 760s python3 -u qa/solana_same_slot_pools.py | tee results/stream.log
+      - name: "Show verdict including coverage or decode failures"
+        if: always()
+        run: |
+          if test -f results/SUMMARY.md; then cat results/SUMMARY.md; cat results/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if test -f results/same_slot_pool_report.json; then python3 -c "import json;r=json.load(open('results/same_slot_pool_report.json'));print('ONCHAIN_VERDICT='+json.dumps(r['verdict']));print('RPC_COUNTS='+json.dumps(r['rpc_requests']))"; fi
+      - name: "Archive pool accounts, failed pools and three distinct slot snapshots"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: same-slot-onchain-cross-pool-evidence
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
