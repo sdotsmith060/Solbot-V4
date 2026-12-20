@@ -132,6 +132,7 @@ class Study:
         self.seen_tx=set()
         self.checkpoints=[]
         self.locked=0
+        self.selection_deadline=None
 
     def track(self,mint,curve,at):
         # Track pools discovered via real successful trade txs; no lookahead.
@@ -156,7 +157,8 @@ class Study:
             self.metrics["matched_trade_events"]+=1
 
     def select(self,r,s,when):
-        if s["complete"] or not 30 <= s["progress"] < 100:
+        if (s["complete"] or not 30 <= s["progress"] < 100 or
+            (self.selection_deadline is not None and when>self.selection_deadline)):
             return
         while r["trades"] and when-r["trades"][0][0] > WINDOW_SECONDS:
             r["trades"].popleft()
@@ -302,6 +304,7 @@ async def stream(max_curves,duration,tail):
     start=time.monotonic()
     end=start+duration+tail
     stop_discovery=start+duration
+    study.selection_deadline=stop_discovery
     last_summary=0
     failures=Counter()
     while time.monotonic()<end and sum(failures.values())<9:
