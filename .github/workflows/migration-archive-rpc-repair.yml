@@ -1,0 +1,43 @@
+name: QA Migration Archive RPC Repair and Verified Cohort (No Spend)
+on:
+  push:
+    branches: ['qa/migration-archive-rpc-repair-2026-12-20']
+    paths:
+      - 'qa/migration_mainnet_study.py'
+      - '.github/workflows/migration-archive-rpc-repair.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archival:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 9
+    env:
+      PYTHONUNBUFFERED: '1'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+      - name: 'Decode self-tests, no-op migration exclusions'
+        run: |
+          python3 -m py_compile qa/migration_mainnet_study.py
+          python3 qa/migration_mainnet_study.py --self-test
+      - name: 'Free PublicNode RPC archival checks and finalized CPI proof'
+        env:
+          PUBLIC_RPC_URL: https://solana-rpc.publicnode.com/${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 490s python3 -u qa/migration_mainnet_study.py --archive | tee results/archive.log
+      - name: 'Summarize actual proof and missing coverage'
+        if: always()
+        run: |
+          if test -f results/migration_archive_results.json; then python3 -c "import json;d=json.load(open('results/migration_archive_results.json'));print('ARCHIVE_COUNTS='+json.dumps({'sampled':d['sampled_count'],'verified':d['verified_migrations'],'by_venue':d['verified_by_venue'],'rpc_counts':d['rpc_counts'],'errors':d['rpc_errors'][:4]}))" | tee results/ARCHIVE_SUMMARY.txt; fi
+      - name: 'Upload all attempted pool proofs'
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-fixed-rpc-finalized-evidence
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
