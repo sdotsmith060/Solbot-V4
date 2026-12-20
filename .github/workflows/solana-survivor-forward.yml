@@ -1,0 +1,41 @@
+name: QA Survivor Momentum Fresh Forward (No Spend)
+on:
+  push:
+    branches:
+      - qa/solana-survivor-confirmation-2026-12-20
+    paths:
+      - '.github/workflows/solana-survivor-forward.yml'
+      - 'qa/solana_survivor_forward.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shadow-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Validate static selection rules and modeled trading costs"
+        run: |
+          python3 -m py_compile qa/solana_survivor_forward.py
+          python3 qa/solana_survivor_forward.py --self-test
+      - name: "Observe fresh survivor momentum and matched controls without trades"
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 610s python3 -u qa/solana_survivor_forward.py | tee results/run.log
+      - name: "Display complete decision and forward-price summary"
+        if: always()
+        run: |
+          if test -f results/SURVIVOR_SUMMARY.md; then cat results/SURVIVOR_SUMMARY.md; fi
+          if test -f results/survivor_forward_report.json; then python3 -c "import json; r=json.load(open('results/survivor_forward_report.json')); print('SURVIVOR_RESULT='+json.dumps(r['results'])); print('SURVIVOR_API_ERRORS='+json.dumps(r['api_errors'][:3]))"; fi
+      - name: "Upload reproducible records of all considered tokens"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: survivor-confirmation-fresh-no-spend
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
