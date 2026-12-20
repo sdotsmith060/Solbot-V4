@@ -12,7 +12,7 @@ async function rpc(method,params){
  const keys=tx.transaction.message.accountKeys.map(k=>k.pubkey), idx=keys.indexOf(owner);
  if(idx<0)throw Error('OWNER_MISSING');
  const m=tx.meta;console.log('RECEIPT',JSON.stringify({slot:tx.slot,fee:m.fee,ownerIndex:idx,ownerPre:m.preBalances[idx],ownerPost:m.postBalances[idx],accountKeys:keys.map((k,i)=>({index:i,key:k,pre:m.preBalances[i],post:m.postBalances[i]})),preTokenBalances:m.preTokenBalances,postTokenBalances:m.postTokenBalances,topInstructions:tx.transaction.message.instructions,innerInstructions:m.innerInstructions,logMessages:m.logMessages?.filter(x=>/close|wrap|sync|transfer/i.test(x))}));
- const signs=await rpc('getSignaturesForAddress',[owner,{limit:30},'finalized']);
+ const signs=await rpc('getSignaturesForAddress',[owner,{limit:30,commitment:'finalized'}]);
  const feeMatches=[];
  for(const s of signs.filter(s=>s.slot>tx.slot&&!s.err&&s.signature!==sig)){
   const t=await rpc('getTransaction',[s.signature,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]);
