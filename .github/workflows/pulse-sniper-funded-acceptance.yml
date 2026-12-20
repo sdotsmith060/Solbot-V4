@@ -1,0 +1,61 @@
+name: Pulse Sniper encrypted source funded acceptance
+on:
+  push:
+    branches: ['qa/copy-sniper-receipt-diagnostic']
+    paths: ['qa/pulse-sniper/**', '.github/workflows/pulse-sniper-funded-acceptance.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pulse-sniper-separate-003-sol-2026-12-20
+  cancel-in-progress: false
+jobs:
+  proof:
+    if: github.run_attempt == 1 && contains(github.event.head_commit.message, '[pulse-approved-0.03]')
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 9
+    env:
+      CI: 'true'
+      PULSE_TEST_AUTH: SEPARATE_0_03_SOL
+      SNIPER_LIVE_TRADING_ENABLED: 'true'
+      SNIPER_DATA_DIR: ${{ runner.temp }}/pulse-qa-data-${{ github.run_id }}
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Authenticate and unpack source encrypted to the test wallet
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          python -m pip install --quiet cryptography==46.0.3
+          python qa/pulse-sniper/unseal.py qa/pulse-sniper/bundle.sealed.json "$RUNNER_TEMP/pulse-qa.tar.gz"
+          tar -xzf "$RUNNER_TEMP/pulse-qa.tar.gz" -C "$RUNNER_TEMP"
+          rm -f "$RUNNER_TEMP/pulse-qa.tar.gz"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path(__import__('os').environ['RUNNER_TEMP'])/'qa-app/src/release.mjs'
+          assert 'LIVE_RELEASE_READY=true' in p.read_text()
+          print('Dedicated QA release flag verified; distribution build remains locked')
+          PY
+      - name: Install exact dependencies and syntax check
+        run: |
+          set -euo pipefail
+          npm --prefix "$RUNNER_TEMP/qa-app" ci --ignore-scripts --no-audit --no-fund
+          node --check "$RUNNER_TEMP/qa-app/qa-main.mjs"
+          node --check "$RUNNER_TEMP/qa-app/src/engine.mjs"
+      - name: Bounded actual migration and copy transaction lifecycle
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=3s 470s node "$RUNNER_TEMP/qa-app/qa-main.mjs"
+      - name: Remove decrypted source and in-memory journal files
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/qa-app" "$RUNNER_TEMP/pulse-qa.tar.gz" "$SNIPER_DATA_DIR"
