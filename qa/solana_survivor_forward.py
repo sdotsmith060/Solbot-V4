@@ -90,6 +90,68 @@ def batch_pairs(addresses):
         if start+18<len(addresses):time.sleep(.4)
     return result,errs
 
+def supplemental_pairs():
+    """Keyless DexScreener discovery, clearly label ranking/promotion bias.
+
+    These are public API routes, NOT user-paid credits. Search queries are a
+    predetermined fixed basket. New pairs are not cherry-picked by outcome.
+    """
+    found={}
+    origins={}
+    errors=[]
+    token_sources={}
+    for path,label in [
+        ("token-boosts/top/v1","boost_top"),
+        ("token-boosts/latest/v1","boost_latest"),
+        ("token-profiles/latest/v1","profile_latest")
+    ]:
+        try:
+            rows=http_json("https://api.dexscreener.com/"+path,tries=1)
+            if not isinstance(rows,list):continue
+            for x in rows:
+                if x.get("chainId")!="solana":continue
+                mint=x.get("tokenAddress")
+                if mint and 30<=len(mint)<=50:
+                    token_sources.setdefault(mint,set()).add(label)
+        except Exception as exc:
+            errors.append(str(exc))
+        time.sleep(.5)
+    # Batch up to 30 token mints per request to keep request counts low.
+    mints=list(token_sources)[:120]
+    for start in range(0,len(mints),25):
+        batch=mints[start:start+25]
+        if not batch:continue
+        url="https://api.dexscreener.com/tokens/v1/solana/"+",".join(batch)
+        try:
+            rows=http_json(url,tries=1)
+            if not isinstance(rows,list):continue
+            for p in rows:
+                if p.get("chainId")!="solana":continue
+                pair=p.get("pairAddress")
+                base=(p.get("baseToken") or {}).get("address")
+                if pair and base in token_sources:
+                    found[pair]=p
+                    origins.setdefault(pair,set()).update(token_sources[base])
+        except Exception as exc:
+            errors.append(str(exc))
+        time.sleep(.35)
+    # A fixed set of searches for additional mature, active tokens. Search is
+    # name/metadata biased and results must never be presented as all Solana.
+    for q in ("pump","meme","ai","dog","cat","bonk"):
+        url="https://api.dexscreener.com/latest/dex/search?q="+q
+        try:
+            payload=http_json(url,tries=1)
+            for p in (payload.get("pairs") or []):
+                if p.get("chainId")!="solana":continue
+                pair=p.get("pairAddress")
+                if pair:
+                    found[pair]=p
+                    origins.setdefault(pair,set()).add("dex_search_"+q)
+        except Exception as exc:
+            errors.append(str(exc))
+        time.sleep(.45)
+    return found,{k:sorted(v) for k,v in origins.items()},errors
+
 def as_snapshot(pair):
     if not pair:return None
     liquidity=n((pair.get("liquidity") or {}).get("usd"))
@@ -271,6 +333,13 @@ def run(short=False):
     if len(sources)<15:raise RuntimeError("INSUFFICIENT_PUBLIC_POOL_DISCOVERY: below 15")
     pairs,errs=batch_pairs(sorted(sources))
     errors+=errs
+    extra,extra_sources,extra_errors=supplemental_pairs()
+    errors+=extra_errors
+    pairs.update(extra)
+    for address,origins in extra_sources.items():
+        sources[address]=sorted(set(sources.get(address,[])+origins))
+    print("DEX_SUPPLEMENT="+json.dumps({"keyless_discovered_pairs":len(extra),
+         "combined_pairs":len(pairs),"additional_errors":extra_errors[:2]}),flush=True)
     candidates=dedupe(pairs,sources)
     watch,counts=lock_watchlist(candidates)
     print("SURVIVOR_WATCH="+json.dumps({"discovered":len(sources),
