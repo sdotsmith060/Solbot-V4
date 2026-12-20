@@ -1,0 +1,23 @@
+name: Read-only copy sniper receipt diagnostic
+on:
+  push:
+    branches: ['qa/copy-sniper-receipt-diagnostic']
+    paths: ['qa/receipt-diagnostic-trigger.json']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 5
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check qa/copy-sniper-receipt-diagnostic.cjs
+      - run: node qa/copy-sniper-receipt-diagnostic.cjs
