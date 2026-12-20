@@ -222,7 +222,16 @@ class ImpulseStudy(old.Study):
             "broadcasts":0}),flush=True)
 
 def self_test():
-    old.self_test()
+    configured=old.POLICIES
+    # Reuse the original decoder check with its own policy expectations.
+    old.POLICIES={
+        "baseline":{"min_sol":0.3},
+        "selective":{"min_sol":2.0,"min_unique":15},
+        "breakout":{"min_unique":30,"max_progress":79.999}}
+    try:
+        old.self_test()
+    finally:
+        old.POLICIES=configured
     assert EXIT_SPECS["tp8_sl8_time15"][2]==15
     assert old.AFTER_SECONDS==(5,10,15,30,60)
     states=[
