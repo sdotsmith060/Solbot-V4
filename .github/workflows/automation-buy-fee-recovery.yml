@@ -1,0 +1,61 @@
+name: Exact copy pilot buy fee and source exit recovery
+on:
+  push:
+    branches: ['qa/copy-sniper-receipt-diagnostic']
+    paths: ['qa/automation-recovery-trigger.json']
+permissions:
+  contents: read
+concurrency:
+  group: copy-sniper-exact-fee-recovery-2026-12-20
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.run_attempt == 1 && contains(github.event.head_commit.message, '[approved-exact-recovery]')
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 12
+    env:
+      CI: 'true'
+      NODE_ENV: 'test'
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      RECOVER_EXACT_FEE: YES_ONE_SOURCE_SELL
+      PLATFORM_FEE_WALLET: 5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: df1c8232d83eab5cbc1634d0483e9026f466cfda
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact branch and source revision
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git -C bot rev-parse HEAD)" = df1c8232d83eab5cbc1634d0483e9026f466cfda
+          node --check qa-home/qa/automation-buy-fee-recovery.cjs
+      - name: Install exact locked application dependencies
+        run: |
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: Reconcile original fee then exit original source buy once
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=3s 660s node qa-home/qa/automation-buy-fee-recovery.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-source-recovery-${{ github.run_id }}
+          path: results/*.json
+          retention-days: 14
+          if-no-files-found: warn
