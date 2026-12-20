@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: c5a70759b8094248f0a437f68463665baced573c
+          ref: 8dd20456199133cc05fc770ec30fc9573a5e13d7
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,7 +30,7 @@ jobs:
           cache: npm
       - name: Verify pinned code and no-spend environment
         run: |
-          test "$(git rev-parse HEAD)" = c5a70759b8094248f0a437f68463665baced573c
+          test "$(git rev-parse HEAD)" = 8dd20456199133cc05fc770ec30fc9573a5e13d7
           test "$DRY_RUN" = true
           test "$AUTOMATION_LIVE_ENABLED" = false
           test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
