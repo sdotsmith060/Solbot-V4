@@ -1,0 +1,219 @@
+'use strict';
+// One authorized mainnet pilot. This file lives only on the S. Smith QA branch.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const {createRequire}=require('node:module');
+const root=process.cwd(),repo=path.join(root,'bot'),out=path.join(root,'results');
+const SOURCE='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const PAYEE='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
+const SOURCE_COMMIT='8dd20456199133cc05fc770ec30fc9573a5e13d7';
+const CAP=30_000_000n,BUY=1_000_000n;
+function assert(ok,code){if(!ok)throw Error(code)}
+function redact(e){return String(e?.message||e).replace(/https?:\/\/[^\s"'<>]+/g,'[RPC]')
+  .replace(/[1-9A-HJ-NP-Za-km-z]{60,}/g,'[REDACTED]').slice(0,140)}
+function record(name,value){
+  fs.mkdirSync(out,{recursive:true,mode:0o700});
+  const file=path.join(out,name+'.json');
+  fs.writeFileSync(file,JSON.stringify(value,null,2),{mode:0o600});
+  console.log(name+'='+JSON.stringify(value));
+}
+assert(process.env.PAYMENT_AUTHORIZATION==='EXPLICIT_AUTOMATION_0_03_SOL'&&
+  process.env.GITHUB_REF==='refs/heads/qa/copy-sniper-funded-pilot-2026-12-20'&&
+  process.env.GITHUB_RUN_ATTEMPT==='1'&&process.env.GITHUB_EVENT_NAME==='push'&&
+  process.env.DRY_RUN==='false'&&process.env.AUTOMATION_LIVE_ENABLED==='true'&&
+  process.env.JITO_ENABLED==='false','PILOT_AUTHORIZATION_OR_ONE_SHOT_GUARD');
+assert(execFileSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).trim()===SOURCE_COMMIT,
+  'PILOT_SOURCE_COMMIT_CHANGED');
+const rpc=new URL(process.env.RPC_URL||'');
+assert(rpc.protocol==='https:'&&rpc.hostname==='mainnet.helius-rpc.com',
+  'PILOT_REQUIRES_HELIUS_MAINNET');
+assert(process.env.PLATFORM_FEE_WALLET===PAYEE,'PILOT_FEE_PAYEE_CHANGED');
+assert(!process.env.ADMIN_WALLET_PRIVATE_KEY,'PRODUCTION_SIGNER_FORBIDDEN');
+const r=createRequire(path.join(repo,'src/package.json'));
+process.env.TS_NODE_PROJECT=path.join(repo,'src/tsconfig.json');
+r('ts-node/register/transpile-only');
+const {Connection,Keypair,PublicKey,SystemProgram,Transaction}=r('@solana/web3.js');
+const {getAssociatedTokenAddressSync,NATIVE_MINT}=r('@solana/spl-token');
+const {watchWalletSwaps,watchNewCpmmPools}=require(path.join(repo,'src/automation/watchers.ts'));
+const {executeCopySignal}=require(path.join(repo,'src/automation/copyExecution.ts'));
+const {executeSniperCycle}=require(path.join(repo,'src/automation/sniperExecution.ts'));
+const {readCopyInventory}=require(path.join(repo,'src/automation/signalJournal.ts'));
+const {executeApprovedUnifiedSpotOrder}=require(path.join(repo,'src/unifiedSpotRouter.ts'));
+const journal=path.join(process.env.RUNNER_TEMP||'/home/runner','automation-one-shot-'+process.env.GITHUB_RUN_ID);
+for(const [key,sub] of Object.entries({
+  AUTOMATION_JOURNAL_DIR:'automation',
+  JUPITER_SPOT_PERSISTENT_JOURNAL_DIR:'spot',
+  SPOT_TRADE_FEE_JOURNAL_DIR:'fees',
+  CUSTODY_JOURNAL_DIR:'custody',TRADE_JOURNAL_DIR:'trades',
+})){
+  // The one-shot runner cannot be restarted or retried; use fsynced local journals.
+  process.env[key]=path.join(journal,sub);
+  fs.mkdirSync(process.env[key],{recursive:true,mode:0o700});
+}
+const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64||'','base64');
+assert(raw.length===64,'PILOT_SIGNER_MISSING');
+const source=Keypair.fromSecretKey(new Uint8Array(raw));raw.fill(0);
+delete process.env.SOLBOT_TEST_KEYPAIR_B64;
+assert(source.publicKey.toBase58()===SOURCE,'PILOT_SIGNER_MISMATCH');
+const seed=crypto.createHash('sha256').update(Buffer.from(source.secretKey))
+  .update('solana-launch-tools-copy-pilot-v1').digest().subarray(0,32);
+const follower=Keypair.fromSeed(seed);seed.fill(0);
+assert(follower.publicKey.toBase58()!==SOURCE,'PILOT_FOLLOWER_IDENTITY');
+const conn=new Connection(process.env.RPC_URL,'confirmed');
+let reserved=0n;
+function reserve(name,amount){
+  assert(amount>0n&&reserved+amount<=CAP,'PILOT_COMBINED_OUTFLOW_CAP');
+  reserved+=amount;record('reserve-'+name,{reservedLamports:reserved.toString(),
+    ceilingLamports:CAP.toString()});
+}
+async function balance(key){return BigInt(await conn.getBalance(key,'finalized'))}
+async function checkedSourceBalance(start){
+  const current=await balance(source.publicKey);
+  assert(start-current<=CAP,'PILOT_SOURCE_WALLET_OUTFLOW_CAP');
+  return current;
+}
+function timeout(p,ms,code){let timer;
+  return Promise.race([p,new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(Error(code)),ms);
+  })]).finally(()=>clearTimeout(timer));
+}
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});
+  return {promise,resolve,reject}}
+function spot(direction,owner,input,sessionId){
+  return executeApprovedUnifiedSpotOrder({owner:owner.publicKey.toBase58(),
+    tokenMint:USDC,direction,inputAmountBaseUnits:input,tokenDecimals:6},
+    owner,conn,{approvedFeeBps:50,sessionId});
+}
+async function main(){
+  const start=await balance(source.publicKey);
+  assert(start>=30_000_000n,'PILOT_SOURCE_BALANCE_TOO_LOW');
+  const oldFollower=await balance(follower.publicKey);
+  assert(oldFollower===0n,'PILOT_FOLLOWER_NOT_FRESH');
+  const sourceUsdc=getAssociatedTokenAddressSync(new PublicKey(USDC),source.publicKey);
+  const sourceWsol=getAssociatedTokenAddressSync(NATIVE_MINT,source.publicKey);
+  const [usdcAccount,wsolAccount]=await Promise.all([
+    conn.getAccountInfo(sourceUsdc,'finalized'),
+    conn.getAccountInfo(sourceWsol,'finalized'),
+  ]);
+  assert(usdcAccount&&wsolAccount,'PILOT_SOURCE_TOKEN_ACCOUNTS_NOT_READY');
+  const existingUsdc=await conn.getParsedTokenAccountsByOwner(source.publicKey,
+    {mint:new PublicKey(USDC)},'finalized');
+  assert(existingUsdc.value.reduce((a,x)=>a+BigInt(
+    x.account.data.parsed.info.tokenAmount.amount),0n)===0n,
+    'PILOT_SOURCE_EXISTING_USDC_INVENTORY');
+  record('pilot-start',{source:SOURCE,follower:follower.publicKey.toBase58(),
+    initialSourceLamports:start.toString(),combinedCapLamports:CAP.toString(),
+    featureCommit:SOURCE_COMMIT,noRetry:true});
+
+  reserve('follower-funding',17_200_000n);
+  const latest=await conn.getLatestBlockhash('confirmed');
+  const funding=new Transaction({feePayer:source.publicKey,recentBlockhash:latest.blockhash})
+    .add(SystemProgram.transfer({fromPubkey:source.publicKey,
+      toPubkey:follower.publicKey,lamports:17_100_000}));
+  funding.sign(source);
+  const fundingSig=r('bs58').encode(funding.signature);
+  record('follower-funding-prepared',{signature:fundingSig,
+    lamports:17_100_000});
+  const actual=await conn.sendRawTransaction(funding.serialize(),{
+    skipPreflight:false,maxRetries:0});
+  assert(actual===fundingSig,'PILOT_FUNDING_SIGNATURE_CHANGED');
+  const finalized=await conn.confirmTransaction({signature:fundingSig,
+    blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight},'finalized');
+  assert(!finalized.value.err,'PILOT_FUNDING_FAILED');
+  assert(await balance(follower.publicKey)>=17_100_000n,'PILOT_FOLLOWER_UNFUNDED');
+  await checkedSourceBalance(start);
+
+  let buy=deferred(),sell=deferred();
+  // A callback can reject while a source transaction is still settling.
+  void buy.promise.catch(()=>{});void sell.promise.catch(()=>{});
+  const auth={owner:follower.publicKey.toBase58(),source:SOURCE,
+    sessionId:'copy-pilot-'+process.env.GITHUB_RUN_ID,ownerConsent:true,
+    approvedFeeBps:50,maxBuyLamports:BUY.toString(),
+    maxTotalPrincipalLamports:BUY.toString(),maxBuys:1,
+    expiresAt:Date.now()+20*60*1000};
+  const watcher=watchWalletSwaps(conn,SOURCE,async signal=>{
+    if(signal.mint!==USDC)return;
+    try{
+      const result=await executeCopySignal(signal,auth,follower,conn);
+      record('copy-'+signal.direction,{sourceSignature:signal.signature,
+        followerSignature:result.signature,feeSignature:result.feeSignature,
+        mint:signal.mint,slot:signal.slot});
+      (signal.direction==='buy'?buy:sell).resolve(result);
+    }catch(e){(signal.direction==='buy'?buy:sell).reject(e)}
+  },e=>{record('copy-signal-refused',{reason:redact(e)})});
+  try{
+    // Wait for a real slot event so the source buy cannot precede subscription.
+    const ready=deferred();const slot=conn.onSlotChange(()=>ready.resolve());
+    try{await timeout(ready.promise,20000,'PILOT_COPY_WS_UNAVAILABLE')}
+    finally{await conn.removeSlotChangeListener(slot)}
+    reserve('source-buy',1_600_000n);
+    reserve('follower-buy',5_500_000n);
+    const sourceBuy=await spot('buy',source,BUY.toString(),
+      'copy-source-pilot-'+process.env.GITHUB_RUN_ID);
+    assert(sourceBuy.receipt.direction==='buy'&&
+      BigInt(sourceBuy.receipt.tokenDeltaBaseUnits)>0n,'PILOT_SOURCE_BUY_UNVERIFIED');
+    record('source-buy',{signature:sourceBuy.receipt.signature,
+      tokenUnits:sourceBuy.receipt.tokenDeltaBaseUnits,
+      feeSignature:sourceBuy.platformFee.signature});
+    await timeout(buy.promise,120000,'PILOT_FOLLOWER_BUY_NOT_FINALIZED');
+    await checkedSourceBalance(start);
+    reserve('source-sell',200_000n);
+    reserve('follower-sell',200_000n);
+    const sourceSell=await spot('sell',source,
+      sourceBuy.receipt.tokenDeltaBaseUnits,
+      'copy-source-pilot-'+process.env.GITHUB_RUN_ID);
+    record('source-sell',{signature:sourceSell.receipt.signature,
+      feeSignature:sourceSell.platformFee.signature});
+    await timeout(sell.promise,120000,'PILOT_FOLLOWER_SELL_NOT_FINALIZED');
+    assert(readCopyInventory(auth.owner,auth.sessionId,USDC)===0n,
+      'PILOT_FOLLOWER_SESSION_TOKEN_REMAINS');
+    await checkedSourceBalance(start);
+    record('copy-pilot-pass',{sourceBuy:sourceBuy.receipt.signature,
+      sourceSell:sourceSell.receipt.signature,
+      followerBuy:(await buy.promise).signature,
+      followerSell:(await sell.promise).signature,
+      combinedReservedLamports:reserved.toString()});
+  }finally{await watcher.stop()}
+
+  reserve('sniper-buy-exit',4_200_000n);
+  const attempt=deferred();void attempt.promise.catch(()=>{});
+  let selected=false,refused=0;
+  const sniper=watchNewCpmmPools(conn,async signal=>{
+    if(selected)return;selected=true;
+    try{
+      const result=await executeSniperCycle(signal,{
+        owner:SOURCE,sessionId:'sniper-pilot-'+process.env.GITHUB_RUN_ID,
+        ownerConsent:true,approvedFeeBps:50,buyLamports:BUY.toString(),
+        holdMs:180000,expiresAt:Date.now()+20*60*1000},source,conn);
+      record('sniper-pilot-pass',{pool:signal.pool,mint:signal.mint,
+        creationSignature:signal.creationSignature,
+        buySignature:result.buySignature,exitSignature:result.exitSignature});
+      attempt.resolve(result);
+    }catch(e){attempt.reject(e)}
+  },e=>{refused++;
+    if(refused<=10)record('sniper-refused-'+refused,{reason:redact(e)})});
+  try{await timeout(attempt.promise,540000,'PILOT_NO_QUALIFYING_FRESH_CPMM_POOL')}
+  finally{await sniper.stop()}
+  const finalBalance=await checkedSourceBalance(start);
+  record('pilot-final',{reservedLamports:reserved.toString(),
+    sourceBalanceLamports:finalBalance.toString(),
+    sourceNetOutflowLamports:(start-finalBalance).toString(),
+    followerBalanceLamports:(await balance(follower.publicKey)).toString(),
+    allNewTransactionsWithinCap:true});
+}
+main().catch(async e=>{
+  console.error('PILOT_STOP='+redact(e));
+  try{
+    const [leader,followerTx]=await Promise.all([
+      conn.getSignaturesForAddress(source.publicKey,{limit:20},'finalized'),
+      conn.getSignaturesForAddress(follower.publicKey,{limit:20},'finalized'),
+    ]);
+    record('pilot-failure-reconciliation',{sourceTransactions:leader.map(x=>({
+      signature:x.signature,slot:x.slot,err:x.err})),
+      followerTransactions:followerTx.map(x=>({
+        signature:x.signature,slot:x.slot,err:x.err})),
+      reservedLamports:reserved.toString(),failure:redact(e)});
+  }catch{console.error('PILOT_READONLY_RECONCILIATION_UNAVAILABLE')}
+  process.exitCode=1;
+});
