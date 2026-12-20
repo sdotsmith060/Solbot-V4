@@ -1,0 +1,83 @@
+name: QA Hard Migration Sniper Dual-Path Stress (No Spend)
+on:
+  push:
+    branches: ['qa/migration-adversarial-dual-path-2026-12-20']
+    paths:
+      - 'qa/migration_stress_matrix.py'
+      - '.github/workflows/migration-adversarial-stress.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qa-migration-adversarial-no-spend
+  cancel-in-progress: true
+jobs:
+  protocol-stress:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 8
+    env:
+      PYTHONUNBUFFERED: '1'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+      - name: 'Compile and run 720 randomized fail-closed policy scenarios plus exact instruction checks'
+        run: |
+          python3 -m py_compile qa/migration_stress_matrix.py
+          python3 qa/migration_stress_matrix.py --self-test
+      - name: 'Mainnet read-only Pump migrating and LaunchLab migration signer histories + near-graduation v3'
+        env:
+          PUBLIC_RPC_URL: https://solana-rpc.publicnode.com/${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 370s python3 -u qa/migration_stress_matrix.py | tee results/stress.log
+      - name: 'Report verified historical protocol samples including refusal and missing-source counts'
+        if: always()
+        run: |
+          if test -f results/SUMMARY.md; then cat results/SUMMARY.md; cat results/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: 'Upload full read-only onchain stress results'
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-stress-onchain-synthetic-v3-launchlab
+          path: results/
+          retention-days: 14
+          if-no-files-found: warn
+  real-adapter-regressions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c3435aa256c3b864a05d5b350d9aba55f1f5fd77
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: bot/package-lock.json
+      - name: 'Install pinned trading-engine dependencies (no scripts)'
+        run: |
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: 'Run LaunchLab destination/Jito/recovery unit acceptance'
+        run: |
+          cd bot
+          npx jest --config jest.config.js --runInBand --silent             tests/unit/launchlab-graduation-destination.test.ts             tests/unit/launchlab-migrated-cpmm-trading.test.ts             tests/unit/launchlab-jito-bundle-integration.test.ts             tests/unit/dashboard-jito-launch-recovery.test.ts             2>&1 | tee ../migration-adapter-regressions.log
+      - name: 'Archive engine test details'
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-existing-engine-jito-launchlab-unit-tests
+          path: migration-adapter-regressions.log
+          retention-days: 14
+          if-no-files-found: warn
