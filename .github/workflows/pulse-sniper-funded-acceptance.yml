@@ -51,6 +51,8 @@ jobs:
           npm --prefix "$RUNNER_TEMP/qa-app" ci --ignore-scripts --no-audit --no-fund
           node --check "$RUNNER_TEMP/qa-app/qa-main.mjs"
           node --check "$RUNNER_TEMP/qa-app/src/engine.mjs"
+          cd "$RUNNER_TEMP/qa-app"
+          node -e "import('./src/engine.mjs')"
       - name: Bounded actual migration and copy transaction lifecycle
         run: |
           set -euo pipefail
