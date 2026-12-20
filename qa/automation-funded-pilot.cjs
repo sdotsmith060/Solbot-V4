@@ -39,7 +39,8 @@ const {watchWalletSwaps,watchNewCpmmPools}=require(path.join(repo,'src/automatio
 const {executeCopySignal}=require(path.join(repo,'src/automation/copyExecution.ts'));
 const {executeSniperCycle}=require(path.join(repo,'src/automation/sniperExecution.ts'));
 const {readCopyInventory}=require(path.join(repo,'src/automation/signalJournal.ts'));
-const {executeApprovedUnifiedSpotOrder}=require(path.join(repo,'src/unifiedSpotRouter.ts'));
+const {prepareUnifiedSpotPlan,executeApprovedUnifiedSpotPlan}=
+  require(path.join(repo,'src/unifiedSpotRouter.ts'));
 const journal=path.join(process.env.RUNNER_TEMP||'/home/runner','automation-one-shot-'+process.env.GITHUB_RUN_ID);
 for(const [key,sub] of Object.entries({
   AUTOMATION_JOURNAL_DIR:'automation',
@@ -73,6 +74,12 @@ async function checkedSourceBalance(start){
   assert(start-current<=CAP,'PILOT_SOURCE_WALLET_OUTFLOW_CAP');
   return current;
 }
+async function boundedDebit(before,key,ceiling,code){
+  const after=await balance(key),debit=before>after?before-after:0n;
+  assert(debit<=ceiling,code);
+  record('debit-'+code.toLowerCase(),{wallet:key.toBase58(),
+    debitLamports:debit.toString(),ceilingLamports:ceiling.toString()});
+}
 function timeout(p,ms,code){let timer;
   return Promise.race([p,new Promise((_,reject)=>{
     timer=setTimeout(()=>reject(Error(code)),ms);
@@ -80,10 +87,23 @@ function timeout(p,ms,code){let timer;
 }
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});
   return {promise,resolve,reject}}
+async function checkedSpot(request,owner,connection,approval){
+  assert(request.owner===owner.publicKey.toBase58()&&request.tokenMint===USDC&&
+    (request.direction==='sell'||request.inputAmountBaseUnits===BUY.toString()),
+    'PILOT_SPOT_REQUEST_CHANGED');
+  const plan=await prepareUnifiedSpotPlan(request,connection);
+  assert(plan.kind==='executable-quote'&&
+    BigInt(plan.estimatedNetworkFeeLamports)<=300_000n&&
+    (request.direction==='sell'||
+      BigInt(plan.estimatedPlatformFeeLamports)<=5_000n),
+    'PILOT_EXECUTABLE_SPOT_QUOTE_REQUIRED');
+  const settled=await executeApprovedUnifiedSpotPlan(plan,owner,connection,approval);
+  return {plan,...settled};
+}
 function spot(direction,owner,input,sessionId){
-  return executeApprovedUnifiedSpotOrder({owner:owner.publicKey.toBase58(),
-    tokenMint:USDC,direction,inputAmountBaseUnits:input,tokenDecimals:6},
-    owner,conn,{approvedFeeBps:50,sessionId});
+  return checkedSpot({owner:owner.publicKey.toBase58(),tokenMint:USDC,
+    direction,inputAmountBaseUnits:input,tokenDecimals:6},owner,conn,
+    {approvedFeeBps:50,sessionId});
 }
 async function main(){
   const start=await balance(source.publicKey);
@@ -112,6 +132,9 @@ async function main(){
     .add(SystemProgram.transfer({fromPubkey:source.publicKey,
       toPubkey:follower.publicKey,lamports:17_100_000}));
   funding.sign(source);
+  const fundingFee=await conn.getFeeForMessage(funding.compileMessage(),'confirmed');
+  assert(fundingFee.value!==null&&fundingFee.value<=100_000,
+    'PILOT_FUNDING_FEE_TOO_HIGH');
   const fundingSig=r('bs58').encode(funding.signature);
   record('follower-funding-prepared',{signature:fundingSig,
     lamports:17_100_000});
@@ -122,6 +145,7 @@ async function main(){
     blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight},'finalized');
   assert(!finalized.value.err,'PILOT_FUNDING_FAILED');
   assert(await balance(follower.publicKey)>=17_100_000n,'PILOT_FOLLOWER_UNFUNDED');
+  await boundedDebit(start,source.publicKey,17_200_000n,'FOLLOWER_FUNDING');
   await checkedSourceBalance(start);
 
   let buy=deferred(),sell=deferred();
@@ -135,7 +159,8 @@ async function main(){
   const watcher=watchWalletSwaps(conn,SOURCE,async signal=>{
     if(signal.mint!==USDC)return;
     try{
-      const result=await executeCopySignal(signal,auth,follower,conn);
+      const result=await executeCopySignal(signal,auth,follower,conn,
+        {execute:checkedSpot});
       record('copy-'+signal.direction,{sourceSignature:signal.signature,
         followerSignature:result.signature,feeSignature:result.feeSignature,
         mint:signal.mint,slot:signal.slot});
@@ -145,8 +170,11 @@ async function main(){
   try{
     // Wait for a real slot event so the source buy cannot precede subscription.
     const ready=deferred();const slot=conn.onSlotChange(()=>ready.resolve());
-    try{await timeout(ready.promise,20000,'PILOT_COPY_WS_UNAVAILABLE')}
+    try{await timeout(ready.promise,20000,'PILOT_COPY_WS_UNAVAILABLE');
+      await new Promise(resolve=>setTimeout(resolve,1000))}
     finally{await conn.removeSlotChangeListener(slot)}
+    const sourceBeforeBuy=await balance(source.publicKey);
+    const followerBeforeBuy=await balance(follower.publicKey);
     reserve('source-buy',1_600_000n);
     reserve('follower-buy',5_500_000n);
     const sourceBuy=await spot('buy',source,BUY.toString(),
@@ -157,15 +185,21 @@ async function main(){
       tokenUnits:sourceBuy.receipt.tokenDeltaBaseUnits,
       feeSignature:sourceBuy.platformFee.signature});
     await timeout(buy.promise,120000,'PILOT_FOLLOWER_BUY_NOT_FINALIZED');
+    await boundedDebit(sourceBeforeBuy,source.publicKey,1_600_000n,'SOURCE_BUY');
+    await boundedDebit(followerBeforeBuy,follower.publicKey,5_500_000n,'FOLLOWER_BUY');
     await checkedSourceBalance(start);
     reserve('source-sell',200_000n);
     reserve('follower-sell',200_000n);
+    const sourceBeforeSell=await balance(source.publicKey);
+    const followerBeforeSell=await balance(follower.publicKey);
     const sourceSell=await spot('sell',source,
       sourceBuy.receipt.tokenDeltaBaseUnits,
       'copy-source-pilot-'+process.env.GITHUB_RUN_ID);
     record('source-sell',{signature:sourceSell.receipt.signature,
       feeSignature:sourceSell.platformFee.signature});
     await timeout(sell.promise,120000,'PILOT_FOLLOWER_SELL_NOT_FINALIZED');
+    await boundedDebit(sourceBeforeSell,source.publicKey,200_000n,'SOURCE_SELL');
+    await boundedDebit(followerBeforeSell,follower.publicKey,200_000n,'FOLLOWER_SELL');
     assert(readCopyInventory(auth.owner,auth.sessionId,USDC)===0n,
       'PILOT_FOLLOWER_SESSION_TOKEN_REMAINS');
     await checkedSourceBalance(start);
@@ -177,15 +211,28 @@ async function main(){
   }finally{await watcher.stop()}
 
   reserve('sniper-buy-exit',4_200_000n);
-  const attempt=deferred();void attempt.promise.catch(()=>{});
+  const sourceBeforeSniper=await balance(source.publicKey);
+  const detected=deferred(),attempt=deferred();
+  void attempt.promise.catch(()=>{});
   let selected=false,refused=0;
   const sniper=watchNewCpmmPools(conn,async signal=>{
-    if(selected)return;selected=true;
+    if(selected)return;selected=true;detected.resolve(signal.pool);
     try{
       const result=await executeSniperCycle(signal,{
         owner:SOURCE,sessionId:'sniper-pilot-'+process.env.GITHUB_RUN_ID,
         ownerConsent:true,approvedFeeBps:50,buyLamports:BUY.toString(),
-        holdMs:180000,expiresAt:Date.now()+20*60*1000},source,conn);
+        holdMs:180000,expiresAt:Date.now()+20*60*1000},source,conn,{
+          execute:async(plan,signer,connection,approval)=>{
+            assert(plan.kind==='direct-fallback'&&
+              plan.selectedVenue==='raydium-cpmm'&&
+              plan.request.owner===SOURCE&&
+              (plan.request.direction==='sell'||
+                plan.request.inputAmountBaseUnits===BUY.toString())&&
+              plan.direct.slippageFraction<=0.09,
+              'PILOT_SNIPER_PLAN_CHANGED');
+            return executeApprovedUnifiedSpotPlan(plan,signer,connection,approval);
+          },
+        });
       record('sniper-pilot-pass',{pool:signal.pool,mint:signal.mint,
         creationSignature:signal.creationSignature,
         buySignature:result.buySignature,exitSignature:result.exitSignature});
@@ -193,8 +240,12 @@ async function main(){
     }catch(e){attempt.reject(e)}
   },e=>{refused++;
     if(refused<=10)record('sniper-refused-'+refused,{reason:redact(e)})});
-  try{await timeout(attempt.promise,540000,'PILOT_NO_QUALIFYING_FRESH_CPMM_POOL')}
+  try{
+    await timeout(detected.promise,540000,'PILOT_NO_QUALIFYING_FRESH_CPMM_POOL');
+    await timeout(attempt.promise,240000,'PILOT_SNIPER_EXIT_OUTCOME_UNKNOWN');
+  }
   finally{await sniper.stop()}
+  await boundedDebit(sourceBeforeSniper,source.publicKey,4_200_000n,'SNIPER_CYCLE');
   const finalBalance=await checkedSourceBalance(start);
   record('pilot-final',{reservedLamports:reserved.toString(),
     sourceBalanceLamports:finalBalance.toString(),
