@@ -1,0 +1,40 @@
+name: QA Route-Quoted Survivor Strategy Holdout (No Spend)
+on:
+  push:
+    branches: ['qa/solana-executable-quote-holdout-2026-12-20']
+    paths:
+      - 'qa/solana_route_quote_holdout.py'
+      - '.github/workflows/solana-route-quoted-holdout.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quoted-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Self-test pre-registered ranks, quote accounting and fail-closed inputs"
+        run: |
+          python3 -m py_compile qa/solana_route_quote_holdout.py
+          python3 qa/solana_route_quote_holdout.py --self-test
+      - name: "Live keyless Jupiter V2 buy and exact-size sell quote holdout"
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 820s python3 -u qa/solana_route_quote_holdout.py | tee results/run.log
+      - name: "Print result summary and quote coverage"
+        if: always()
+        run: |
+          if test -f results/SUMMARY.md; then cat results/SUMMARY.md; cat results/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if test -f results/route_quote_holdout_report.json; then python3 -c "import json; r=json.load(open('results/route_quote_holdout_report.json')); print('QUOTE_SUMMARY='+json.dumps(r['summary'])); print('COUNTS='+json.dumps(r['jupiter_request_counts']))"; fi
+      - name: "Upload locked candidate list and full quote records"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: survivor-jupiter-keyless-quote-evidence
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
