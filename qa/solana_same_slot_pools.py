@@ -439,8 +439,7 @@ def main():
                "base":p["onchain_base"],"quote":p["onchain_quote"]}
                         for p in x["pool_details"] if p["error"] is None]}
             for x in owner_audit if len(x["pool_details"])>=2 and
-               any(p["error"] is None for p in x["pool_details"])]:
-              10]}),flush=True)
+               any(p["error"] is None for p in x["pool_details"])][:10]}),flush=True)
     OUT.joinpath("locked_onchain_pool_universe.json").write_text(json.dumps({
         "at":clock(),"tokens":allselected,"rejections":dict(exclusions)},indent=2))
     if not allselected:
