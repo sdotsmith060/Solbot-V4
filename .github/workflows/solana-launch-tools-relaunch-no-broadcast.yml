@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: b0b4794e409d59aef82836ebcf1bff37aea23877
+          ref: 2449a7d437c60a81a45b086ba34b95e07f56acdb
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -38,7 +38,7 @@ jobs:
       - name: Verify exact reviewed application commit and no-spend environment
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = b0b4794e409d59aef82836ebcf1bff37aea23877
+          test "$(git rev-parse HEAD)" = 2449a7d437c60a81a45b086ba34b95e07f56acdb
           test "$DRY_RUN" = true
           test "$JITO_ENABLED" = false
           test -z "$PINATA_JWT"
