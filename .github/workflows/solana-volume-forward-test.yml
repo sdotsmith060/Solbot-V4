@@ -1,0 +1,40 @@
+name: QA Solana volume-edge forward test (no-send)
+
+on:
+  push:
+    branches:
+      - qa/solana-volume-edge-forward-2026-12-20
+    paths:
+      - "qa/solana-volume-forward-test.py"
+      - ".github/workflows/solana-volume-forward-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-volume-edge-forward-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  forward-paper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate research script before market access
+        run: |
+          python3 -m py_compile qa/solana-volume-forward-test.py
+          python3 qa/solana-volume-forward-test.py --self-test
+      - name: Prospectively register signals and observe marks at 2m and 5m
+        run: python3 -u qa/solana-volume-forward-test.py --checkpoints 120,300
+      - name: Upload the registered entries and full evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: solana-volume-edge-read-only-forward-results
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
