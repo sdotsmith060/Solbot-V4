@@ -1,0 +1,64 @@
+name: Explicit one-shot Copy Trader and CPMM Sniper funded pilot
+on:
+  push:
+    branches: ['qa/copy-sniper-funded-pilot-2026-12-20']
+    paths: ['qa/automation-funded-approval.json']
+permissions:
+  contents: read
+concurrency:
+  group: copy-sniper-funded-one-shot-2026-12-20
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: github.run_attempt == 1 && contains(github.event.head_commit.message, '[approved-automation-pilot]')
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      NODE_ENV: 'test'
+      DRY_RUN: 'false'
+      AUTOMATION_LIVE_ENABLED: 'true'
+      JITO_ENABLED: 'false'
+      PAYMENT_AUTHORIZATION: EXPLICIT_AUTOMATION_0_03_SOL
+      PLATFORM_FEE_WALLET: 5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa-home
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 8dd20456199133cc05fc770ec30fc9573a5e13d7
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact approval file, source commit and no rerun
+        run: |
+          set -euo pipefail
+          test "$(git -C bot rev-parse HEAD)" = 8dd20456199133cc05fc770ec30fc9573a5e13d7
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(node -p 'require("./qa-home/qa/automation-funded-approval.json").capLamports')" = 30000000
+          test "$(node -p 'require("./qa-home/qa/automation-funded-approval.json").buyLamports')" = 1000000
+          node --check qa-home/qa/automation-funded-pilot.cjs
+      - name: Install exact locked application dependencies
+        run: |
+          npm --prefix bot ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bot/src ci --ignore-scripts --no-audit --no-fund
+      - name: One capped mainnet copy round trip and one fresh-pool attempt
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=3s 1140s node qa-home/qa/automation-funded-pilot.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: automation-funded-pilot-${{ github.run_id }}
+          path: results/*.json
+          retention-days: 14
+          if-no-files-found: warn
