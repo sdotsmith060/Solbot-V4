@@ -7,7 +7,7 @@ const root=process.cwd(),repo=path.join(root,'bot'),out=path.join(root,'results'
 const SOURCE='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
 const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const PAYEE='5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s';
-const SOURCE_COMMIT='8dd20456199133cc05fc770ec30fc9573a5e13d7';
+const SOURCE_COMMIT='0d80980ead01179b1feb803d0ad00c058ee58ffe';
 const CAP=30_000_000n,BUY=1_000_000n;
 function assert(ok,code){if(!ok)throw Error(code)}
 function redact(e){return String(e?.message||e).replace(/https?:\/\/[^\s"'<>]+/g,'[RPC]')
