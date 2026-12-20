@@ -1,0 +1,56 @@
+name: Copy and CPMM sniper feature evidence - no broadcast
+on:
+  push:
+    branches: ['qa/copy-sniper-feature-no-broadcast-2026-12-20']
+    paths: ['.github/workflows/copy-sniper-feature-no-broadcast.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      AUTOMATION_LIVE_ENABLED: 'false'
+      JITO_ENABLED: 'false'
+      PINATA_JWT: ''
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: cef7f80e6384b8a76ed1c0a8096e705de700c1b4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify pinned code and no-spend environment
+        run: |
+          test "$(git rev-parse HEAD)" = cef7f80e6384b8a76ed1c0a8096e705de700c1b4
+          test "$DRY_RUN" = true
+          test "$AUTOMATION_LIVE_ENABLED" = false
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+      - name: Install locked dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix src ci --ignore-scripts --no-audit --no-fund
+      - name: Compile and test feature modules
+        run: |
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent tests/unit/copy-signal.test.ts tests/unit/copy-execution.test.ts tests/unit/automation-signal-journal.test.ts tests/unit/sniper-plan.test.ts
+      - name: Replay two finalized funded mainnet swaps without keys or sends
+        run: |
+          ./src/node_modules/.bin/ts-node --project src/tsconfig.json src/automation/observe.ts --mode copy-replay --source DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs --signature 3CPFXffHTo7WTotSK2uRZbQroAmVWCbPd4fTPmVDJpFXoqkfPxTTGYPDx8PXdJTQGoUM6rHgcTrLjcPxiEm2Wkr8
+          ./src/node_modules/.bin/ts-node --project src/tsconfig.json src/automation/observe.ts --mode copy-replay --source DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs --signature 5T41zZifps3d5WTAvoUGY4MnmUkcYic3j6L4ZQEaAyGessvfnpkoyh7XgSjsCoBMUGqrMgnFv6awER9gDeeAv4nm
+      - name: Observe actual CPMM subscription and slot heartbeat without signing
+        env:
+          RPC_URL: ${{ secrets.RPC_URL_2 }}
+        run: |
+          test -n "$RPC_URL"
+          ./src/node_modules/.bin/ts-node --project src/tsconfig.json src/automation/observe.ts --mode sniper-cpmm-live --seconds 45
