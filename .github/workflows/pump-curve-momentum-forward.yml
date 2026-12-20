@@ -1,0 +1,46 @@
+name: QA Pump curve momentum forward no-send
+on:
+  push:
+    branches: ['qa/pump-curve-momentum-readonly-2026-12-20']
+    paths:
+      - '.github/workflows/pump-curve-momentum-forward.yml'
+      - 'qa/pump_curve_forward.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  curve-forward:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 11
+    env:
+      PYTHONUNBUFFERED: '1'
+      CURVE_MAX_POOLS: '220'
+      CURVE_DISCOVERY_SECONDS: '240'
+      CURVE_TAIL_SECONDS: '190'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate read-only curve decoder and economic model
+        run: |
+          python3 -m py_compile qa/pump_curve_forward.py
+          python3 -m pip install -q 'grpcio>=1.70,<2'
+          python3 qa/pump_curve_forward.py --self-test
+      - name: Observe Pump mainnet active curves and future prices (no wallet)
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 480s python3 -u qa/pump_curve_forward.py | tee results/stream.log
+      - name: Display outcome and evidence
+        if: always()
+        run: |
+          if test -f results/pump_curve_summary.md; then cat results/pump_curve_summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if test -f results/pump_curve_forward.json; then python3 -c "import json;d=json.load(open('results/pump_curve_forward.json'));print('REPORT_METRICS='+json.dumps(d['metrics']));print('REPORT_GROUPS='+json.dumps(d['groups']))"; fi
+      - name: Upload unmodified data and forward analysis
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pump-curve-forward-read-only-evidence
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
