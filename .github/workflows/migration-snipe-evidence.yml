@@ -1,0 +1,80 @@
+name: QA PumpSwap and LaunchLab Migration Sniper Evidence (No Spend)
+on:
+  push:
+    branches: ['qa/migration-snipe-evidence-2026-12-20']
+    paths:
+      - 'qa/migration_mainnet_study.py'
+      - '.github/workflows/migration-snipe-evidence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: migration-readonly-2026-12-20
+  cancel-in-progress: true
+jobs:
+  migration-live:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 7
+    env:
+      PYTHONUNBUFFERED: '1'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 'Install free PublicNode Yellowstone client'
+        run: python3 -m pip install -q 'grpcio>=1.70,<2'
+      - name: 'Unit-test exact CPI migration provenance / reject no-op migrations'
+        run: |
+          python3 -m py_compile qa/migration_mainnet_study.py
+          python3 qa/migration_mainnet_study.py --self-test
+      - name: 'Live processed-stream detection; strict PumpSwap and LaunchLab migration events'
+        env:
+          PUBLICNODE_TOKEN: ${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 355s python3 -u qa/migration_mainnet_study.py --live-seconds 320 | tee results/live.log
+      - name: 'Summarize verified live event evidence'
+        if: always()
+        run: |
+          if test -f results/migration_live_results.json; then python3 -c "import json;d=json.load(open('results/migration_live_results.json'));print('LIVE='+json.dumps({'events':len(d['events']),'stats':d['frame_counts'],'epochs':d['epochs'],'errors':d['errors']}))" | tee results/LIVE_SUMMARY.txt; fi
+      - name: 'Upload exact gRPC migration events'
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-live-provenance-evidence
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
+  migration-archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      PYTHONUNBUFFERED: '1'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+      - name: 'Unit-test no-op and CPI matching'
+        run: |
+          python3 -m py_compile qa/migration_mainnet_study.py
+          python3 qa/migration_mainnet_study.py --self-test
+      - name: 'Independent recent new pool history sample and strict finalized CPI proofs'
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 365s python3 -u qa/migration_mainnet_study.py --archive | tee results/archive.log
+      - name: 'Print candidate and verified counts'
+        if: always()
+        run: |
+          if test -f results/migration_archive_results.json; then python3 -c "import json;d=json.load(open('results/migration_archive_results.json'));print('ARCHIVE='+json.dumps({'sampled':d['sampled_count'],'verified':d['verified_migrations'],'by_venue':d['verified_by_venue'],'rpc_counts':d['rpc_counts'],'errors':d['rpc_errors'][:3]}))" | tee results/ARCHIVE_SUMMARY.txt; fi
+      - name: 'Upload all historical migration candidates and verification failures'
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-archive-provenance-evidence
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
