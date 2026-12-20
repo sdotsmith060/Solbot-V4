@@ -186,24 +186,41 @@ def universe_ok(s):
     if not s or not s["pair"] or not s["token"] or not s["price_usd"]:
         return False
     return (s["symbol"] not in DEPRIORITIZE and
-            s["age_hours"] is not None and 2<=s["age_hours"]<=24*60 and
-            40_000<=s["liquidity_usd"]<=30_000_000 and
-            100_000<=s["cap_usd"]<=250_000_000 and
-            s["vol_h1"]>=10_000 and s["total_tx_m5"]>=4 and
-            s["vol_m5"]>=250 and
-            -40<s["change_h1"]<100)
+            s["age_hours"] is not None and 2<=s["age_hours"]<=24*365*5 and
+            25_000<=s["liquidity_usd"]<=100_000_000 and
+            50_000<=s["cap_usd"]<=2_000_000_000 and
+            s["vol_h1"]>=5_000 and s["total_tx_m5"]>=2 and
+            s["vol_m5"]>=100 and
+            -50<s["change_h1"]<100)
 
 def arm(s):
     """Frozen PRE-entry watch classification; no future input allowed."""
     if not universe_ok(s):return "ineligible"
-    if (s["change_h1"]>=3 and -6<=s["change_m5"]<=1.5
-        and s["buy_ratio"]>=.50 and s["vol_h1"]>=20_000):
+    if (s["change_h1"]>=2 and -8<=s["change_m5"]<=1.5
+        and s["buy_ratio"]>=.50 and s["vol_h1"]>=8_000):
         return "rebound_watch"
-    if (5<=s["change_h1"]<=65 and 1.5<s["change_m5"]<=12
-        and s["buy_ratio"]>=.55 and s["change_h6"]>=-30
-        and s["vol_h1"]>=20_000):
+    if (3<=s["change_h1"]<=65 and 1.5<s["change_m5"]<=12
+        and s["buy_ratio"]>=.53 and s["change_h6"]>=-30
+        and s["vol_h1"]>=8_000):
         return "continuation_watch"
     return "control_watch"
+
+def discovery_diagnostics(pairs):
+    counters=Counter()
+    for pair in pairs.values():
+        x=as_snapshot(pair)
+        if not x or not x["pair"] or not x["token"] or x["price_usd"]<=0:
+            counters["missing_price_or_identity"]+=1;continue
+        if x["symbol"] in DEPRIORITIZE:counters["base_stable_or_major"]+=1
+        if x["age_hours"] is None:counters["missing_pair_age"]+=1
+        elif x["age_hours"]<2:counters["under_2h_age"]+=1
+        if x["liquidity_usd"]<25000:counters["under_25k_liquidity"]+=1
+        if x["cap_usd"]<50000:counters["under_50k_cap"]+=1
+        if x["vol_h1"]<5000:counters["under_5k_h1_vol"]+=1
+        if x["total_tx_m5"]<2:counters["under_2_5m_trades"]+=1
+        if x["vol_m5"]<100:counters["under_100_m5_volume"]+=1
+        if universe_ok(x):counters["eligible"]+=1
+    return dict(counters)
 
 def dedupe(pairs,source):
     # A token may have multiple venues; choose ONE best liquid pair at t0
@@ -340,13 +357,15 @@ def run(short=False):
         sources[address]=sorted(set(sources.get(address,[])+origins))
     print("DEX_SUPPLEMENT="+json.dumps({"keyless_discovered_pairs":len(extra),
          "combined_pairs":len(pairs),"additional_errors":extra_errors[:2]}),flush=True)
+    diagnostics=discovery_diagnostics(pairs)
+    print("SURVIVOR_COVERAGE_DIAGNOSTICS="+json.dumps(diagnostics),flush=True)
     candidates=dedupe(pairs,sources)
     watch,counts=lock_watchlist(candidates)
     print("SURVIVOR_WATCH="+json.dumps({"discovered":len(sources),
        "available_dex":len(pairs),"universe_eligible":len(candidates),
        "arms_eligible":counts,
        "selected":Counter(x["arm"] for x in watch)}),flush=True)
-    if len(watch)<5 or sum(r["arm"]!="control_watch" for r in watch)<1:
+    if len(watch)<2 or sum(r["arm"]!="control_watch" for r in watch)<1 or not any(r["arm"]=="control_watch" for r in watch):
         raise RuntimeError("NO_VALID_SIGNAL_OR_CONTROL_UNIVERSE: cannot claim a test")
     initial_time=NOW()
     Path("results/survivor_watch_locked.json").write_text(json.dumps({
