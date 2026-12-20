@@ -1,0 +1,43 @@
+name: QA Pump Migration First Buyer Expanded Slot Audit (No Spend)
+on:
+  push:
+    branches: ['qa/migration-buyer-slot-expanded-2026-12-20']
+    paths:
+      - 'qa/migration_authority_cohort.py'
+      - '.github/workflows/migration-buyer-expanded.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  expanded:
+    runs-on: ubuntu-24.04
+    environment: Test
+    timeout-minutes: 8
+    env:
+      PYTHONUNBUFFERED: '1'
+      PAYMENT_AUTHORIZATION: NONE_NO_BROADCAST
+    steps:
+      - uses: actions/checkout@v4
+      - name: 'Self-test reliable pool buy detection'
+        run: |
+          python3 -m py_compile qa/migration_authority_cohort.py
+          python3 qa/migration_authority_cohort.py --self-test
+      - name: 'Read 110 source migrations and up to 8k actual transactions per SOL pool'
+        env:
+          PUBLIC_RPC_URL: https://solana-rpc.publicnode.com/${{ secrets.PUBLICNODE_TOKEN }}
+        run: |
+          set -o pipefail
+          mkdir -p results
+          timeout --signal=TERM --kill-after=5s 435s python3 -u qa/migration_authority_cohort.py | tee results/expanded.log
+      - name: 'Summarize censorship and first buy slot timing'
+        if: always()
+        run: |
+          if test -f results/SUMMARY.md; then cat results/SUMMARY.md; cat results/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: 'Archive complete historical buy audit'
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pump-migration-expanded-first-buy-slots
+          path: results/
+          if-no-files-found: warn
+          retention-days: 14
