@@ -9,7 +9,7 @@ const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');let bytes;tr
 const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
 if(signer.publicKey.toBase58()!==owner)throw Error('Signer mismatch');
 const ex=new SwapExecutor(process.env.RPC_URL,process.env.JUPITER_API_KEY||''),conn=ex.conn;
-const delay=ms=>new Promise(r=>setTimeout(r,ms));let gross=67000000n,packets=0;const results=[];
+const delay=ms=>new Promise(r=>setTimeout(r,ms));let gross=70000000n,packets=0;const results=[];
 const send=conn.sendRawTransaction.bind(conn);
 async function guardPacket(p){
  const tx=VersionedTransaction.deserialize(Buffer.from(p));if(tx.message.staticAccountKeys[0].toBase58()!==owner||++packets>12)throw Error('Invalid payer or packet limit');
@@ -33,7 +33,7 @@ async function settle(sig,height){
 }
 for(const dex of ['Raydium Launchlab']){
  let prepared=null,buy=null,opened=false;
- const policy={routeMode:'fast-rpc',dexes:dex,submissionMode:'rpc',jitoTipLamports:'10000',priorityFeeLamports:'50000',maxOverheadLamports:'5000000',
+ const policy={routeMode:'fast-rpc',dexes:dex,submissionMode:'jito',jitoTipLamports:'10000',priorityFeeLamports:'50000',maxOverheadLamports:'5000000',
    onPrepared:m=>{prepared=m;console.log('PULSE_PREPARED='+JSON.stringify({dex,...m}))}};
  try{
   if(await ex.balance(mint,owner)!==0n)throw Error('Existing token inventory');
