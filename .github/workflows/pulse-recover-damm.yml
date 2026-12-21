@@ -33,6 +33,15 @@ jobs:
           unzip -q /tmp/pulse.zip -d /tmp/pulse
           cd /tmp/pulse
           npm ci --ignore-scripts --no-audit --no-fund
+      - name: Correct DAMM basis-point conversion in restored release
+        working-directory: /tmp/pulse
+        run: |
+          node --input-type=module <<'PATCH'
+          import fs from 'node:fs';
+          const p='src/meteora-route.mjs',s=fs.readFileSync(p,'utf8');
+          if(!s.includes('slippage:slippageBps/100'))throw Error('Unexpected source');
+          fs.writeFileSync(p,s.replace('slippage:slippageBps/100','slippage:slippageBps'));
+          PATCH
       - name: Recover exact confirmed test position
         working-directory: /tmp/pulse
         run: |
