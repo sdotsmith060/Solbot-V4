@@ -1,1 +1,1 @@
-Retry bounded live speed acceptance after module path correction.
+Retry timing measurement with corrected block signature lookup; prior reserved 0.002804725 SOL.
