@@ -26,9 +26,10 @@ jobs:
           const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
           const mint='4s5REbSFtPi2CVNQHz9r86HoYFjW1r6b7AM6fnFypump';
           async function call(method,params){const r=await fetch(rpc,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});const j=await r.json();if(j.error)throw Error(method+': '+j.error.message);return j.result}
-          const [history,balance,height]=await Promise.all([
+          const [history,balance,height,tokens]=await Promise.all([
             call('getSignaturesForAddress',[owner,{limit:12,commitment:'finalized'}]),
-            call('getBalance',[owner,{commitment:'finalized'}]),call('getBlockHeight',[{commitment:'finalized'}])]);
+            call('getBalance',[owner,{commitment:'finalized'}]),call('getBlockHeight',[{commitment:'finalized'}]),
+            call('getTokenAccountsByOwner',[owner,{mint},{encoding:'jsonParsed',commitment:'finalized'}])]);
           const rows=[];
           for(const item of history.filter(x=>x.slot>=484157300)){
             const tx=await call('getTransaction',[item.signature,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:1}]);
@@ -37,5 +38,6 @@ jobs:
             rows.push({signature:item.signature,slot:item.slot,error:tx.meta?.err??null,feeLamports:tx.meta?.fee,
               walletSolDeltaLamports:tx.meta?.postBalances?.[0]-tx.meta?.preBalances?.[0],tokenDelta:(sum(tx.meta?.postTokenBalances)-sum(tx.meta?.preTokenBalances)).toString()});
           }
-          console.log('PULSE_FINALIZED_RECONCILIATION='+JSON.stringify({owner,mint,balanceLamports:balance.value,blockHeight:height,rows,transactionsBroadcast:0}));
+          const held=tokens.value.reduce((sum,x)=>sum+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
+          console.log('PULSE_FINALIZED_RECONCILIATION='+JSON.stringify({owner,mint,balanceLamports:balance.value,tokenUnitsHeld:held.toString(),blockHeight:height,rows,transactionsBroadcast:0}));
           JS
