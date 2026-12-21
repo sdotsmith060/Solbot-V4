@@ -1,3 +1,3 @@
-Authorized retry after zero-broadcast preflight failure.
+Authorized RPC-transport retry after chain history proved both prior attempts broadcast zero transactions.
 Hard limits unchanged: 0.001 SOL per buy; 0.03 SOL total gross authorized outflow.
-Canonical PumpSwap pool presence is now verified from the source receipt before execution.
+Execution is forced to the canonical direct PumpSwap route and configured RPC submission.
