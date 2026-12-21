@@ -6,7 +6,7 @@ const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
 const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');let bytes;try{bytes=Uint8Array.from(JSON.parse(raw.toString()))}catch{bytes=Uint8Array.from(raw)}
 const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
 if(signer.publicKey.toBase58()!==owner)throw Error('Signer mismatch');
-const conn=new SwapExecutor(process.env.RPC_URL,'').conn,accounts=[];let gross=65000000n,recovered=0,closed=0;
+const conn=new SwapExecutor(process.env.RPC_URL,'').conn,accounts=[];let gross=75000000n,recovered=0,closed=0;
 for(const program of [TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID]){
  const r=await conn.getParsedTokenAccountsByOwner(signer.publicKey,{programId:program},'finalized');
  for(const a of r.value){const info=a.account.data.parsed.info;
