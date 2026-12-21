@@ -1,0 +1,69 @@
+name: Pulse recover failed DAMM exit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-recover-damm.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pulse-sniper-one-wallet-funded-acceptance
+  cancel-in-progress: false
+jobs:
+  recover:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      SNIPER_LIVE_TRADING_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore release
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo '02295e10fb0c8354fe0865d68c839bb7679628c0eb8f560b616f73c9c062ea7d  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Recover exact confirmed test position
+        working-directory: /tmp/pulse
+        run: |
+          node --input-type=module <<'JS'
+          import {Connection,Keypair,PublicKey,VersionedTransaction} from '@solana/web3.js';
+          import {SwapExecutor} from './src/execution.mjs';
+          import {WSOL} from './src/config.mjs';
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs',mint='5VfbB85Xi2Czp32a6VFGet7eYXveKhSwRZUbtST7YxAW',pool='9y55zLjjkQRcab1eGNj6dhGixq9vCqMZ9ZAB4eNkn1x1',buy='2wNVW5asHhrPcNPqZV8dxae8UUJ9yi6eMMQJZSenpaJbe6KHXFMYvsXnFRcsivXCJRiPcoTWZDYdr5wYnCX7SkCs';
+          const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');let bytes;try{bytes=Uint8Array.from(JSON.parse(raw.toString()))}catch{bytes=Uint8Array.from(raw)}
+          const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
+          if(signer.publicKey.toBase58()!==owner)throw Error('Signer mismatch');
+          const conn=new Connection(process.env.RPC_URL,'finalized');
+          const receipt=await conn.getParsedTransaction(buy,{commitment:'finalized',maxSupportedTransactionVersion:0});
+          if(!receipt||receipt.meta.err||receipt.transaction.message.accountKeys[0].pubkey.toBase58()!==owner)throw Error('Buy receipt unresolved');
+          const delta=(receipt.meta.postTokenBalances||[]).filter(x=>x.owner===owner&&x.mint===mint).reduce((a,x)=>a+BigInt(x.uiTokenAmount.amount),0n)-(receipt.meta.preTokenBalances||[]).filter(x=>x.owner===owner&&x.mint===mint).reduce((a,x)=>a+BigInt(x.uiTokenAmount.amount),0n);
+          const ex=new SwapExecutor(process.env.RPC_URL);const held=await ex.balance(mint,owner);
+          if(delta<=0n||held!==delta)throw Error('Inventory differs from exact test buy');
+          let count=0;const send=ex.conn.sendRawTransaction.bind(ex.conn);
+          ex.conn.sendRawTransaction=async (packet,opts)=>{
+            if(count++)throw Error('Only one exit broadcast allowed');
+            const tx=VersionedTransaction.deserialize(Buffer.from(packet));
+            const sim=await ex.conn.simulateTransaction(tx,{commitment:'confirmed',sigVerify:true,accounts:{encoding:'base64',addresses:[owner]}});
+            const before=await ex.conn.getBalance(signer.publicKey,'confirmed'),after=sim.value.accounts?.[0]?.lamports;
+            if(sim.value.err||!Number.isSafeInteger(after)||BigInt(Math.max(0,before-after))+150000n+29560327n>120000000n)throw Error('Exit simulation or cap failed');
+            return send(packet,opts);
+          };
+          const result=await ex.jupiterSwap(mint,WSOL,held.toString(),signer,5000,{routeMode:'direct-damm2',pool,submissionMode:'rpc',priorityFeeLamports:'50000',maxOverheadLamports:'5000000',onPrepared:m=>console.log('PULSE_RECOVERY_PREPARED='+JSON.stringify(m))});
+          console.log('PULSE_RECOVERY_SUBMITTED='+result.signature);
+          const verified=await ex.verify(result.signature,mint,owner,'sell',held.toString(),undefined,{minOut:result.minOut,maxBuyOverheadLamports:'5000000'});
+          let status;for(let i=0;i<40;i++){status=(await conn.getSignatureStatuses([result.signature],{searchTransactionHistory:true})).value[0];if(status?.confirmationStatus==='finalized')break;await new Promise(r=>setTimeout(r,1000))}
+          const left=await ex.balance(mint,owner);
+          console.log('PULSE_RECOVERY_FINAL='+JSON.stringify({signature:result.signature,status,verified,remaining:left.toString(),balanceLamports:await conn.getBalance(signer.publicKey,'finalized')}));
+          if(status?.confirmationStatus!=='finalized'||status.err||left!==0n)throw Error('Exit not finalized or inventory remains');
+          JS
