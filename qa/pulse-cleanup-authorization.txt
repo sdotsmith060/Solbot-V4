@@ -1,4 +1,1 @@
-Close empty dedicated test-wallet token accounts and return rent. Combined cap 0.12 SOL.
- Reconcile previous expired close.
- Final empty-account reconciliation.
- Batch close remaining empty accounts.
+Close empty dedicated test wallet accounts after targeted RFQ and migration proofs.
