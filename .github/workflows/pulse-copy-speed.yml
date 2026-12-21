@@ -1,0 +1,30 @@
+name: Pulse copy speed comparison
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-copy-speed-run.txt']
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          set -euo pipefail
+          base64 -d qa/pulse-v081j-source.zip.b64 > /tmp/pulse.zip
+          echo '9579fd893de12020030e8e4b5371cc978fa1b6f3de00a3ce748d3798cc714618  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cp qa/pulse-copy-speed.mjs /tmp/pulse/scripts/
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          node scripts/pulse-copy-speed.mjs
