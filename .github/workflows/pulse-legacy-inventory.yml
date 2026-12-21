@@ -1,0 +1,28 @@
+name: Pulse legacy inventory origin and exit quote
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-legacy-inventory.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Trace existing inventory without signing
+        run: |
+          node --input-type=module <<'JS'
+          const account='8wp8e7k9LMwbT2TUn47Gs9WqKzKa2ZPmDbejxq46JK8z',mint='H1bfEwUBwSSc3WaPLuCTZfDnEh66WnvfM7Ab42KBNs2L';
+          async function rpc(method,params){const r=await fetch(process.env.RPC_URL,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});if(!r.ok)throw Error('HTTP '+r.status);const b=await r.json();if(b.error)throw Error(b.error.message);return b.result}
+          const hist=await rpc('getSignaturesForAddress',[account,{limit:10,commitment:'finalized'}]);
+          const receipts=[];for(const h of hist.slice(0,5)){const t=await rpc('getTransaction',[h.signature,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:0}]);receipts.push({signature:h.signature,slot:h.slot,err:h.err,payer:t?.transaction.message.accountKeys[0],pre:t?.meta.preTokenBalances?.filter(x=>x.mint===mint),post:t?.meta.postTokenBalances?.filter(x=>x.mint===mint),logs:t?.meta.logMessages?.filter(x=>/Instruction:|failed/.test(x)).slice(-12)})}
+          const u=new URL('https://api.jup.ag/swap/v2/order');for(const [k,v] of Object.entries({inputMint:mint,outputMint:'So11111111111111111111111111111111111111112',amount:'95455667631',taker:'DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs'}))u.searchParams.set(k,v);
+          const r=await fetch(u),j=await r.json();console.log('PULSE_LEGACY='+JSON.stringify({receipts,quote:{http:r.status,router:j.router,outAmount:j.outAmount,transaction:!!j.transaction,error:j.errorCode}}));
+          JS
