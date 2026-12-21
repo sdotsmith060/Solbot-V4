@@ -1,1 +1,1 @@
-Authorized bounded RFQ instruction diagnostics and fresh migration observation.
+Authorized targeted RFQ layout validation and fresh migration observation, bounded 0.02 SOL.
