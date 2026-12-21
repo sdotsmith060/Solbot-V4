@@ -1,0 +1,50 @@
+name: Pulse unsigned router instruction diagnostics
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-router-diagnostics.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore dependencies
+        run: |
+          base64 -d qa/pulse-v081-public-router-candidate.zip.b64 > /tmp/pulse.zip
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Inspect unsigned order structures
+        working-directory: /tmp/pulse
+        run: |
+          node --input-type=module <<'JS'
+          import {Connection,PublicKey,VersionedTransaction} from '@solana/web3.js';
+          const conn=new Connection(process.env.RPC_URL,'confirmed'),owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs',wsol='So11111111111111111111111111111111111111112',usdc='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+          const routers=['metis','dflow','okx','jupiterz'];
+          for(const route of routers){for(const buy of [true,false]){
+            try{
+              const u=new URL('https://api.jup.ag/swap/v2/order');
+              for(const [k,v] of Object.entries({inputMint:buy?wsol:usdc,outputMint:buy?usdc:wsol,amount:buy?'100000':'5734',taker:owner,slippageBps:'1500',maxSupportedTransactionVersion:'0',priorityFeeLamports:'50000',broadcastFeeType:'maxCap',excludeRouters:routers.filter(x=>x!==route).join(',')}))u.searchParams.set(k,v);
+              const res=await fetch(u,{headers:process.env.JUPITER_API_KEY?{'x-api-key':process.env.JUPITER_API_KEY}:{}}),j=await res.json();
+              if(!j.transaction){console.log('PULSE_DIAG='+JSON.stringify({route,buy,http:res.status,error:j.errorCode}));continue}
+              const tx=VersionedTransaction.deserialize(Buffer.from(j.transaction,'base64'));
+              const tables=await Promise.all(tx.message.addressTableLookups.map(async l=>(await conn.getAddressLookupTable(l.accountKey)).value));
+              const keys=tx.message.getAccountKeys({addressLookupTableAccounts:tables});
+              const ix=tx.message.compiledInstructions.map(i=>({program:keys.get(i.programIdIndex).toBase58(),tag:Buffer.from(i.data).subarray(0,12).toString('hex'),accounts:Array.from(i.accountKeyIndexes,k=>keys.get(k).toBase58())}));
+              console.log('PULSE_DIAG='+JSON.stringify({route,buy,router:j.router,fees:{signature:j.signatureFeeLamports,payer:j.signatureFeePayer,priority:j.prioritizationFeeLamports,priorityPayer:j.prioritizationFeePayer,rent:j.rentFeeLamports,rentPayer:j.rentFeePayer},signers:tx.message.header.numRequiredSignatures,ix}));
+            }catch(e){console.log('PULSE_DIAG='+JSON.stringify({route,buy,error:e.message}))}
+          }}
+          JS
