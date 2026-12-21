@@ -1,1 +1,1 @@
-Run corrected single live acceptance.
+Single capped retry after on-chain slippage rejection.
