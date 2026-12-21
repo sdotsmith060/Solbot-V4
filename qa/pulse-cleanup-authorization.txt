@@ -1,1 +1,1 @@
-Close empty dedicated test wallet accounts after targeted RFQ and migration proofs.
+Close empty dedicated test wallet accounts after speed acceptance.
