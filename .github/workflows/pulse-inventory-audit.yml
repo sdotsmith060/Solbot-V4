@@ -29,6 +29,7 @@ jobs:
           for(const h of hist.slice(0,15)){const t=await rpc('getTransaction',[h.signature,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:0}]);if(!t){receipts.push({signature:h.signature,missing:true});continue}
             const sum=rows=>(rows||[]).filter(x=>x.owner===owner).map(x=>({mint:x.mint,units:x.uiTokenAmount.amount}));
             receipts.push({signature:h.signature,slot:t.slot,err:t.meta.err,fee:t.meta.fee,solDelta:t.meta.postBalances[0]-t.meta.preBalances[0],pre:sum(t.meta.preTokenBalances),post:sum(t.meta.postTokenBalances),logs:(t.meta.logMessages||[]).filter(x=>/failed|error|Instruction:|Program .* invoke \[1\]/i.test(x)).slice(-20)})}
+          const pending=await rpc('getSignatureStatuses',[['4JptB1ntVYujYXubgPKnERPi41RchZR1auAWrXLMgibuPSyLyiwVBkPb5H9xAuzuAN8nRXBzFSGFtXfKrCTocvHM'],{searchTransactionHistory:true}]);const height=await rpc('getBlockHeight',[{commitment:'finalized'}]);console.log('PULSE_PENDING='+JSON.stringify({pending,height,lastValidBlockHeight:462283176}));
           console.log('PULSE_INVENTORY_AUDIT='+JSON.stringify({balanceLamports:balance.value,holdings,receipts,broadcasts:0}));
           JS
 
