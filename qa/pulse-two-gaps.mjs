@@ -43,7 +43,13 @@ async function roundtrip(label,mint,mode,pool,buyMode=mode,amount='100000'){
  if(await ex.balance(mint,owner)!==0n)throw Error('Existing inventory '+mint);
  let prepared=null;
  const policy={routeMode:mode,pool,submissionMode:'rpc',priorityFeeLamports:'50000',maxOverheadLamports:'5000000',onPrepared:m=>{prepared=m;log('TARGET_PREPARED',{label,...m})}};
- const buy=await ex.jupiterSwap(WSOL,mint,amount,signer,1500,{...policy,routeMode:buyMode});
+ let buy;
+ try{buy=await ex.jupiterSwap(WSOL,mint,amount,signer,1500,{...policy,routeMode:buyMode})}
+ catch(e){
+  if(prepared)throw e;
+  log('TARGET_BUY_REFUSAL',{label,mode:buyMode,error:e.message.slice(0,180)});
+  buy=await ex.jupiterSwap(WSOL,mint,amount,signer,1500,{...policy,routeMode:'fast-rpc',dexes:'Raydium CPMM,Orca V2'});
+ }
  await settle(buy.signature,prepared?.lastValidBlockHeight);
  const qty=await ex.balance(mint,owner);if(qty<=0n)throw Error('No buy inventory');
  prepared=null;let sell,exitMode=mode;
