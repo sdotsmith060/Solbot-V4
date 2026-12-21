@@ -1,3 +1,1 @@
-Authorized RPC-transport retry after chain history proved both prior attempts broadcast zero transactions.
-Hard limits unchanged: 0.001 SOL per buy; 0.03 SOL total gross authorized outflow.
-Execution is forced to the canonical direct PumpSwap route and configured RPC submission.
+Authorized previously for one 0.03 SOL absolute combined cap. 2026-12-21 repaired native route attempt; no prior new finalized debit after three failed runs. One 0.001 SOL buy and exit per copy-replay and migration. Stop on unknown receipt.
