@@ -1,0 +1,41 @@
+name: Pulse v0.8 failed-run wallet receipt reconciliation read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-v080-reconcile.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read finalized wallet signatures and token deltas, no signer or send
+        run: |
+          node <<'JS'
+          const rpc=process.env.RPC_URL;
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const mint='4s5REbSFtPi2CVNQHz9r86HoYFjW1r6b7AM6fnFypump';
+          async function call(method,params){const r=await fetch(rpc,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});const j=await r.json();if(j.error)throw Error(method+': '+j.error.message);return j.result}
+          const [history,balance,height]=await Promise.all([
+            call('getSignaturesForAddress',[owner,{limit:12},'finalized']),
+            call('getBalance',[owner,{commitment:'finalized'}]),call('getBlockHeight',[{commitment:'finalized'}])]);
+          const rows=[];
+          for(const item of history.filter(x=>x.slot>=484157300)){
+            const tx=await call('getTransaction',[item.signature,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:1}]);
+            if(!tx){rows.push({signature:item.signature,slot:item.slot,missingReceipt:true});continue}
+            const sum=list=>(list||[]).filter(x=>x.owner===owner&&x.mint===mint).reduce((n,x)=>n+BigInt(x.uiTokenAmount.amount),0n);
+            rows.push({signature:item.signature,slot:item.slot,error:tx.meta?.err??null,feeLamports:tx.meta?.fee,
+              walletSolDeltaLamports:tx.meta?.postBalances?.[0]-tx.meta?.preBalances?.[0],tokenDelta:(sum(tx.meta?.postTokenBalances)-sum(tx.meta?.preTokenBalances)).toString()});
+          }
+          console.log('PULSE_FINALIZED_RECONCILIATION='+JSON.stringify({owner,mint,balanceLamports:balance.value,blockHeight:height,rows,transactionsBroadcast:0}));
+          JS
