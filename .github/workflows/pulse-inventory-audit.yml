@@ -35,3 +35,5 @@ jobs:
 # Verify DAMM recovery receipt and current inventory.
 
 # Post managed-route reconciliation.
+
+# Reconcile fast-build and legacy exits.
