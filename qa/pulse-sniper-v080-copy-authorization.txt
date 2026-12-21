@@ -1,4 +1,3 @@
 ONE_LIVE_COPY_003_SOL_CAP
-Prior finalized gross outflow since follower funding: 19014077 lamports (read-only audit run 50777782234).
-Preflight source balance: 118262954 lamports; follower balance: 17100000 lamports.
-Four signed packets maximum; simulated projected debit plus 150000 lamports per packet must remain within 30000000 total.
+Retry after 50778374876 stopped at environment name budget preflight, before any signer or transaction.
+Prior finalized gross remains 19014077 lamports; source 118262954, follower 17100000.
