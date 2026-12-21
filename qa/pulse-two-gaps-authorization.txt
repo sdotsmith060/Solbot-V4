@@ -1,1 +1,1 @@
-Authorized targeted diagnostics and bounded mainnet proof. Maximum 0.02 SOL simulated outflow.
+Authorized bounded proof, maximum 0.02 SOL conservative simulated outflow. Alternate buy builder on unsigned refusal.
