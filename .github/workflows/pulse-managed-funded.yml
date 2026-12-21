@@ -1,0 +1,48 @@
+name: Pulse managed funded route acceptance
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-managed-authorization.txt']
+permissions:
+  contents: read
+concurrency:
+  group: pulse-sniper-one-wallet-funded-acceptance
+  cancel-in-progress: false
+jobs:
+  managed:
+    if: github.event.head_commit.message == 'AUTHORIZE_PULSE_MANAGED_012'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+      PULSE_ROUTE_AUTHORIZATION: ALL_ROUTES_012_SOL_MAX
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore tested candidate
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-v081-public-router-candidate.zip.b64 > /tmp/pulse.zip
+          echo 'e2800687f72ce310aba1bc1c6733e63a4d8d4ceb144d4e7f1d7e3ce01bd1f89b  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cp qa/pulse-managed-funded.mjs /tmp/pulse/scripts/
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+      - name: Test managed routes and fast build with finalized exits
+        working-directory: /tmp/pulse
+        run: node scripts/pulse-managed-funded.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pulse-managed-${{ github.run_id }}
+          path: /tmp/pulse-managed-proof.json
+          if-no-files-found: ignore
