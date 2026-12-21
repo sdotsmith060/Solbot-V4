@@ -1,0 +1,48 @@
+name: Pulse Sniper v0.8.0 regression and browser acceptance
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'qa/pulse-sniper-v0.8.0-source.zip.b64'
+      - '.github/workflows/pulse-sniper-v080-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Restore exact release archive
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo '5c800e685a7ff3299980e7e73c7562a46de13836167d55ff764c0f120db02cd8  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+      - name: Install and run full regression
+        working-directory: /tmp/pulse
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm test
+      - name: Run desktop and mobile browser acceptance
+        working-directory: /tmp/pulse
+        run: |
+          npm install --no-save playwright@1.57.0 --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          PULSE_TEST_OUTPUT=/tmp/pulse-evidence node scripts/browser-acceptance.cjs
+      - name: Preserve screenshots and acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-sniper-v080-acceptance-${{ github.run_id }}
+          path: /tmp/pulse-evidence/
+          retention-days: 30
+          if-no-files-found: ignore
