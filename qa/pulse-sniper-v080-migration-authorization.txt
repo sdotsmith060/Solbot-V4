@@ -1,0 +1,1 @@
+2026-12-21 one fresh PumpSwap migration watcher, at most 0.001 SOL buy and one exit, existing 0.03 SOL absolute combined gross cap. Prior completed round-trip gross upper bound 0.002 SOL. Stop on uncertain outcome; no repeats.

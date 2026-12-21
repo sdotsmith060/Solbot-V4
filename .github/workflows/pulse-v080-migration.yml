@@ -1,0 +1,50 @@
+name: Pulse v0.8 fresh migration watcher funded acceptance
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-sniper-v080-migration-authorization.txt']
+permissions:
+  contents: read
+concurrency:
+  group: pulse-sniper-one-wallet-funded-acceptance
+  cancel-in-progress: false
+jobs:
+  fresh-migration:
+    if: github.event.head_commit.message == 'PULSE_ONE_FRESH_MIGRATION_003_SOL_CAP'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      PULSE_MIGRATION_AUTHORIZATION: ONE_FRESH_MIGRATION_003_SOL_CAP
+      PULSE_DATA_DIR: /tmp/pulse-fresh-migration-state
+      PULSE_EVIDENCE_DIR: /tmp/pulse-fresh-migration-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore exact source
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo '35a253225a5e960264d5bf5d4f800deb2074f97d3d2e351c266f44563ea91a4d  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+      - name: Install exact dependencies
+        working-directory: /tmp/pulse
+        run: npm ci --no-audit --no-fund
+      - name: Observe fresh migration and perform one bounded buy and exit
+        working-directory: /tmp/pulse
+        run: node scripts/live-migration-acceptance.mjs
+      - name: Preserve receipt-only result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-sniper-fresh-migration-${{ github.run_id }}
+          path: /tmp/pulse-fresh-migration-evidence/
+          retention-days: 30
+          if-no-files-found: ignore

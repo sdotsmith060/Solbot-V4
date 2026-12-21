@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
-          echo '739a3d89351733a81cc2060d799fa7f545b40f8f5c591478129165622f64ab31  /tmp/pulse.zip' | sha256sum -c -
+          echo '35a253225a5e960264d5bf5d4f800deb2074f97d3d2e351c266f44563ea91a4d  /tmp/pulse.zip' | sha256sum -c -
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
       - name: Install and run full regression
