@@ -31,3 +31,5 @@ jobs:
             receipts.push({signature:h.signature,slot:t.slot,err:t.meta.err,fee:t.meta.fee,solDelta:t.meta.postBalances[0]-t.meta.preBalances[0],pre:sum(t.meta.preTokenBalances),post:sum(t.meta.postTokenBalances),logs:(t.meta.logMessages||[]).filter(x=>/failed|error|Instruction:|Program .* invoke \[1\]/i.test(x)).slice(-20)})}
           console.log('PULSE_INVENTORY_AUDIT='+JSON.stringify({balanceLamports:balance.value,holdings,receipts,broadcasts:0}));
           JS
+
+# Verify DAMM recovery receipt and current inventory.
