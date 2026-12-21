@@ -1,0 +1,45 @@
+name: Pulse PumpSwap feed read-only diagnostic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-v080-feed-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  feed:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Confirm WebSocket subscription and actual notifications
+        run: |
+          node --input-type=module <<'JS'
+          const endpoint=process.env.RPC_URL;if(!endpoint)throw Error('RPC secret missing');
+          const wsUrl=endpoint.replace(/^http:/,'ws:').replace(/^https:/,'wss:');
+          const ws=new WebSocket(wsUrl),program='pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA';
+          let ack=null,notifications=0,creates=0,first=null,error=null;
+          const done=new Promise((resolve,reject)=>{
+            const timer=setTimeout(()=>resolve('timeout'),30000);
+            ws.addEventListener('open',()=>ws.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'logsSubscribe',params:[{mentions:[program]},{commitment:'confirmed'}]})));
+            ws.addEventListener('message',event=>{try{
+              const m=JSON.parse(event.data);
+              if(m.id===1){ack=m.result??null;if(m.error)error=JSON.stringify(m.error);}
+              if(m.method==='logsNotification'){
+                notifications++;if(first===null)first=m.params?.result?.value?.signature??null;
+                if(m.params?.result?.value?.logs?.some(s=>/Instruction: (Create|Migrate)/.test(s)))creates++;
+              }
+            }catch(e){error=String(e.message)}});
+            ws.addEventListener('error',()=>{error='websocket error';clearTimeout(timer);reject(Error(error))});
+          });
+          try{await done}finally{ws.close()}
+          console.log('PULSE_FEED_DIAGNOSTIC='+JSON.stringify({subscriptionAcknowledged:Number.isInteger(ack),notifications,createOrMigrateLogs:creates,firstSignature:first,error}));
+          if(!Number.isInteger(ack)||notifications===0)process.exitCode=1;
+          JS
