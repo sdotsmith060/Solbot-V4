@@ -1,1 +1,1 @@
-Read-only reconciliation
+Verify finalized PumpSwap round trip.
