@@ -39,11 +39,11 @@ async function settle(sig,height){
   await sleep(1000);
  }throw Error('Unresolved '+sig);
 }
-async function roundtrip(label,mint,mode,pool){
+async function roundtrip(label,mint,mode,pool,buyMode=mode,amount='100000'){
  if(await ex.balance(mint,owner)!==0n)throw Error('Existing inventory '+mint);
  let prepared=null;
  const policy={routeMode:mode,pool,submissionMode:'rpc',priorityFeeLamports:'50000',maxOverheadLamports:'5000000',onPrepared:m=>{prepared=m;log('TARGET_PREPARED',{label,...m})}};
- const buy=await ex.jupiterSwap(WSOL,mint,'100000',signer,1500,policy);
+ const buy=await ex.jupiterSwap(WSOL,mint,amount,signer,1500,{...policy,routeMode:buyMode});
  await settle(buy.signature,prepared?.lastValidBlockHeight);
  const qty=await ex.balance(mint,owner);if(qty<=0n)throw Error('No buy inventory');
  prepared=null;let sell,exitMode=mode;
@@ -61,18 +61,19 @@ const task=process.env.TARGET_KIND;
 if(task==='rfq'){
  const mint='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
  // Require a matching RFQ sell order before opening a position.
- async function quote(a,b,n){
+ async function quote(a,b,n,taker){
   const u=new URL('https://api.jup.ag/swap/v2/order');
-  for(const [k,v] of Object.entries({inputMint:a,outputMint:b,amount:String(n),taker:owner,excludeRouters:'metis,dflow,okx',maxSupportedTransactionVersion:'0'}))u.searchParams.set(k,v);
+  for(const [k,v] of Object.entries({inputMint:a,outputMint:b,amount:String(n),...(taker?{taker:owner}:{}),excludeRouters:'metis,dflow,okx',maxSupportedTransactionVersion:'0'}))u.searchParams.set(k,v);
   const r=await fetch(u,{headers:process.env.JUPITER_API_KEY?{'x-api-key':process.env.JUPITER_API_KEY}:{},signal:AbortSignal.timeout(12000)});
-  const j=await r.json();if(!r.ok||j.router!=='jupiterz'||!j.transaction||!j.outAmount)throw Error('No RFQ '+r.status+' '+String(j.router||j.errorCode||'unavailable'));return j;
+  const j=await r.json();if(!r.ok||j.router!=='jupiterz'||!j.outAmount||taker&&!j.transaction)throw Error('RFQ '+r.status+' '+String(j.router||'')+' code '+String(j.errorCode??'none'));return j;
  }
  let available=false;
  for(let i=0;i<3&&!available;i++){
-  try{const b=await quote(WSOL,mint,100000);await quote(mint,WSOL,b.outAmount);available=true}catch(e){log('RFQ_UNAVAILABLE',{attempt:i+1,error:e.message});await sleep(2000)}
+  try{const b=await quote(WSOL,mint,1000000,false);await quote(mint,WSOL,b.outAmount,false);available=true}catch(e){log('RFQ_UNAVAILABLE',{attempt:i+1,error:e.message});await sleep(2000)}
  }
- if(available)await roundtrip('JupiterZ',mint,'managed-rfq');
+ if(available)await roundtrip('JupiterZ sell',mint,'managed-rfq',undefined,'managed-metis','1000000');
  else log('TARGET_NO_TRADE',{reason:'No two-sided JupiterZ quote'});
+
 }else if(task==='migration'){
  const seen=new Set(),deadline=Date.now()+420000;let found=false;
  while(Date.now()<deadline&&!found){
