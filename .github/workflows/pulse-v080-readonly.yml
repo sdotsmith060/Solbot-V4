@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 8
     env:
       RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,4 +64,30 @@ jobs:
           }
           console.log('PULSE_NATIVE_SUMMARY='+JSON.stringify({attempts,result,transactionsSigned:0,transactionsBroadcast:0}));
           if(!result)process.exitCode=1;
+          JS
+      - name: Resolve prior signature and simulate signed packet without broadcast
+        working-directory: /tmp/pulse
+        run: |
+          node --input-type=module <<'JS'
+          import {Connection,Keypair,PublicKey} from '@solana/web3.js';
+          import {buildPumpOrder} from './src/pump-route.mjs';
+          import {authorizeSwap} from './src/authorize.mjs';
+          import {WSOL} from './src/config.mjs';
+          const conn=new Connection(process.env.RPC_URL,'confirmed');
+          const oldSignature='5fGxH17ni64tuxAkdTrBrxC4kbLWZsRp8Rm5DJt6xrNJMN49R5VjYVBgv43ZG2M2dcRQCf8eymBmC7BmaPxmUnZY';
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const sigStatus=(await conn.getSignatureStatuses([oldSignature],{searchTransactionHistory:true})).value[0];
+          const [height,balance]=await Promise.all([conn.getBlockHeight('confirmed'),conn.getBalance(new PublicKey(owner),'confirmed')]);
+          console.log('PULSE_PRIOR_STATUS='+JSON.stringify({signature:oldSignature,status:sigStatus,blockHeight:height,lastValidBlockHeight:462157427,balanceLamports:balance}));
+          const bytes=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');
+          let secret;try{secret=Uint8Array.from(JSON.parse(bytes.toString('utf8')))}catch{secret=Uint8Array.from(bytes)}
+          const signer=secret.length===64?Keypair.fromSecretKey(secret):Keypair.fromSeed(secret);bytes.fill(0);secret.fill(0);
+          if(signer.publicKey.toBase58()!==owner)throw Error('Test signer mismatch');
+          const mint='A18VntAwxRJnEoa4mgwoBxFrLcnBmL3WHZcpB5Zspump',pool='H6R7SCiasX8j79AVCy3sLK7PnWvjnSN889qZhVoQUPqt';
+          const order=await buildPumpOrder(conn,{inputMint:WSOL,outputMint:mint,amount:'1000000',owner,slippageBps:2000,pool},50000);
+          const approved=await authorizeSwap(conn,order,{owner,inputMint:WSOL,outputMint:mint,amount:'1000000',slippageBps:2000,maxOverheadLamports:'5000000',directPool:pool,directKind:'pump'});
+          approved.tx.sign([signer]);
+          const sim=await conn.simulateTransaction(approved.tx,{commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false});
+          console.log('PULSE_SIGNED_SIMULATION='+JSON.stringify({err:sim.value.err,slot:sim.context.slot,logs:(sim.value.logs||[]).slice(-12),transactionsBroadcast:0}));
+          if(sim.value.err)process.exitCode=1;
           JS
