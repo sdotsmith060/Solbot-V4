@@ -29,7 +29,7 @@ jobs:
       - name: Install and run full regression
         working-directory: /tmp/pulse
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run check
           npm test
       - name: Run desktop and mobile browser acceptance
