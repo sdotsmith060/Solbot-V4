@@ -1,0 +1,1 @@
+Single funded native round trip with static authorization.
