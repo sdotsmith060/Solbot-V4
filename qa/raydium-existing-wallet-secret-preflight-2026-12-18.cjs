@@ -1,5 +1,5 @@
 'use strict';
-// Read-only wallet check. Never log, upload, sign with, or broadcast signer bytes.
+// Read-only wallet check. Refreshed after Pulse RPC submission attempt. Never log, upload, sign with, or broadcast signer bytes.
 const assert=require('node:assert/strict');
 const expected='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
 const alpha='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
