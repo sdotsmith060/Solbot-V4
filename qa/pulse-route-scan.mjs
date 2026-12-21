@@ -39,7 +39,7 @@ for(const kind of selected){
         result.candidateDetails.push({mint:signal.mint,pool:signal.pool,signature:signal.signature,source:signal.source});
         const p={inputMint:WSOL,outputMint:signal.mint,amount:'1000000',owner,slippageBps:2500,pool:signal.pool||undefined};
         const order=await builder(conn,p,50000);
-        const a=await authorizeSwap(conn,order,{...p,directPool:order.pool,directKind:kind,
+        const a=await authorizeSwap(conn,order,{...p,directPool:order.pool,directKind:kind==='cpmm'?'raydium':kind,
           directAccounts:order.directAccounts,maxOverheadLamports:'5000000'});
         result.ready={mint:signal.mint,pool:order.pool,sourceSignature:signal.signature,sourceSlot:signal.slot,
           priceImpact:order.priceImpact??null,simulatedTokenDelta:a.tokenDelta,simulatedSolDeltaLamports:a.solDeltaLamports};
