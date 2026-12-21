@@ -1,1 +1,1 @@
-Single capped PumpSwap live proof, with submission diagnostics.
+Run corrected single live acceptance.
