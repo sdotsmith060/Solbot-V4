@@ -1,0 +1,36 @@
+name: Pulse Sniper route candidate scan (no spend)
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-route-scan.mjs', '.github/workflows/pulse-route-scan.yml']
+permissions:
+  contents: read
+jobs:
+  scan:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      ROUTE_KIND: cpmm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore exact verified source
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo '02295e10fb0c8354fe0865d68c839bb7679628c0eb8f560b616f73c9c062ea7d  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cp qa/pulse-route-scan.mjs /tmp/pulse/scripts/
+      - name: Install exact dependencies
+        working-directory: /tmp/pulse
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Scan bounded recent swap receipts and unsigned simulate
+        working-directory: /tmp/pulse
+        run: node scripts/pulse-route-scan.mjs
