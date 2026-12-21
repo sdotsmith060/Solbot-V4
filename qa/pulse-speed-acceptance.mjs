@@ -13,7 +13,7 @@ const {SniperEngine}=await import('../src/engine.mjs');
 const wallet={exists:()=>true,unlocked:true,publicKey:owner,signer};
 const engine=new SniperEngine(wallet,{rpcUrl:process.env.RPC_URL,apiKey:process.env.JUPITER_API_KEY||''});
 const log=(k,v)=>console.log(k+'='+JSON.stringify(v)),sleep=n=>new Promise(r=>setTimeout(r,n));
-let gross=0n,count=0,packets=0,signal=null,trace=[],busy=false;
+let gross=2804725n,count=0,packets=0,signal=null,trace=[],busy=false;
 const send=Connection.prototype.sendRawTransaction;
 Connection.prototype.sendRawTransaction=async function(p,o){
  const tx=VersionedTransaction.deserialize(Buffer.from(p));
@@ -50,8 +50,8 @@ try{
    const closed=engine.journal.positions.find(x=>x.id===p.id);
    if(closed?.status!=='closed')throw Error('Exit unresolved');
    const receipt=await c.getTransaction(p.signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
-   const block=receipt?await c.getBlock(receipt.slot,{commitment:'finalized',transactionDetails:'signatures',rewards:false,maxSupportedTransactionVersion:0}):null;
-   const sourceBlock=source?.slot?await c.getBlock(source.slot,{commitment:'finalized',transactionDetails:'signatures',rewards:false,maxSupportedTransactionVersion:0}).catch(()=>null):null;
+   const block=receipt?await c.getBlockSignatures(receipt.slot,'finalized'):null;
+   const sourceBlock=source?.slot?await c.getBlockSignatures(source.slot,'finalized').catch(()=>null):null;
    log('SPEED_SAMPLE',{sourceSlot:source?.slot,buySlot:receipt?.slot,slotDifference:receipt&&source?.slot!=null?receipt.slot-source.slot:null,
     transactionIndex:block?.signatures?.indexOf(p.signature),sourceTransactionIndex:sourceBlock?.signatures?.indexOf(source?.signature),
     buy:p.signature,sell:closed.sellSignature,trace:buyTrace,latency:engine.latencySummary()});
