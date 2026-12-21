@@ -1,1 +1,1 @@
-Authorized bounded proof, maximum 0.02 SOL conservative simulated outflow. Alternate buy builder on unsigned refusal.
+Authorized bounded RFQ instruction diagnostics and fresh migration observation.
