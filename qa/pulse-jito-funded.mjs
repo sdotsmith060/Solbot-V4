@@ -9,7 +9,7 @@ const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');let bytes;tr
 const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
 if(signer.publicKey.toBase58()!==owner)throw Error('Signer mismatch');
 const ex=new SwapExecutor(process.env.RPC_URL,process.env.JUPITER_API_KEY||''),conn=ex.conn;
-const delay=ms=>new Promise(r=>setTimeout(r,ms));let gross=56000000n,packets=0;const results=[];
+const delay=ms=>new Promise(r=>setTimeout(r,ms));let gross=61000000n,packets=0;const results=[];
 const send=conn.sendRawTransaction.bind(conn);
 async function guardPacket(p){
  const tx=VersionedTransaction.deserialize(Buffer.from(p));if(tx.message.staticAccountKeys[0].toBase58()!==owner||++packets>12)throw Error('Invalid payer or packet limit');
