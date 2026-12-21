@@ -2,7 +2,7 @@ name: Pulse LaunchLab funded acceptance
 on:
   push:
     branches: [main]
-    paths: ['qa/pulse-launch-funded-authorization.txt']
+    paths: ['qa/pulse-launch-authorization.txt']
 permissions:
   contents: read
 concurrency:
@@ -33,13 +33,13 @@ jobs:
           echo '29e638509666822e77979013b622399617a5d5e7071e941b15864f430ca430c6  /tmp/pulse.zip' | sha256sum -c -
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
-          cp qa/pulse-launch-funded-funded.mjs /tmp/pulse/scripts/
+          cp qa/pulse-launch-funded.mjs /tmp/pulse/scripts/
           cd /tmp/pulse
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
       - name: Test LaunchLab with finalized exits
         working-directory: /tmp/pulse
-        run: node scripts/pulse-launch-funded-funded.mjs
+        run: node scripts/pulse-launch-funded.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
