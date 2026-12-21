@@ -1,0 +1,50 @@
+name: Pulse Sniper v0.8.0 funded copy and migration acceptance
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-sniper-funded-authorization-2026-12-21.txt']
+permissions:
+  contents: read
+concurrency:
+  group: pulse-sniper-one-wallet-funded-acceptance
+  cancel-in-progress: false
+jobs:
+  funded-mainnet:
+    if: github.event.head_commit.message == 'AUTHORIZE_PULSE_SNIPER_COPY_MIGRATION_003_SOL_MAX'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      PULSE_FUNDED_AUTHORIZATION: COPY_AND_MIGRATION_003_SOL_MAX
+      PULSE_DATA_DIR: /tmp/pulse-funded-state
+      PULSE_EVIDENCE_DIR: /tmp/pulse-funded-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore exact authorized release
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo '2fe4264cba40aab7d2619ca0f8c85ba9b5a9e60b3c0bd87a84fe1d51749d79d0  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+      - name: Install exact release
+        working-directory: /tmp/pulse
+        run: npm ci --no-audit --no-fund
+      - name: Execute bounded copy and migration buy-exit proof
+        working-directory: /tmp/pulse
+        run: node scripts/funded-mainnet-acceptance.mjs
+      - name: Preserve receipt-only proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-sniper-funded-mainnet-proof-${{ github.run_id }}
+          path: /tmp/pulse-funded-evidence/
+          retention-days: 30
+          if-no-files-found: ignore
