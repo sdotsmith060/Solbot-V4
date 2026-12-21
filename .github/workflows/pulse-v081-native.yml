@@ -1,0 +1,48 @@
+name: Pulse v081 bounded native acceptance
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-v081-native-authorization.txt']
+permissions:
+  contents: read
+concurrency:
+  group: pulse-sniper-one-wallet-funded-acceptance
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.event.head_commit.message == 'AUTHORIZE_PULSE_V081_NATIVE_012'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      PULSE_ROUTE_AUTHORIZATION: ALL_ROUTES_012_SOL_MAX
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore candidate and run regressions
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.1-rc-source.zip.b64 > /tmp/pulse.zip
+          echo '245ccf6b9f089e097b7d09e9319c3d743c873439e18557c1e7282bd6b8eb120e  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cp qa/pulse-v081-native-batch.mjs /tmp/pulse/scripts/
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+      - name: Test native routes with finalized exits
+        working-directory: /tmp/pulse
+        run: node scripts/pulse-v081-native-batch.mjs
+      - name: Preserve proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-native-v081-${{ github.run_id }}
+          path: /tmp/pulse-batch-proof.json
+          if-no-files-found: ignore
