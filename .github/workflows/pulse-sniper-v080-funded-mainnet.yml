@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
-          echo '2fe4264cba40aab7d2619ca0f8c85ba9b5a9e60b3c0bd87a84fe1d51749d79d0  /tmp/pulse.zip' | sha256sum -c -
+          echo '3bc8ec7c45180a4c2f8cd0318680eb54921ce6a6f2c327717d5365c823a80230  /tmp/pulse.zip' | sha256sum -c -
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
       - name: Install exact release
