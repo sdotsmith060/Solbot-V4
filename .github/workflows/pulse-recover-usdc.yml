@@ -38,7 +38,7 @@ jobs:
           import {Connection,Keypair,PublicKey,VersionedTransaction} from '@solana/web3.js';
           import {SwapExecutor} from './src/execution.mjs';
           import {WSOL} from './src/config.mjs';
-          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs',mint='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',buy='2L567HgW16V92gc6cVLv8Kmw6kRp8MnaVY5ZpTSSFspNLz8MHL7XwYDjkiLAKLKv5tQczwDGK4EVUMrd4uuu7fRF';
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs',mint='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',buy='2qjhhQRJmgRHqaALMSivYjpaMQwXBQ7etfbsFM7Yw9PoWYrqzSpzdCDm7UJnmy1qGX4y2Axum7yxfNHLRFQHh8gQ';
           const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');let bytes;try{bytes=Uint8Array.from(JSON.parse(raw.toString()))}catch{bytes=Uint8Array.from(raw)}
           const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
           if(signer.publicKey.toBase58()!==owner)throw Error('Signer mismatch');
@@ -51,7 +51,7 @@ jobs:
           conn.sendRawTransaction=async(p,o)=>{if(count++)throw Error('Duplicate exit');const tx=VersionedTransaction.deserialize(Buffer.from(p));
            const sim=await conn.simulateTransaction(tx,{commitment:'confirmed',sigVerify:true,accounts:{encoding:'base64',addresses:[owner]}});
            const before=await conn.getBalance(signer.publicKey,'confirmed'),after=sim.value.accounts?.[0]?.lamports;
-           if(sim.value.err||!Number.isSafeInteger(after)||BigInt(Math.max(0,before-after))+150000n+34000000n>120000000n)throw Error('Simulation or cap failed');
+           if(sim.value.err||!Number.isSafeInteger(after)||BigInt(Math.max(0,before-after))+150000n+45000000n>120000000n)throw Error('Simulation or cap failed');
            return send(p,o)};
           const result=await ex.jupiterSwap(mint,WSOL,held.toString(),signer,5000,{routeMode:'managed-metis',submissionMode:'rpc',priorityFeeLamports:'50000',maxOverheadLamports:'5000000',onPrepared:m=>console.log('PULSE_PREPARED='+JSON.stringify(m))});
           let status;for(let i=0;i<60;i++){status=(await conn.getSignatureStatuses([result.signature],{searchTransactionHistory:true})).value[0];if(status?.confirmationStatus==='finalized')break;await new Promise(r=>setTimeout(r,1000))}
