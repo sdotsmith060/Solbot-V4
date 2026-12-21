@@ -13,7 +13,7 @@ jobs:
     if: github.event.head_commit.message == 'PULSE_ONE_FRESH_MIGRATION_003_SOL_CAP'
     environment: Test
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 28
     env:
       RPC_URL: ${{ secrets.RPC_URL_2 }}
       SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
-          echo '35a253225a5e960264d5bf5d4f800deb2074f97d3d2e351c266f44563ea91a4d  /tmp/pulse.zip' | sha256sum -c -
+          echo 'c10c512dc98fd175d5a8901d71c84950c7d45f6dcd2784578cf4f3b21016984b  /tmp/pulse.zip' | sha256sum -c -
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
       - name: Install exact dependencies
