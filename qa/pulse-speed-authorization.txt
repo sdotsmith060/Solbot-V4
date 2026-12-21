@@ -1,1 +1,1 @@
-Authorized up to three live migration round trips, maximum 0.02 SOL simulated gross outflow.
+Retry bounded live speed acceptance after module path correction.
