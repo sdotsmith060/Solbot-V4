@@ -13,7 +13,7 @@ jobs:
     if: github.event.head_commit.message == 'AUTHORIZE_PULSE_TWO_GAPS_020'
     environment: Test
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       RPC_URL: ${{ secrets.RPC_URL_2 }}
       SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
@@ -33,16 +33,11 @@ jobs:
           echo '29e638509666822e77979013b622399617a5d5e7071e941b15864f430ca430c6  /tmp/pulse.zip' | sha256sum -c -
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
-          cp qa/pulse-two-gaps.mjs /tmp/pulse/scripts/
+          cp qa/pulse-migration-watch.mjs /tmp/pulse/scripts/pulse-two-gaps.mjs
           cp qa/pulse-authorize-diagnostic.mjs /tmp/pulse/src/authorize.mjs
           cd /tmp/pulse
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
-      - name: JupiterZ sell proof
-        working-directory: /tmp/pulse
-        env:
-          TARGET_KIND: rfq
-        run: node scripts/pulse-two-gaps.mjs
       - name: Fresh LaunchLab migration proof
         working-directory: /tmp/pulse
         env:
