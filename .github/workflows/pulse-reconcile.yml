@@ -1,0 +1,28 @@
+name: Pulse wallet reconciliation
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-reconcile-run.txt']
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    environment: Test
+    runs-on: ubuntu-24.04
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          set -euo pipefail
+          base64 -d qa/pulse-v081l-source.zip.b64 > /tmp/pulse.zip
+          echo '8672a993c2b17840406a840ca5e48196bee13cdd0221c73030b4757e2fa5e723  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cp qa/pulse-reconcile.mjs /tmp/pulse/reconcile.mjs
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+          node reconcile.mjs
