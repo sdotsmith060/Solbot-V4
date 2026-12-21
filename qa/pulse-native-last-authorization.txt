@@ -1,1 +1,2 @@
 Combined cap 120000000 lamports inclusive of prior tests. Test Pump curve and Meteora DLMM, exit all acquired tokens.
+Checksum corrected before execution.
