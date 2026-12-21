@@ -1,0 +1,30 @@
+name: Pulse all venue unsigned speed
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-venue-speed-run.txt']
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          set -euo pipefail
+          base64 -d qa/pulse-v081i-source.zip.b64 > /tmp/pulse.zip
+          echo 'b139515f3c5f59c4f1ad6f84926c99adeb44637a5edc096c0dcfb83ab0177f1a  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cp qa/pulse-venue-speed.mjs /tmp/pulse/scripts/
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          node scripts/pulse-venue-speed.mjs
