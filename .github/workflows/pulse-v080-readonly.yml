@@ -1,0 +1,63 @@
+name: Pulse v0.8 native PumpSwap read-only mainnet diagnostic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-v080-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  native-preflight:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore pinned current source
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo 'c087f482198c9129541c4cad135e4a969d6f21a8f75580d5f81dbabdd394c508  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build and simulate recent canonical migration, never sign or send
+        working-directory: /tmp/pulse
+        run: |
+          node --input-type=module <<'JS'
+          import {Connection,PublicKey} from '@solana/web3.js';
+          import {fetchRawReceipt} from './src/rpc-receipt.mjs';
+          import {extractSignals} from './src/detectors.mjs';
+          import {PUMPSWAP,WSOL} from './src/config.mjs';
+          import {buildPumpOrder} from './src/pump-route.mjs';
+          import {authorizeSwap} from './src/authorize.mjs';
+          const rpc=process.env.RPC_URL,owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          if(!rpc)throw Error('RPC secret unavailable');
+          const conn=new Connection(rpc,'confirmed');
+          let attempts=0, result=null;
+          for(const entry of await conn.getSignaturesForAddress(new PublicKey(PUMPSWAP),{limit:100},'confirmed')){
+            if(entry.err)continue;
+            const tx=await fetchRawReceipt(rpc,entry.signature).catch(()=>null);
+            const signal=tx&&extractSignals(tx).find(x=>x.kind==='migration'&&x.venue==='pump'&&x.solOnly&&x.pool);
+            if(!signal)continue;
+            attempts++;
+            try{
+              const order=await buildPumpOrder(conn,{inputMint:WSOL,outputMint:signal.mint,amount:'1000000',owner,slippageBps:2000,pool:signal.pool},50000);
+              const proof=await authorizeSwap(conn,order,{owner,inputMint:WSOL,outputMint:signal.mint,amount:'1000000',slippageBps:2000,maxOverheadLamports:'5000000',directPool:signal.pool,directKind:'pump'});
+              result={status:'simulated',mint:signal.mint,pool:signal.pool,sourceSignature:signal.signature,slot:signal.slot,minOut:proof.minOut,simulatedDelta:proof.tokenDelta};
+              break;
+            }catch(error){
+              console.log('PULSE_NATIVE_PREFLIGHT='+JSON.stringify({status:'refused',mint:signal.mint,pool:signal.pool,sourceSignature:signal.signature,reason:String(error.message).replace(/https?:\/\/\S+/g,'[URL hidden]').slice(0,250)}));
+              if(attempts>=3)break;
+            }
+          }
+          console.log('PULSE_NATIVE_SUMMARY='+JSON.stringify({attempts,result,transactionsSigned:0,transactionsBroadcast:0}));
+          if(!result)process.exitCode=1;
+          JS
