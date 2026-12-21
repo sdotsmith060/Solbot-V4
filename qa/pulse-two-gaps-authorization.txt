@@ -1,1 +1,1 @@
-Authorized two targeted mainnet proofs. Combined maximum 0.02 SOL conservative simulated outflow, 0.001 SOL buy per route.
+Authorized targeted RFQ preflight correction and migration observation. Combined conservative outflow cap 0.02 SOL.
