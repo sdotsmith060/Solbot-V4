@@ -1,0 +1,44 @@
+name: Pulse fresh migration pool eligibility read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-v080-mayhem-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore exact source without signer
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo 'c10c512dc98fd175d5a8901d71c84950c7d45f6dcd2784578cf4f3b21016984b  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cd /tmp/pulse
+          npm ci --no-audit --no-fund
+      - name: Check official SDK pool flags and unsigned quote
+        working-directory: /tmp/pulse
+        run: |
+          node --input-type=module <<'JS'
+          import {Connection,PublicKey} from '@solana/web3.js';
+          import {OnlinePumpAmmSdk,supportsTradeV2} from '@pump-fun/pump-swap-sdk';
+          const mint='DZjGNdZYc1Mm7wHsjR8cDgoA72Ues41D1bFAAQfPpump';
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const {canonicalPumpPool}=await import('./src/detectors.mjs');
+          const derived=canonicalPumpPool(mint).pool;
+          const state=await new OnlinePumpAmmSdk(new Connection(process.env.RPC_URL,'confirmed')).swapSolanaState(new PublicKey(derived),new PublicKey(owner));
+          const p=state.pool;
+          console.log('PULSE_POOL_FLAGS='+JSON.stringify({mint,pool:derived,isMayhemMode:p.isMayhemMode,isCashbackCoin:p.isCashbackCoin,supportsTradeV2:supportsTradeV2(p),baseMint:p.baseMint.toBase58(),quoteMint:p.quoteMint.toBase58(),poolQuoteAmount:state.poolQuoteAmount.toString(),poolBaseAmount:state.poolBaseAmount.toString()}));
+          JS
