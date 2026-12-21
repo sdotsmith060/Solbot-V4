@@ -1,0 +1,33 @@
+name: Pulse wallet inventory reconciliation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-inventory-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - name: Read finalized wallet activity and token inventory
+        run: |
+          node --input-type=module <<'JS'
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          async function rpc(method,params){for(let i=0;i<5;i++){let r=await fetch(process.env.RPC_URL,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});if(r.status===429){await new Promise(x=>setTimeout(x,1000*(i+1)));continue}if(!r.ok)throw Error('HTTP '+r.status);let b=await r.json();if(b.error)throw Error(method+': '+b.error.message);return b.result}throw Error('Rate limited')}
+          const balance=await rpc('getBalance',[owner,{commitment:'finalized'}]);
+          const holdings=[];
+          for(const programId of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']){
+            const a=await rpc('getTokenAccountsByOwner',[owner,{programId},{encoding:'jsonParsed',commitment:'finalized'}]);
+            for(const x of a.value){const info=x.account.data.parsed.info;if(BigInt(info.tokenAmount.amount)>0n)holdings.push({account:x.pubkey,mint:info.mint,units:info.tokenAmount.amount,programId})}
+          }
+          const hist=await rpc('getSignaturesForAddress',[owner,{limit:35},{commitment:'finalized'}].slice(0,1).concat([{limit:35,commitment:'finalized'}]));
+          const receipts=[];
+          for(const h of hist.slice(0,15)){const t=await rpc('getTransaction',[h.signature,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:0}]);if(!t){receipts.push({signature:h.signature,missing:true});continue}
+            const sum=rows=>(rows||[]).filter(x=>x.owner===owner).map(x=>({mint:x.mint,units:x.uiTokenAmount.amount}));
+            receipts.push({signature:h.signature,slot:t.slot,err:t.meta.err,fee:t.meta.fee,solDelta:t.meta.postBalances[0]-t.meta.preBalances[0],pre:sum(t.meta.preTokenBalances),post:sum(t.meta.postTokenBalances),logs:(t.meta.logMessages||[]).filter(x=>/failed|error|Instruction:|Program .* invoke \[1\]/i.test(x)).slice(-20)})}
+          console.log('PULSE_INVENTORY_AUDIT='+JSON.stringify({balanceLamports:balance.value,holdings,receipts,broadcasts:0}));
+          JS
