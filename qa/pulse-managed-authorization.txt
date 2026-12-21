@@ -1,2 +1,3 @@
 Combined cap 120000000 lamports including previous tests. Buy maximum 100000 lamports. Close each position.
 Second pass after finalized Metis exit; combined cap unchanged.
+USDC recovery finalized, retry remaining routes.
