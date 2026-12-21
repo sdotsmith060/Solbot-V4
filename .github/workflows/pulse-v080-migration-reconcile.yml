@@ -1,0 +1,42 @@
+name: Pulse fresh migration finalized receipts and holdings read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-v080-migration-reconcile.yml']
+permissions:
+  contents: read
+jobs:
+  receipts:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify source migration, buy, sale and zero inventory without a signer
+        run: |
+          node --input-type=module <<'JS'
+          const url=process.env.RPC_URL,owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const mint='Fcz517Nk4kB4913FVTAArAYXrzKtMqs7ypFuKSTupump';
+          const signatures=['4PR9rHpk4R4dVfYfpoCYnZuy5Vh49M8r1x6ts2gWivSYLP3CQzEAH74qW2dhQjz7gHZubgdhBPu5csQCdas6Zz1y',
+            '3bbCLY4YJfs3Qeo9VPCqphXPutrkCpDtE1MDPXUtz94LjuUhGVWUvsQPgQpL29EWhttE4WhnZezxZrejfzxYqbrT',
+            '62dT88HDFEUDkxTE4gWgfAHmu45TgpwNxCQ5VnhkkKC9cZJuAGfEmQ7FRA3uygimrrBfEsosHAuwfdDricoJEcgt'];
+          async function rpc(method,params){const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});if(!r.ok)throw Error('RPC HTTP '+r.status);const b=await r.json();if(b.error)throw Error(method+': '+b.error.message);return b.result}
+          const statuses=await rpc('getSignatureStatuses',[signatures,{searchTransactionHistory:true}]);const receipts=[];
+          for(const signature of signatures){const tx=await rpc('getTransaction',[signature,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:1}]);
+            if(!tx){receipts.push({signature,missing:true});continue}
+            const payer=tx.transaction.message.accountKeys[0];const sum=rows=>(rows||[]).filter(x=>x.owner===owner&&x.mint===mint).reduce((n,x)=>n+BigInt(x.uiTokenAmount.amount),0n);
+            receipts.push({signature,slot:tx.slot,err:tx.meta.err,feeLamports:tx.meta.fee,payer,
+              ownerSolDeltaLamports:payer===owner?tx.meta.postBalances[0]-tx.meta.preBalances[0]:null,
+              ownerTokenDelta:(sum(tx.meta.postTokenBalances)-sum(tx.meta.preTokenBalances)).toString()})}
+          const [bal,tokens]=await Promise.all([rpc('getBalance',[owner,{commitment:'finalized'}]),rpc('getTokenAccountsByOwner',[owner,{mint},{encoding:'jsonParsed',commitment:'finalized'}])]);
+          const held=tokens.value.reduce((n,x)=>n+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
+          console.log('PULSE_MIGRATION_FINALIZED='+JSON.stringify({statuses:statuses.value,receipts,balanceLamports:bal.value,tokenUnitsHeld:held.toString(),transactionsBroadcast:0}));
+          if(statuses.value.some(s=>s?.confirmationStatus!=='finalized'||s.err)||receipts.some(r=>r.missing||r.err)||held!==0n||bal.value!==116540108)process.exitCode=1;
+          JS
