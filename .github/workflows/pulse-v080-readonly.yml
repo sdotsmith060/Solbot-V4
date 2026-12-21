@@ -34,7 +34,8 @@ jobs:
           node --input-type=module <<'JS'
           import {Connection,PublicKey} from '@solana/web3.js';
           import {fetchRawReceipt} from './src/rpc-receipt.mjs';
-          import {extractSignals} from './src/detectors.mjs';
+          import {canonicalPumpPool} from './src/detectors.mjs';
+          import {classifyWalletSwap} from './src/copy.mjs';
           import {PUMPSWAP,WSOL} from './src/config.mjs';
           import {buildPumpOrder} from './src/pump-route.mjs';
           import {authorizeSwap} from './src/authorize.mjs';
@@ -45,7 +46,9 @@ jobs:
           for(const entry of await conn.getSignaturesForAddress(new PublicKey(PUMPSWAP),{limit:100},'confirmed')){
             if(entry.err)continue;
             const tx=await fetchRawReceipt(rpc,entry.signature).catch(()=>null);
-            const signal=tx&&extractSignals(tx).find(x=>x.kind==='migration'&&x.venue==='pump'&&x.solOnly&&x.pool);
+            const source=tx?.transaction?.message?.accountKeys?.[0];
+            const trade=typeof source==='string'?classifyWalletSwap(tx,source,tx.blockTime*1000+1000,120000):null;
+            const signal=trade?.direction==='buy'&&trade?.nativeVenue==='pumpswap'?{...trade,pool:canonicalPumpPool(trade.mint).pool}:null;
             if(!signal)continue;
             attempts++;
             try{
