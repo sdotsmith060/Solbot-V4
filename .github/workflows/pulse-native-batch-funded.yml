@@ -1,0 +1,49 @@
+name: Pulse Sniper bounded native venue round trips
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-native-authorization.txt']
+permissions:
+  contents: read
+concurrency:
+  group: pulse-sniper-one-wallet-funded-acceptance
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.event.head_commit.message == 'AUTHORIZE_PULSE_NATIVE_012_SOL_MAX'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      PULSE_ROUTE_AUTHORIZATION: ALL_ROUTES_012_SOL_MAX
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore verified release and bounded batch runner
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo '02295e10fb0c8354fe0865d68c839bb7679628c0eb8f560b616f73c9c062ea7d  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cp qa/pulse-native-batch-funded.mjs /tmp/pulse/scripts/
+      - name: Install exact dependencies
+        working-directory: /tmp/pulse
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Simulate and execute up to three bounded buy-exit paths
+        working-directory: /tmp/pulse
+        run: node scripts/pulse-native-batch-funded.mjs
+      - name: Preserve receipt-only proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-native-route-receipts-${{ github.run_id }}
+          path: /tmp/pulse-native-batch*.json
+          retention-days: 30
+          if-no-files-found: ignore
