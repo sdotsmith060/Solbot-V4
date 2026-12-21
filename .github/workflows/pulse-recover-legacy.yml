@@ -42,7 +42,6 @@ jobs:
           const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');let bytes;try{bytes=Uint8Array.from(JSON.parse(raw.toString()))}catch{bytes=Uint8Array.from(raw)}
           const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
           if(signer.publicKey.toBase58()!==owner)throw Error('Signer mismatch');
-          const ex=new SwapExecutor(process.env.RPC_URL,process.env.JUPITER_API_KEY||''),conn=ex.conn;
           const held=await ex.balance(mint,owner);if(held!==95455667631n)throw Error('Legacy inventory changed');
           const ex=new SwapExecutor(process.env.RPC_URL,process.env.JUPITER_API_KEY||''),conn=ex.conn;
           let count=0;const send=conn.sendRawTransaction.bind(conn);
