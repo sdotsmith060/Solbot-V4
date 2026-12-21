@@ -1,0 +1,20 @@
+name: Pulse venue label discovery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-venue-labels.yml']
+permissions:
+  contents: read
+jobs:
+  labels:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read Jupiter program labels
+        run: |
+          node --input-type=module <<'JS'
+          const r=await fetch('https://api.jup.ag/swap/v1/program-id-to-label');const j=await r.json();
+          console.log('PULSE_LABELS='+JSON.stringify(Object.entries(j).filter(([p,l])=>/raydium|meteora|orca|launchlab|pump/i.test(l))));
+          JS
