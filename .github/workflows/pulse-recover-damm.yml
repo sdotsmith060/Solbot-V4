@@ -42,6 +42,14 @@ jobs:
           if(!s.includes('slippage:slippageBps/100'))throw Error('Unexpected source');
           fs.writeFileSync(p,s.replace('slippage:slippageBps/100','slippage:slippageBps'));
           PATCH
+      - name: Add numeric simulation diagnostics
+        working-directory: /tmp/pulse
+        run: |
+          node --input-type=module <<'PATCH'
+          import fs from 'node:fs';
+          const p='src/authorize.mjs',s=fs.readFileSync(p,'utf8');
+          fs.writeFileSync(p,s.replace("throw Error('Simulated sell does not return expected SOL')","throw Error('Sell simulation: '+JSON.stringify(Object.fromEntries(Object.entries({amount,delta,native,fee,min,priorWsol:priorWsol.lamports,afterToken:afterToken.lamports,priorToken:priorToken.lamports}).map(([k,v])=>[k,String(v)]))))"));
+          PATCH
       - name: Recover exact confirmed test position
         working-directory: /tmp/pulse
         run: |
