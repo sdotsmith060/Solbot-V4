@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           base64 -d qa/pulse-v081f-source.zip.b64 > /tmp/pulse.zip
-          echo 'a5fe7e73462addd788a5d6f7ed99dfbbf1a53c4685139f400a96707844a6d522  /tmp/pulse.zip' | sha256sum -c -
+          echo 'bc8cdcf74d47d962f4076277f1d67b10331216bb06b37c5df73ef0225dd4c425  /tmp/pulse.zip' | sha256sum -c -
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
           cp qa/pulse-native-last.mjs /tmp/pulse/scripts/
