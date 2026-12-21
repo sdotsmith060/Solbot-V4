@@ -29,8 +29,8 @@ jobs:
       - name: Restore tested candidate
         run: |
           set -euo pipefail
-          base64 -d qa/pulse-v081f-source.zip.b64 > /tmp/pulse.zip
-          echo 'bc8cdcf74d47d962f4076277f1d67b10331216bb06b37c5df73ef0225dd4c425  /tmp/pulse.zip' | sha256sum -c -
+          base64 -d qa/pulse-v081g-source.zip.b64 > /tmp/pulse.zip
+          echo '29e638509666822e77979013b622399617a5d5e7071e941b15864f430ca430c6  /tmp/pulse.zip' | sha256sum -c -
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
           cp qa/pulse-rfq-funded.mjs /tmp/pulse/scripts/
