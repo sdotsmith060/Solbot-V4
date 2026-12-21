@@ -34,6 +34,7 @@ jobs:
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
           cp qa/pulse-two-gaps.mjs /tmp/pulse/scripts/
+          cp qa/pulse-authorize-diagnostic.mjs /tmp/pulse/src/authorize.mjs
           cd /tmp/pulse
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
