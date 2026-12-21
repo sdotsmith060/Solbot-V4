@@ -44,7 +44,6 @@ jobs:
           if(signer.publicKey.toBase58()!==owner)throw Error('Signer mismatch');
           const ex=new SwapExecutor(process.env.RPC_URL,process.env.JUPITER_API_KEY||''),conn=ex.conn;
           const held=await ex.balance(mint,owner);if(held!==95455667631n)throw Error('Legacy inventory changed');
-          const ex=new SwapExecutor(process.env.RPC_URL,process.env.JUPITER_API_KEY||''),conn=ex.conn;
           let count=0;const send=conn.sendRawTransaction.bind(conn);
           conn.sendRawTransaction=async(p,o)=>{if(count++)throw Error('Duplicate exit');const tx=VersionedTransaction.deserialize(Buffer.from(p));
            const sim=await conn.simulateTransaction(tx,{commitment:'confirmed',sigVerify:true,accounts:{encoding:'base64',addresses:[owner]}});
