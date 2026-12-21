@@ -9,10 +9,10 @@ const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');let bytes;tr
 const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
 if(signer.publicKey.toBase58()!==owner)throw Error('Signer mismatch');
 const ex=new SwapExecutor(process.env.RPC_URL,process.env.JUPITER_API_KEY||''),conn=ex.conn;
-const delay=ms=>new Promise(r=>setTimeout(r,ms));let gross=54000000n,packets=0,prepared=false;const results=[];
+const delay=ms=>new Promise(r=>setTimeout(r,ms));let gross=58000000n,packets=0,prepared=false;const results=[];
 async function guard(packet){
  const tx=VersionedTransaction.deserialize(Buffer.from(packet));
- if(!(tx.message.staticAccountKeys[0].toBase58()===owner||tx.message.staticAccountKeys[0].toBase58()==='ARmPY6PrBd2baXDQPeykfm2KSFUxxfuYikMdj5FMuhW2'&&tx.message.staticAccountKeys[1].toBase58()===owner)||++packets>16)throw Error('Invalid payer or packet limit');
+ if(!(tx.message.staticAccountKeys[0].toBase58()===owner||tx.message.staticAccountKeys[1]?.toBase58()===owner&&tx.message.staticAccountKeys.some(k=>k.toBase58()==='61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH'))||++packets>16)throw Error('Invalid payer or packet limit');
  const sim=await conn.simulateTransaction(tx,{commitment:'confirmed',sigVerify:false,accounts:{encoding:'base64',addresses:[owner]}});
  const after=sim.value.accounts?.[0]?.lamports,before=await conn.getBalance(signer.publicKey,'confirmed');
  if(sim.value.err||!Number.isSafeInteger(after))throw Error('Signed simulation failed');
@@ -39,9 +39,11 @@ for(const mode of ['managed-rfq']){
   const before=await conn.getBalance(signer.publicKey,'finalized');
   buy=await ex.jupiterSwap(WSOL,mint,'100000',signer,1500,policy);
   await finalized(buy.signature);const qty=await held();if(qty<=0n)throw Error('Buy inventory unresolved');
-  const sell=await ex.jupiterSwap(mint,WSOL,qty.toString(),signer,5000,policy);
+  prepared=false;let sell,exitMode=mode;
+  try{sell=await ex.jupiterSwap(mint,WSOL,qty.toString(),signer,5000,policy)}
+  catch(e){if(prepared)throw e;exitMode='managed-metis';sell=await ex.jupiterSwap(mint,WSOL,qty.toString(),signer,5000,{...policy,routeMode:'managed-metis'})}
   await finalized(sell.signature);const left=await held();if(left!==0n)throw Error('Residual USDC');
-  results.push({mode,state:'closed',buy:buy.signature,sell:sell.signature,units:qty.toString(),remaining:left.toString(),before,after:await conn.getBalance(signer.publicKey,'finalized')});
+  results.push({mode,state:exitMode===mode?'closed':'closed-via-fallback',exitMode,buy:buy.signature,sell:sell.signature,units:qty.toString(),remaining:left.toString(),before,after:await conn.getBalance(signer.publicKey,'finalized')});
  }catch(e){
   results.push({mode,state:prepared||buy?'unresolved':'unsigned-refusal',error:String(e.message).slice(0,250)});
   if(prepared||buy){console.error('PULSE_MANAGED='+JSON.stringify({results,gross:gross.toString()}));throw e}
