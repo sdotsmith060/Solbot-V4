@@ -9,7 +9,7 @@ const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');let bytes;tr
 const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
 if(signer.publicKey.toBase58()!==owner)throw Error('Signer mismatch');
 const ex=new SwapExecutor(process.env.RPC_URL,process.env.JUPITER_API_KEY||''),conn=ex.conn;
-const delay=ms=>new Promise(r=>setTimeout(r,ms));let gross=47000000n,packets=0;const results=[];
+const delay=ms=>new Promise(r=>setTimeout(r,ms));let gross=49000000n,packets=0;const results=[];
 const send=conn.sendRawTransaction.bind(conn);
 conn.sendRawTransaction=async(p,o)=>{
  const tx=VersionedTransaction.deserialize(Buffer.from(p));if(tx.message.staticAccountKeys[0].toBase58()!==owner||++packets>12)throw Error('Invalid payer or packet limit');
@@ -35,10 +35,15 @@ for(const dex of ['Orca V2','Raydium CLMM','Meteora']){
   buy=await ex.jupiterSwap(WSOL,mint,'100000',signer,1500,policy);
   const b=await settle(buy.signature,prepared.lastValidBlockHeight);if(b!=='finalized'){results.push({dex,state:'buy-'+b});continue}
   opened=true;const qty=await ex.balance(mint,owner);if(qty<=0n)throw Error('Buy inventory unresolved');
-  prepared=null;let sell=await ex.jupiterSwap(mint,WSOL,qty.toString(),signer,5000,policy);
-  let state=await settle(sell.signature,prepared.lastValidBlockHeight);
+  prepared=null;let sell=null,state;
+  try{sell=await ex.jupiterSwap(mint,WSOL,qty.toString(),signer,5000,policy);
+   state=await settle(sell.signature,prepared.lastValidBlockHeight);
+  }catch(e){
+   if(prepared)throw e;
+   state='unsigned-refusal';
+  }
   if(state!=='finalized'){
-   console.log('PULSE_EXIT_FALLBACK='+JSON.stringify({dex,signature:sell.signature,state}));
+   console.log('PULSE_EXIT_FALLBACK='+JSON.stringify({dex,signature:sell?.signature,state}));
    prepared=null;sell=await ex.jupiterSwap(mint,WSOL,qty.toString(),signer,5000,{...policy,routeMode:'managed-metis',dexes:undefined});
    if(await settle(sell.signature,prepared.lastValidBlockHeight)!=='finalized')throw Error('Fallback exit unresolved');
    results.push({dex,state:'closed-via-fallback',buy:buy.signature,sell:sell.signature});opened=false;continue
