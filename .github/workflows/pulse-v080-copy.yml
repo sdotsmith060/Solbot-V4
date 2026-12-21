@@ -1,0 +1,52 @@
+name: Pulse v0.8 live copy watcher funded acceptance
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-sniper-v080-copy-authorization.txt']
+permissions:
+  contents: read
+concurrency:
+  group: pulse-sniper-one-wallet-funded-acceptance
+  cancel-in-progress: false
+jobs:
+  live-copy:
+    if: github.event.head_commit.message == 'PULSE_ONE_LIVE_COPY_003_SOL_CAP'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      PULSE_COPY_AUTHORIZATION: ONE_LIVE_COPY_003_SOL_CAP
+      PULSE_COPY_EXPECTED_SOURCE_BALANCE: 118262954
+      PULSE_COPY_19014077_LAMPORTS: 19014077
+      PULSE_DATA_DIR: /tmp/pulse-live-copy-state
+      PULSE_EVIDENCE_DIR: /tmp/pulse-live-copy-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore exact source
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo '75dc5090034b9122a192822cb35ff226a9d8e5390ea08915d9e36a85a4554a8d  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+      - name: Install exact dependencies
+        working-directory: /tmp/pulse
+        run: npm ci --no-audit --no-fund
+      - name: Observe one source buy and sell through live follower
+        working-directory: /tmp/pulse
+        run: node scripts/live-copy-acceptance.mjs
+      - name: Preserve receipt-only result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-sniper-live-copy-${{ github.run_id }}
+          path: /tmp/pulse-live-copy-evidence/
+          retention-days: 30
+          if-no-files-found: ignore
