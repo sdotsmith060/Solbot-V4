@@ -44,7 +44,7 @@ jobs:
               const tables=await Promise.all(tx.message.addressTableLookups.map(async l=>(await conn.getAddressLookupTable(l.accountKey)).value));
               const keys=tx.message.getAccountKeys({addressLookupTableAccounts:tables});
               const ix=tx.message.compiledInstructions.map(i=>({program:keys.get(i.programIdIndex).toBase58(),tag:Buffer.from(i.data).subarray(0,12).toString('hex'),accounts:Array.from(i.accountKeyIndexes,k=>keys.get(k).toBase58())}));
-              console.log('PULSE_DIAG='+JSON.stringify({route,buy,router:j.router,fees:{signature:j.signatureFeeLamports,payer:j.signatureFeePayer,priority:j.prioritizationFeeLamports,priorityPayer:j.prioritizationFeePayer,rent:j.rentFeeLamports,rentPayer:j.rentFeePayer},signers:tx.message.header.numRequiredSignatures,ix}));
+              console.log('PULSE_DIAG='+JSON.stringify({route,buy,router:j.router,fees:{signature:j.signatureFeeLamports,payer:j.signatureFeePayer,priority:j.prioritizationFeeLamports,priorityPayer:j.prioritizationFeePayer,rent:j.rentFeeLamports,rentPayer:j.rentFeePayer},signers:tx.message.header.numRequiredSignatures,signerKeys:tx.message.staticAccountKeys.slice(0,tx.message.header.numRequiredSignatures).map(k=>k.toBase58()),signaturePresent:tx.signatures.map(s=>s.some(x=>x!==0)),ix}));
             }catch(e){console.log('PULSE_DIAG='+JSON.stringify({route,buy,error:e.message}))}
           }}
           JS
