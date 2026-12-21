@@ -1,4 +1,4 @@
 ONE_FRESH_MIGRATION_003_SOL_CAP
-Combined finalized gross through copy: 23451152 lamports. Source finalized balance: 117367118 lamports.
-One 0.001 SOL buy and exact exit only; two packets maximum; signed simulation and gross budget guard.
-Prior six-minute migration watch 50775767558 submitted no transactions. This is a bounded longer feed observation.
+Prior watch 50832318868 observed migration 2Q8mgLxX5tBmSdLsZCoUJbjo99XwA3AtXYdH6QzxJcmy1vba4KsdGTj5E4tMvmxoUXXPhZAnoVb9WXUeiKEjhkTV but rejected before signing; zero outflow.
+Unsigned mayhem V2 build and simulation passed 50833511391. Price impact 11.3% on that pool, so the funded runner uses a 5% ceiling.
+Combined prior gross 23451152 lamports, source balance 117367118. One 0.001 SOL entry and exact exit, maximum two signed packets under 30000000 combined gross.
