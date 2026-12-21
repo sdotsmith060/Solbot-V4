@@ -2,3 +2,4 @@ Combined cap 120000000 lamports including previous tests. Buy maximum 100000 lam
 Second pass after finalized Metis exit; combined cap unchanged.
 USDC recovery finalized, retry remaining routes.
 Corrected router validation. Legacy positions reconciled.
+DFlow account validation retest.
