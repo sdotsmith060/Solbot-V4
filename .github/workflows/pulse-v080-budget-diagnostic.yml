@@ -1,0 +1,47 @@
+name: Pulse combined wallet gross outflow read-only audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-v080-budget-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Reconcile all source and follower signatures since the pilot funding
+        run: |
+          node --input-type=module <<'JS'
+          const url=process.env.RPC_URL;
+          const source='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const follower='8ubgLCrpnAWEkkXCq83uw5syJdNBctxweqxN9Q2EhTap';
+          const funding='55MnD8gja7bBQXXuDyA2h4rA44TcWWtM4mFcZJ7PQApjTnScvNMmMzg4kdi5PGaqpJv1A4aD4Kv4JAvDjW9ja6hv';
+          async function rpc(method,params){const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+            if(!r.ok)throw Error('RPC HTTP '+r.status);const b=await r.json();if(b.error)throw Error('RPC '+method+': '+b.error.message);return b.result}
+          const [sourceRows,followerRows]=await Promise.all([source,follower].map(k=>rpc('getSignaturesForAddress',[k,{limit:1000,commitment:'finalized'}])));
+          const fundingRow=sourceRows.find(x=>x.signature===funding);if(!fundingRow)throw Error('Funding signature beyond bounded audit');
+          const signatures=[...new Set([...sourceRows,...followerRows].filter(x=>x.slot>=fundingRow.slot).map(x=>x.signature))];
+          if(signatures.length>100)throw Error('More than 100 signatures; audit needs paging before any spend');
+          let gross=0n;const rows=[];
+          for(const signature of signatures){const tx=await rpc('getTransaction',[signature,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:1}]);
+            if(!tx||tx.meta?.err)throw Error('Missing or failed receipt '+signature);
+            const keys=[...tx.transaction.message.accountKeys,...(tx.meta.loadedAddresses?.writable||[]),...(tx.meta.loadedAddresses?.readonly||[])];
+            let out=0n;const owners=[];
+            for(const owner of [source,follower]){const i=keys.indexOf(owner);if(i<0)continue;
+              const before=BigInt(tx.meta.preBalances[i]),after=BigInt(tx.meta.postBalances[i]),debit=before>after?before-after:0n;
+              const fee=i===0&&debit===0n?BigInt(tx.meta.fee||0):0n;out+=debit+fee;
+              owners.push({owner:owner===source?'source':'follower',debitLamports:debit.toString(),positiveBalanceFeeLamports:fee.toString()})}
+            gross+=out;rows.push({signature,slot:tx.slot,outLamports:out.toString(),owners})
+          }
+          console.log('PULSE_BUDGET_AUDIT='+JSON.stringify({fundingSlot:fundingRow.slot,transactions:rows.length,grossLamports:gross.toString(),remainingUnder30mLamports:(30000000n-gross).toString(),rows}));
+          JS
