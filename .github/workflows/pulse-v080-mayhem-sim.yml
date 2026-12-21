@@ -1,0 +1,48 @@
+name: Pulse mayhem PumpSwap unsigned build and simulation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-v080-mayhem-sim.yml']
+permissions:
+  contents: read
+jobs:
+  unsigned:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore exact current source
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo 'e1f1dd81ad8842b0c8379dc9e49df7481a48b4608a8c4d043fe8d1444ba57195  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cd /tmp/pulse
+          npm ci --no-audit --no-fund
+      - name: Build and authorize mayhem swap without signing or sending
+        working-directory: /tmp/pulse
+        run: |
+          node --input-type=module <<'JS'
+          import {Connection} from '@solana/web3.js';
+          import {buildPumpOrder} from './src/pump-route.mjs';
+          import {authorizeSwap} from './src/authorize.mjs';
+          import {WSOL} from './src/config.mjs';
+          import {canonicalPumpPool} from './src/detectors.mjs';
+          const owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const mint='DZjGNdZYc1Mm7wHsjR8cDgoA72Ues41D1bFAAQfPpump';
+          const pool=canonicalPumpPool(mint).pool,conn=new Connection(process.env.RPC_URL,'confirmed');
+          const order=await buildPumpOrder(conn,{inputMint:WSOL,outputMint:mint,amount:'1000000',owner,slippageBps:2000,pool},50000);
+          const proof=await authorizeSwap(conn,order,{owner,inputMint:WSOL,outputMint:mint,amount:'1000000',slippageBps:2000,
+            maxOverheadLamports:'3000000',directPool:pool,directKind:'pump'});
+          console.log('PULSE_MAYHEM_UNSIGNED='+JSON.stringify({pool,mint,priceImpact:order.priceImpact,minOut:proof.minOut,
+            simulatedTokenDelta:proof.tokenDelta,transactionsSigned:0,transactionsBroadcast:0}));
+          JS
