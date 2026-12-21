@@ -1,0 +1,44 @@
+name: Pulse copy four receipts and holdings read-only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-v080-copy-reconcile.yml']
+permissions:
+  contents: read
+jobs:
+  receipts:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read finalized signatures and token holdings without a signer
+        run: |
+          node --input-type=module <<'JS'
+          const rpcUrl=process.env.RPC_URL;
+          const source='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const follower='8ubgLCrpnAWEkkXCq83uw5syJdNBctxweqxN9Q2EhTap';
+          const mint='2Qy95bnh9fSfLLpdA7bF9yjL2LWoMYzJWz8LSbiLpump';
+          const signatures=['58pbMRrYKA2YBvV9zapGUjJxEFmnKtqJznCic6chFmCbWBUWaGXhzW3hW6RgQJ2irLXpXkkmXoULSXCNqWdNWVLj',
+            '2tw9cy7HS4hE1BH1WQi49he6yfzpcEYGRcBf9pajZHDATgyZtyhBoT6V8oMHQKY9FSpqgs5Mjuh5TttpH2Bz25vy',
+            '2gA3jS3pg5ZEQTBTe7t9EFTe1w4V8FpBBESVX2KacXNDKKJ3P4CnAQAJ2bLU8NMzjogJb1p6xTvqeL1DjiBiwo5g',
+            'MJw3ahNmRUM6G88tXoDB5ttB4wwuzEhdVD6urG3QVJQae17VzAwGKZGvrtGYtgcdfCZRAn1uXbeN3vChkPf9qUE'];
+          async function rpc(method,params){const r=await fetch(rpcUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});if(!r.ok)throw Error('RPC HTTP '+r.status);const b=await r.json();if(b.error)throw Error(method+': '+b.error.message);return b.result}
+          const statuses=await rpc('getSignatureStatuses',[signatures,{searchTransactionHistory:true}]);
+          const receipts=[];
+          for(const signature of signatures){const tx=await rpc('getTransaction',[signature,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:1}]);
+            if(!tx){receipts.push({signature,receipt:null});continue}
+            const keys=[...tx.transaction.message.accountKeys,...(tx.meta.loadedAddresses?.writable||[]),...(tx.meta.loadedAddresses?.readonly||[])];
+            const wallet=keys[0];const sum=rows=>(rows||[]).filter(x=>x.owner===wallet&&x.mint===mint).reduce((n,x)=>n+BigInt(x.uiTokenAmount.amount),0n);
+            receipts.push({signature,slot:tx.slot,err:tx.meta.err,fee:tx.meta.fee,payer:wallet,solDeltaLamports:tx.meta.postBalances[0]-tx.meta.preBalances[0],tokenDelta:(sum(tx.meta.postTokenBalances)-sum(tx.meta.preTokenBalances)).toString()})}
+          const accounts=[];for(const owner of [source,follower]){const [bal,tokens]=await Promise.all([rpc('getBalance',[owner,{commitment:'finalized'}]),rpc('getTokenAccountsByOwner',[owner,{mint},{encoding:'jsonParsed',commitment:'finalized'}])]);accounts.push({owner,balanceLamports:bal.value,tokenUnits:tokens.value.reduce((n,x)=>n+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n).toString()})}
+          console.log('PULSE_COPY_CHAIN_RECONCILIATION='+JSON.stringify({statuses:statuses.value,receipts,accounts,transactionsBroadcast:0}));
+          if(statuses.value.some(s=>s?.confirmationStatus!=='finalized'||s.err)||receipts.some(r=>r.receipt===null||r.err)||accounts.some(a=>a.tokenUnits!=='0'))process.exitCode=1;
+          JS
