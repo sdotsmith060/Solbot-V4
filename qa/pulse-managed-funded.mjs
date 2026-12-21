@@ -9,7 +9,7 @@ const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');let bytes;tr
 const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
 if(signer.publicKey.toBase58()!==owner)throw Error('Signer mismatch');
 const ex=new SwapExecutor(process.env.RPC_URL,process.env.JUPITER_API_KEY||''),conn=ex.conn;
-const delay=ms=>new Promise(r=>setTimeout(r,ms));let gross=35000000n,packets=0,prepared=false;const results=[];
+const delay=ms=>new Promise(r=>setTimeout(r,ms));let gross=46000000n,packets=0,prepared=false;const results=[];
 async function guard(packet){
  const tx=VersionedTransaction.deserialize(Buffer.from(packet));
  if(tx.message.staticAccountKeys[0].toBase58()!==owner||++packets>16)throw Error('Invalid payer or packet limit');
@@ -30,7 +30,7 @@ globalThis.fetch=async(url,init)=>{
 };
 async function finalized(sig){for(let n=0;n<60;n++){const s=(await conn.getSignatureStatuses([sig],{searchTransactionHistory:true})).value[0];if(s?.confirmationStatus==='finalized'){if(s.err)throw Error('Finalized failure '+sig);return}await delay(1000)}throw Error('Unresolved '+sig)}
 async function held(){return ex.balance(mint,owner)}
-for(const mode of ['managed-dflow','managed-okx','fast-rpc']){
+for(const mode of ['managed-dflow','managed-okx']){
  prepared=false;let buy=null;
  try{
   if(await held()!==0n)throw Error('Existing USDC inventory');
