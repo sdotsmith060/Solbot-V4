@@ -21,7 +21,7 @@ const routes={curve:[PUMP,buildPumpCurveOrder],cpmm:[CPMM,buildRaydiumOrder],
 const selected=process.env.ROUTE_KIND?[process.env.ROUTE_KIND]:Object.keys(routes);
 for(const kind of selected){
   if(!routes[kind])throw Error('Unknown route kind');
-  const [program,builder]=routes[kind],result={kind,seen:0,candidates:0,refusals:{},ready:null,broadcasts:0};
+  const [program,builder]=routes[kind],result={kind,seen:0,candidates:0,refusals:{},candidateDetails:[],ready:null,broadcasts:0};
   const mark=e=>{const key=String(e.message||e).replace(/https?:\/\/\S+/g,'[URL hidden]').slice(0,110);result.refusals[key]=(result.refusals[key]||0)+1};
   try{
     const signatures=await conn.getSignaturesForAddress(new PublicKey(program),{limit:60},'confirmed');
@@ -36,6 +36,7 @@ for(const kind of selected){
         const signal=classifyWalletSwap(tx,source,tx.blockTime*1000+1000,120000);
         if(!signal||signal.nativeVenue!==kind||!signal.mint||kind!=='curve'&&!signal.pool)continue;
         const id=signal.mint+':'+(signal.pool||'');if(used.has(id))continue;used.add(id);result.candidates++;
+        result.candidateDetails.push({mint:signal.mint,pool:signal.pool,signature:signal.signature,source:signal.source});
         const p={inputMint:WSOL,outputMint:signal.mint,amount:'1000000',owner,slippageBps:2500,pool:signal.pool||undefined};
         const order=await builder(conn,p,50000);
         const a=await authorizeSwap(conn,order,{...p,directPool:order.pool,directKind:kind,
