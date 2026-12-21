@@ -9,7 +9,7 @@ const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Key
 const owner=signer.publicKey.toBase58();
 if(owner!=='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs')throw Error('Signer mismatch');
 const c=new Connection(process.env.RPC_URL,'confirmed');
-const {SniperEngine}=await import('./src/engine.mjs');
+const {SniperEngine}=await import('../src/engine.mjs');
 const wallet={exists:()=>true,unlocked:true,publicKey:owner,signer};
 const engine=new SniperEngine(wallet,{rpcUrl:process.env.RPC_URL,apiKey:process.env.JUPITER_API_KEY||''});
 const log=(k,v)=>console.log(k+'='+JSON.stringify(v)),sleep=n=>new Promise(r=>setTimeout(r,n));
