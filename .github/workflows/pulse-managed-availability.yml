@@ -1,0 +1,32 @@
+name: Pulse managed route availability
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pulse-managed-availability.yml']
+permissions:
+  contents: read
+jobs:
+  scan:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Request unsigned quotes only
+        run: |
+          node --input-type=module <<'JS'
+          const wsol='So11111111111111111111111111111111111111112',usdc='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',owner='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
+          const routers=['metis','dflow','okx','jupiterz'];
+          for(const route of [...routers,'build']){
+            const u=new URL('https://api.jup.ag/swap/v2/'+(route==='build'?'build':'order'));
+            for(const [k,v] of Object.entries({inputMint:wsol,outputMint:usdc,amount:'100000',taker:owner,slippageBps:'1500'}))u.searchParams.set(k,v);
+            if(route!=='build')u.searchParams.set('excludeRouters',routers.filter(x=>x!==route).join(','));
+            try{const r=await fetch(u,{headers:process.env.JUPITER_API_KEY?{'x-api-key':process.env.JUPITER_API_KEY}:{},signal:AbortSignal.timeout(12000)});
+              const j=await r.json();console.log('PULSE_MANAGED_SCAN='+JSON.stringify({route,http:r.status,keyConfigured:!!process.env.JUPITER_API_KEY,router:j.router??null,transaction:!!j.transaction,requestId:!!j.requestId,output:j.outAmount??null,error:j.errorCode??j.error??null}));
+            }catch(e){console.log('PULSE_MANAGED_SCAN='+JSON.stringify({route,error:e.message}))}
+          }
+          JS
