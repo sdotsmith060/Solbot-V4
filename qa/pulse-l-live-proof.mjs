@@ -37,7 +37,7 @@ engine.onSignal=async s=>{
  busy=true;signal={...s,receivedAt:Date.now()};trace=[{stage:'detected',at:Date.now(),sourceSlot:s.slot,sourceSignature:s.signature}];
  try{await on(s)}finally{busy=false}
 };
-engine.configure({mode:'migration',venue:'pump',paper:false,feedSource:'network',autoBuy:true,autoSell:false,routeMode:'direct-pump',submissionMode:'rpc',buySol:.001,maxSessionSol:.02,maxPurchases:1,maxOpenPositions:1,maxOverheadSol:.003,priorityFeeSol:.00005,slippageBps:2000,sellSlippageBps:2500,maxPriceImpactPercent:5,maxSignalAgeSeconds:30});
+engine.configure({mode:'migration',venue:'pump',paper:false,feedSource:'network',autoBuy:true,autoSell:false,routeMode:'direct-pump',submissionMode:'rpc',buySol:.001,maxSessionSol:.02,maxPurchases:1,maxOpenPositions:1,maxOverheadSol:.003,priorityFeeSol:.00005,slippageBps:3000,sellSlippageBps:3000,maxPriceImpactPercent:5,maxSignalAgeSeconds:30});
 const deadline=Date.now()+300000;
 try{
  await engine.start();
