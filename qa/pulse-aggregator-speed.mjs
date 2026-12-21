@@ -12,7 +12,7 @@ for(const [label,program] of targets){
   const sigs=await c.getSignaturesForAddress(new PublicKey(program),{limit:20},'confirmed'),mints=new Set();
   for(const s of sigs){
    if(s.err||result.quotes.length>=2||mints.size>=4)continue;
-   await delay(200);
+   await delay(500);
    try{
     const tx=await fetchRawReceipt(rpc,s.signature);if(!tx?.meta||tx.meta.err)continue;
     const rows=[...(tx.meta.preTokenBalances||[]),...(tx.meta.postTokenBalances||[])];
@@ -20,7 +20,7 @@ for(const [label,program] of targets){
      if(mints.has(mint)||mints.size>=4)continue;mints.add(mint);
      const u=new URL('https://api.jup.ag/swap/v2/build');
      for(const [k,v] of Object.entries({inputMint:WSOL,outputMint:mint,amount:'100000',taker:owner,slippageBps:'1500',transactionVersion:'0',mode:'fast',dexes:label}))u.searchParams.set(k,v);
-     const t=now(),r=await fetch(u,{signal:AbortSignal.timeout(12000)}),b=await r.json();
+     await delay(1600);const t=now(),r=await fetch(u,{signal:AbortSignal.timeout(12000)}),b=await r.json();
      if(!r.ok||!b.routePlan?.length||b.routePlan.some(x=>x.swapInfo?.label!==label)||!b.swapInstruction)throw Error('No exact build '+r.status+' '+String(b.errorCode||b.error||''));
      result.quotes.push({mint,ms:+(now()-t).toFixed(1),out:b.outAmount,route:label});
     }
