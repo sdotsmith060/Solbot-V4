@@ -1,0 +1,50 @@
+name: Pulse v0.8 exact open-position recovery exit
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-sniper-v080-recovery-authorization.txt']
+permissions:
+  contents: read
+concurrency:
+  group: pulse-sniper-one-wallet-funded-acceptance
+  cancel-in-progress: false
+jobs:
+  recover-exact-position:
+    if: github.event.head_commit.message == 'PULSE_RECOVER_EXACT_OPEN_POSITION_003_SOL_CAP'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      PULSE_RECOVERY_AUTHORIZATION: EXACT_OPEN_POSITION_003_SOL_CAP
+      PULSE_DATA_DIR: /tmp/pulse-exact-recovery-state
+      PULSE_EVIDENCE_DIR: /tmp/pulse-exact-recovery-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore exact repaired source
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo '739a3d89351733a81cc2060d799fa7f545b40f8f5c591478129165622f64ab31  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+      - name: Install exact dependencies
+        working-directory: /tmp/pulse
+        run: npm ci --no-audit --no-fund
+      - name: Reconcile original buy and make one bounded recovery exit
+        working-directory: /tmp/pulse
+        run: node scripts/recover-open-position.mjs
+      - name: Preserve receipt-only result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-sniper-exact-recovery-${{ github.run_id }}
+          path: /tmp/pulse-exact-recovery-evidence/
+          retention-days: 30
+          if-no-files-found: ignore
