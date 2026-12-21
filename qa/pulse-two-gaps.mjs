@@ -50,6 +50,7 @@ async function roundtrip(label,mint,mode,pool,buyMode=mode,amount='100000'){
  try{sell=await ex.jupiterSwap(mint,WSOL,String(qty),signer,5000,policy)}
  catch(e){
   if(prepared)throw e;
+  log('TARGET_EXIT_REFUSAL',{label,error:String(e.message).slice(0,240)});
   exitMode='managed-metis';sell=await ex.jupiterSwap(mint,WSOL,String(qty),signer,5000,{...policy,routeMode:exitMode});
  }
  await settle(sell.signature,prepared?.lastValidBlockHeight);
@@ -75,15 +76,17 @@ if(task==='rfq'){
  else log('TARGET_NO_TRADE',{reason:'No two-sided JupiterZ quote'});
 
 }else if(task==='migration'){
- const seen=new Set(),deadline=Date.now()+420000;let found=false;
+ const seen=new Set(),deadline=Date.now()+420000;let found=false,receipts=0,readErrors=0,reported=0;
  while(Date.now()<deadline&&!found){
   const sigs=await c.getSignaturesForAddress(new PublicKey(LAUNCHLAB),{limit:100},'confirmed');
   for(const h of sigs){
    if(h.err||seen.has(h.signature))continue;seen.add(h.signature);
    if(!h.blockTime||Date.now()/1000-h.blockTime>120)continue;
    await sleep(250);
-   let tx;try{tx=await fetchRawReceipt(process.env.RPC_URL,h.signature)}catch{continue}
+   let tx;try{tx=await fetchRawReceipt(process.env.RPC_URL,h.signature)}catch{readErrors++;continue}
    if(!tx?.meta||tx.meta.err)continue;
+   receipts++;
+   if(tx.meta.logMessages?.some(x=>/Instruction: MigrateToCpswap/i.test(x))){reported++;log('TARGET_MIGRATION_RECEIPT',{signature:h.signature,signals:extractSignals(tx),logs:tx.meta.logMessages.filter(x=>/MigrateToCpswap|InitializeWithPermission/i.test(x))})}
    for(const s of extractSignals(tx).filter(s=>s.kind==='migration'&&s.venue==='launchlab'&&s.solOnly)){
     log('TARGET_MIGRATION',s);
     try{
@@ -96,7 +99,7 @@ if(task==='rfq'){
   }
   await sleep(5000);
  }
- if(!found)log('TARGET_NO_TRADE',{reason:'No fresh verified LaunchLab to CPMM migration in observation window',scanned:seen.size});
+ if(!found)log('TARGET_NO_TRADE',{reason:'No fresh verified LaunchLab to CPMM migration in observation window',scanned:seen.size,receipts,readErrors,reported});
 }else throw Error('Unknown target');
 const inventory=[];
 const {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID}=await import('@solana/spl-token');
