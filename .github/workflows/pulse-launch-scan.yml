@@ -29,3 +29,5 @@ jobs:
           cd /tmp/pulse
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/pulse-launch-scan.mjs
+
+# Recheck migration detector against confirmed receipts.
