@@ -87,9 +87,18 @@ export function inspectInstructions(tx,keys,{owner,inputMint,outputMint,tokenPro
       routes++;continue;
     }
     if(!directPool&&router==='jupiterz'&&p===RFQ_PROGRAM){
-      if(d.length<24||d.subarray(0,8).toString('hex')!=='a860b7a35c0a28a0'||d.readBigUInt64LE(8)!==raw(amount)||
-        a[0]!==owner||a[1]!==rfqPayer||a[2]!==RFQ_PROGRAM||![token,WSOL,mint].every(x=>a.includes(x)))
-        throw Error('Unsupported sponsored RFQ instruction '+JSON.stringify({tag:d.subarray(0,8).toString('hex'),length:d.length,amountMatches:d.length>=16&&d.readBigUInt64LE(8)===raw(amount),accounts:a.map(x=>x===owner?'owner':x===rfqPayer?'payer':x===RFQ_PROGRAM?'program':x===token?'tokenATA':x===wsol?'wsolATA':x===mint?'mint':x===WSOL?'wsolMint':'other')}));
+      // Jupiter Order Engine fill uses positional mint and token accounts.
+      // The program address represents an omitted optional native-SOL account.
+      const inputAta=inputMint===WSOL?wsol:token,outputAta=outputMint===WSOL?wsol:token;
+      const inputProgram=inputMint===WSOL?TOKEN:tokenProgram,outputProgram=outputMint===WSOL?TOKEN:tokenProgram;
+      const inputAccount=a[2]===inputAta||inputMint===WSOL&&a[2]===RFQ_PROGRAM;
+      const outputAccount=a[4]===outputAta||outputMint===WSOL&&a[4]===RFQ_PROGRAM;
+      if(![32,37].includes(d.length)||d.subarray(0,8).toString('hex')!=='a860b7a35c0a28a0'||
+        d.readBigUInt64LE(8)!==raw(amount)||d.readBigUInt64LE(16)<raw(minOut)||
+        d.readBigInt64LE(24)<=BigInt(Math.floor(Date.now()/1000))||
+        a.length<11||a[0]!==owner||a[1]!==rfqPayer||!inputAccount||!outputAccount||
+        a[6]!==inputMint||a[7]!==inputProgram||a[8]!==outputMint||a[9]!==outputProgram||a[10]!==SYSTEM)
+        throw Error('Unsupported sponsored RFQ fill layout');
       routes++;continue;
     }
     if(!directPool&&router!=='metis'&&p===ROUTER_PROGRAMS[router]){
