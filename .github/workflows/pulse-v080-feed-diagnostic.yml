@@ -19,13 +19,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Restore source for receipt classification
+        run: |
+          set -euo pipefail
+          base64 -d qa/pulse-sniper-v0.8.0-source.zip.b64 > /tmp/pulse.zip
+          echo '35a253225a5e960264d5bf5d4f800deb2074f97d3d2e351c266f44563ea91a4d  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
       - name: Confirm WebSocket subscription and actual notifications
+        working-directory: /tmp/pulse
         run: |
           node --input-type=module <<'JS'
+          import {fetchRawReceipt} from './src/rpc-receipt.mjs';
+          import {extractSignals} from './src/detectors.mjs';
           const endpoint=process.env.RPC_URL;if(!endpoint)throw Error('RPC secret missing');
           const wsUrl=endpoint.replace(/^http:/,'ws:').replace(/^https:/,'wss:');
           const ws=new WebSocket(wsUrl),program='pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA';
           let ack=null,notifications=0,creates=0,first=null,error=null;
+          const candidates=[];
           const done=new Promise((resolve,reject)=>{
             const timer=setTimeout(()=>resolve('timeout'),30000);
             ws.addEventListener('open',()=>ws.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'logsSubscribe',params:[{mentions:[program]},{commitment:'confirmed'}]})));
@@ -34,12 +47,17 @@ jobs:
               if(m.id===1){ack=m.result??null;if(m.error)error=JSON.stringify(m.error);}
               if(m.method==='logsNotification'){
                 notifications++;if(first===null)first=m.params?.result?.value?.signature??null;
-                if(m.params?.result?.value?.logs?.some(s=>/Instruction: (Create|Migrate)/.test(s)))creates++;
+                if(m.params?.result?.value?.logs?.some(s=>/Instruction: (Create|Migrate)/.test(s))){creates++;candidates.push(m.params.result.value.signature)}
               }
             }catch(e){error=String(e.message)}});
             ws.addEventListener('error',()=>{error='websocket error';clearTimeout(timer);reject(Error(error))});
           });
           try{await done}finally{ws.close()}
-          console.log('PULSE_FEED_DIAGNOSTIC='+JSON.stringify({subscriptionAcknowledged:Number.isInteger(ack),notifications,createOrMigrateLogs:creates,firstSignature:first,error}));
+          const samples=[];
+          for(const signature of [...new Set(candidates)].slice(0,25)){
+            try{const tx=await fetchRawReceipt(endpoint,signature);samples.push({signature,slot:tx?.slot,signals:extractSignals(tx).map(s=>({kind:s.kind,venue:s.venue,mint:s.mint,pool:s.pool??null}))})}
+            catch(e){samples.push({signature,error:String(e.message).slice(0,100)})}
+          }
+          console.log('PULSE_FEED_DIAGNOSTIC='+JSON.stringify({subscriptionAcknowledged:Number.isInteger(ack),notifications,createOrMigrateLogs:creates,firstSignature:first,error,samples}));
           if(!Number.isInteger(ack)||notifications===0)process.exitCode=1;
           JS
