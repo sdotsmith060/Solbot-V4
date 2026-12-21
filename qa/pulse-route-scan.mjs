@@ -18,7 +18,7 @@ const routes={curve:[PUMP,buildPumpCurveOrder],cpmm:[CPMM,buildRaydiumOrder],
   dbc:[DBC,(c,p,f)=>buildMeteoraOrder(c,'dbc',p,f)],
   damm2:[DAMM2,(c,p,f)=>buildMeteoraOrder(c,'damm2',p,f)],
   ammv4:[AMMV4,buildAmmv4Order],dlmm:[DLMM,buildDlmmOrder]};
-const selected=process.env.ROUTE_KIND?[process.env.ROUTE_KIND]:Object.keys(routes);
+const selected=process.env.ROUTE_KIND?process.env.ROUTE_KIND.split(','):Object.keys(routes);
 for(const kind of selected){
   if(!routes[kind])throw Error('Unknown route kind');
   const [program,builder]=routes[kind],result={kind,seen:0,candidates:0,refusals:{},candidateDetails:[],ready:null,broadcasts:0};
