@@ -18,10 +18,10 @@ const j=await res.json();if(!res.ok||j.error)throw Error(method+'_RPC_FAIL_'+res
 }finally{clearTimeout(timer)}}
 (async()=>{const [bal,slot,last]=await Promise.all([
 rpc('getBalance',[pub,{commitment:'finalized'}]),rpc('getSlot',[{commitment:'confirmed'}]),
-rpc('getSignaturesForAddress',[pub,{limit:1,commitment:'finalized'}])
+rpc('getSignaturesForAddress',[pub,{limit:10,commitment:'finalized'}])
 ]);const result={wallet:pub,rpcProvider:'Helius',rpcWorking:true,
 balanceLamports:bal.value,balanceSol:bal.value/1e9,slot:slot,
-latestWalletSignature:last[0]?.signature||null,secretPresent:true,secretRevealed:false,
+latestWalletSignature:last[0]?.signature||null,recentFinalizedSignatures:last.map(x=>({signature:x.signature,slot:x.slot,blockTime:x.blockTime,err:x.err})),secretPresent:true,secretRevealed:false,
 transactionsBroadcast:0,readyForSmallCappedTest:bal.value>=65000000};
 console.log('RAYDIUM_EXISTING_WALLET_READONLY_PREFLIGHT='+JSON.stringify(result));
 if(process.env.GITHUB_STEP_SUMMARY){
