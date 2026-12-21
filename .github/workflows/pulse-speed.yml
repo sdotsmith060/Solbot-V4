@@ -1,0 +1,39 @@
+name: Pulse live speed acceptance
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-speed-authorization.txt']
+permissions:
+  contents: read
+concurrency:
+  group: pulse-sniper-one-wallet-funded-acceptance
+  cancel-in-progress: false
+jobs:
+  speed:
+    if: github.event.head_commit.message == 'AUTHORIZE_PULSE_SPEED_020'
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+      AUTH: PULSE_SPEED_020
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          set -euo pipefail
+          base64 -d qa/pulse-v081h-source.zip.b64 > /tmp/pulse.zip
+          echo 'da0b6d14c32af7a4f580ed50ee1854ff4b6c5567973cb5c273e1a6f6df321425  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cp qa/pulse-speed-acceptance.mjs /tmp/pulse/scripts/
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          node scripts/pulse-speed-acceptance.mjs
