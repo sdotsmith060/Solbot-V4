@@ -1,0 +1,1 @@
+Authorized two targeted mainnet proofs. Combined maximum 0.02 SOL conservative simulated outflow, 0.001 SOL buy per route.
