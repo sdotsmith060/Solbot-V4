@@ -5,7 +5,7 @@ if(process.env.AUTH!=='PULSE_SPEED_020')throw Error('Authorization required');
 process.env.SNIPER_LIVE_TRADING_ENABLED='true';
 const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');
 let bytes;try{bytes=Uint8Array.from(JSON.parse(raw.toString()))}catch{bytes=Uint8Array.from(raw)}
-const signer=bytes.length===64?Keypair.fromSecretKey(bytes):Keypair.fromSeed(bytes);raw.fill(0);bytes.fill(0);
+const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
 const owner=signer.publicKey.toBase58();
 if(owner!=='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs')throw Error('Wallet mismatch');
 const ex=new SwapExecutor(process.env.RPC_URL),mint='5rU7dA3R5vZJ2gvpBzJdBrAxfNNQYa9FvMELzqcupump',pool='6cX7JLENjpFAFUvBfzzFtMxrrqmjTEipvtmKvTRTurvD';
