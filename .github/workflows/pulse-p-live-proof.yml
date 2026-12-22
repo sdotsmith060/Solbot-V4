@@ -1,0 +1,35 @@
+name: Pulse warmed live proof
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-p-live-run.txt']
+permissions:
+  contents: read
+jobs:
+  live:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      SOLBOT_TEST_KEYPAIR_B64: ${{ secrets.SOLBOT_TEST_KEYPAIR_B64 }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+      AUTH: PULSE_SPEED_020
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          set -euo pipefail
+          test -n "$RPC_URL"
+          test -n "$SOLBOT_TEST_KEYPAIR_B64"
+          base64 -d qa/pulse-v081p-source.zip.b64 > /tmp/pulse.zip
+          echo '0f7668c7682965e4930e40906ea0f4d68e2b21cf558c7973e23cd304fc2018bd  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cp qa/pulse-l-live-proof.mjs /tmp/pulse/live-proof.mjs
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          node live-proof.mjs
