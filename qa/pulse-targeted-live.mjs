@@ -20,3 +20,5 @@ const sell=await ex.jupiterSwap(mint,WSOL,receipt.tokenDelta,signer,3000,policy)
 console.log('SELL='+JSON.stringify(sell));
 const exit=await ex.verify(sell.signature,mint,owner,'sell',receipt.tokenDelta,undefined,{minOut:sell.minOut,maxBuyOverheadLamports:'3000000'});
 console.log('EXIT_VERIFIED='+JSON.stringify(exit));
+
+process.exit(0);
