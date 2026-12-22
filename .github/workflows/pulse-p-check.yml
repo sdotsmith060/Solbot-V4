@@ -1,0 +1,25 @@
+name: Pulse warmed state checks
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-p-check.txt']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          set -euo pipefail
+          base64 -d qa/pulse-v081p-source.zip.b64 > /tmp/pulse.zip
+          echo '0f7668c7682965e4930e40906ea0f4d68e2b21cf558c7973e23cd304fc2018bd  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm test
