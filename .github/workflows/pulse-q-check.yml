@@ -1,0 +1,25 @@
+name: Pulse detector checks
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-q-check.txt']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          set -euo pipefail
+          base64 -d qa/pulse-v081q-source.zip.b64 > /tmp/pulse.zip
+          echo 'bc91c32f89ce20e0264634fcfd96de87e63492c6fd5322dbed598c0ac7885332  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm test
