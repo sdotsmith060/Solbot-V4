@@ -1,1 +1,1 @@
-Retry after local signature failure before submission.
+One capped v081s funded round trip.
