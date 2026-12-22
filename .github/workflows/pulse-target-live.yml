@@ -32,4 +32,9 @@ jobs:
           cd /tmp/pulse
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
-          node targeted-live.mjs
+          node targeted-live.mjs | tee /tmp/pulse-timing.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pulse-timing
+          path: /tmp/pulse-timing.log
