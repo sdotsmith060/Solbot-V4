@@ -24,8 +24,8 @@ jobs:
           set -euo pipefail
           test -n "$RPC_URL"
           test -n "$SOLBOT_TEST_KEYPAIR_B64"
-          base64 -d qa/pulse-v081r-source.zip.b64 > /tmp/pulse.zip
-          echo '142e68b7825bbdfbe29ab14d4fd70969f359f7d73490d19015eb9eb2f27c7e7d  /tmp/pulse.zip' | sha256sum -c -
+          base64 -d qa/pulse-v081s-source.zip.b64 > /tmp/pulse.zip
+          echo '9b3a87a54a2ca8c486cadb4df2fc0234ff85a2e9304dbbfd46bd14fa414643d3  /tmp/pulse.zip' | sha256sum -c -
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
           cp qa/pulse-targeted-live.mjs /tmp/pulse/targeted-live.mjs
