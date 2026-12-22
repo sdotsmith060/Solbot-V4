@@ -1,1 +1,1 @@
-Verify warmed live round trip.
+Check targeted live test wallet without spending.
