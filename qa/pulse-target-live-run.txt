@@ -1,1 +1,1 @@
-One targeted buy and exit; no migration timing claim.
+Retry after local signature failure before submission.
