@@ -1,1 +1,1 @@
-One capped v081s funded round trip.
+Rerun one funded round trip with persisted timing logs.
