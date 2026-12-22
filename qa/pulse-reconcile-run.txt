@@ -1,1 +1,1 @@
-Check targeted live test wallet without spending.
+Check v081s funded test wallet.
