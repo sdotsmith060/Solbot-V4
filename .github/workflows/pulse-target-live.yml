@@ -27,8 +27,15 @@ jobs:
           echo '1cc93a13dbe499b2b1400cba879b1295e81ad093389c069994603f8be793caba  /tmp/pulse.zip' | sha256sum -c -
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
-          cp qa/pulse-claude-recover.mjs /tmp/pulse/claude-live.mjs
-          sed -i "s/const fast=process.env.SNIPER_HOT_PATH==='live'\&\&inputMint===WSOL;/const fast=process.env.SNIPER_HOT_PATH==='live';/" /tmp/pulse/src/execution.mjs
+          cp qa/pulse-direct-roundtrips.mjs /tmp/pulse/claude-live.mjs
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/pulse/src/execution.mjs')
+          s=p.read_text()
+          old="const fast=process.env.SNIPER_HOT_PATH==='live'&&inputMint===WSOL;"
+          assert old in s
+          p.write_text(s.replace(old,"const fast=process.env.SNIPER_HOT_PATH==='live';"))
+          PY
           cd /tmp/pulse
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
