@@ -1,0 +1,29 @@
+name: Pulse detector comparison
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-detector-compare.txt']
+permissions:
+  contents: read
+jobs:
+  compare:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          set -euo pipefail
+          base64 -d qa/pulse-v081t-source.zip.b64 > /tmp/pulse.zip
+          echo '91251f607cac4867fb668594db4d96b31d62c0c3dcf0ba6aaed3bdc581870f8f  /tmp/pulse.zip' | sha256sum -c -
+          mkdir /tmp/pulse
+          unzip -q /tmp/pulse.zip -d /tmp/pulse
+          cp qa/compare-detector.mjs /tmp/pulse/scripts/
+          cd /tmp/pulse
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/compare-detector.mjs
