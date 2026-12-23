@@ -14,7 +14,8 @@ const receipt=await ex.verify('VR5iyNGdXU5p9j7o1tmrrmcwsNHWR7WtK8wjBfq7zGFGPvENF
 if(receipt.tokenDelta!=='23628009376267')throw Error('Unexpected receipt amount');
 const balances=await ex.conn.getParsedTokenAccountsByOwner(signer.publicKey,{mint:signer.publicKey.constructor===undefined?null:new (await import('@solana/web3.js')).PublicKey(mint)},'confirmed');
 const total=balances.value.reduce((n,x)=>n+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
-if(total!==BigInt(receipt.tokenDelta))throw Error('Unexpected token balance; reconcile manually');
+console.log('RECOVERY_BALANCE='+JSON.stringify({total:String(total),expected:receipt.tokenDelta,accounts:balances.value.length}));
+if(total<BigInt(receipt.tokenDelta))throw Error('Insufficient verified token balance; reconcile manually');
 const sell=await ex.jupiterSwap(mint,WSOL,receipt.tokenDelta,signer,3000,{routeMode:'direct-pump',pool,maxOverheadLamports:'5000000',priorityFeeLamports:'50000',submissionMode:'rpc'});
 console.log('RECOVERY_SELL='+JSON.stringify(sell));
 const exit=await ex.verify(sell.signature,mint,owner,'sell',receipt.tokenDelta,undefined,{minOut:sell.minOut,maxBuyOverheadLamports:'5000000'});
