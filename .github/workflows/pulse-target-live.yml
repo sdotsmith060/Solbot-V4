@@ -28,10 +28,15 @@ jobs:
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
           cp qa/pulse-direct-roundtrips.mjs /tmp/pulse/claude-live.mjs
+          cp qa/v081y-src-raydium-route.mjs /tmp/pulse/src/raydium-route.mjs
+          cp qa/v081y-src-execution.mjs /tmp/pulse/src/execution.mjs
+          cp qa/v081y-tests-native-route.test.mjs /tmp/pulse/tests/native-route.test.mjs
           python3 - <<'PY'
           from pathlib import Path
           p=Path('/tmp/pulse/src/execution.mjs')
           s=p.read_text()
+          q=Path('/tmp/pulse/claude-live.mjs')
+          q.write_text(q.read_text().replace('for(const r of routes){',"for(const r of routes.filter(r=>r.mode==='direct-raydium')){"))
           old="const fast=process.env.SNIPER_HOT_PATH==='live'&&inputMint===WSOL;"
           assert old in s
           p.write_text(s.replace(old,"const fast=process.env.SNIPER_HOT_PATH==='live';"))
