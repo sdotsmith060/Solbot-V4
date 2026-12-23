@@ -1,0 +1,21 @@
+import {Keypair} from '@solana/web3.js';
+import {SwapExecutor} from './src/execution.mjs';
+import {WSOL} from './src/config.mjs';
+if(process.env.AUTH!=='PULSE_SPEED_020')throw Error('Authorization required');
+process.env.SNIPER_LIVE_TRADING_ENABLED='true';
+process.env.SNIPER_HOT_PATH='live';
+const raw=Buffer.from(process.env.SOLBOT_TEST_KEYPAIR_B64,'base64');
+let bytes;try{bytes=Uint8Array.from(JSON.parse(raw.toString()))}catch{bytes=Uint8Array.from(raw)}
+const signer=bytes.length===64?Keypair.fromSecretKey(Uint8Array.from(bytes)):Keypair.fromSeed(Uint8Array.from(bytes));raw.fill(0);bytes.fill(0);
+const owner=signer.publicKey.toBase58();
+if(owner!=='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs')throw Error('Wallet mismatch');
+const ex=new SwapExecutor(process.env.RPC_URL),mint='5rU7dA3R5vZJ2gvpBzJdBrAxfNNQYa9FvMELzqcupump',pool='6cX7JLENjpFAFUvBfzzFtMxrrqmjTEipvtmKvTRTurvD';
+const receipt=await ex.verify('VR5iyNGdXU5p9j7o1tmrrmcwsNHWR7WtK8wjBfq7zGFGPvENFoctVbfTKAWmUJ4xWUccmvZgjSoSALHMiJA7FCy',mint,owner,'buy',undefined,'1000000',{maxBuyOverheadLamports:'3000000'});
+if(receipt.tokenDelta!=='23628009376267')throw Error('Unexpected receipt amount');
+const balances=await ex.conn.getParsedTokenAccountsByOwner(signer.publicKey,{mint:signer.publicKey.constructor===undefined?null:new (await import('@solana/web3.js')).PublicKey(mint)},'confirmed');
+const total=balances.value.reduce((n,x)=>n+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
+if(total!==BigInt(receipt.tokenDelta))throw Error('Unexpected token balance; reconcile manually');
+const sell=await ex.jupiterSwap(mint,WSOL,receipt.tokenDelta,signer,3000,{routeMode:'direct-pump',pool,maxOverheadLamports:'5000000',priorityFeeLamports:'50000',submissionMode:'rpc'});
+console.log('RECOVERY_SELL='+JSON.stringify(sell));
+const exit=await ex.verify(sell.signature,mint,owner,'sell',receipt.tokenDelta,undefined,{minOut:sell.minOut,maxBuyOverheadLamports:'5000000'});
+console.log('RECOVERY_VERIFIED='+JSON.stringify(exit));process.exit(0);
