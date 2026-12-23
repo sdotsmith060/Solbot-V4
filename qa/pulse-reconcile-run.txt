@@ -1,1 +1,1 @@
-Check v081s funded test wallet.
+Reconcile v081t sell confirmation timeout.
