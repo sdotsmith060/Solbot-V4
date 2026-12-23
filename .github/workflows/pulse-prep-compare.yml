@@ -1,0 +1,33 @@
+name: Pulse preparation comparison
+on:
+  push:
+    branches: [main]
+    paths: ['qa/pulse-prep-compare.txt']
+permissions:
+  contents: read
+jobs:
+  compare:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          set -euo pipefail
+          base64 -d qa/pulse-v081t-source.zip.b64 > /tmp/old.zip
+          base64 -d qa/pulse-v081u-source.zip.b64 > /tmp/new.zip
+          echo '95b0e2f180650c4e9458abb4c1580591dca950a04a23a7723983a5a8fae2657f  /tmp/new.zip' | sha256sum -c -
+          mkdir /tmp/old /tmp/new
+          unzip -q /tmp/old.zip -d /tmp/old
+          unzip -q /tmp/new.zip -d /tmp/new
+          cp /tmp/old/src/pump-state-cache.mjs /tmp/new/src/pump-state-cache-old.mjs
+          sed "s|'./pump-state-cache.mjs'|'./pump-state-cache-old.mjs'|" /tmp/old/src/pump-route.mjs > /tmp/new/src/pump-route-old.mjs
+          cp qa/compare-prep.mjs /tmp/new/scripts/
+          cd /tmp/new
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/compare-prep.mjs
