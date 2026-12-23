@@ -29,6 +29,8 @@ jobs:
           mkdir /tmp/pulse
           unzip -q /tmp/pulse.zip -d /tmp/pulse
           cp qa/pulse-targeted-live.mjs /tmp/pulse/targeted-live.mjs
+          cp qa/v081x-authorize.mjs /tmp/pulse/src/authorize.mjs
+          cp qa/v081x-execution.mjs /tmp/pulse/src/execution.mjs
           cd /tmp/pulse
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
