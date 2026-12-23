@@ -1,1 +1,1 @@
-Rerun one funded round trip with persisted timing logs.
+One capped v081t funded test with timing artifact.
