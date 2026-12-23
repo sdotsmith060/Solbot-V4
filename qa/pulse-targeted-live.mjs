@@ -1,5 +1,7 @@
 import {Keypair} from '@solana/web3.js';
 import {SwapExecutor} from './src/execution.mjs';
+import {warmPumpState} from './src/pump-route.mjs';
+import {startHashRefresh,stopHashRefresh} from './src/rpc-cache.mjs';
 import {WSOL} from './src/config.mjs';
 if(process.env.AUTH!=='PULSE_SPEED_020')throw Error('Authorization required');
 process.env.SNIPER_LIVE_TRADING_ENABLED='true';
@@ -11,6 +13,10 @@ if(owner!=='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs')throw Error('Wallet mi
 const ex=new SwapExecutor(process.env.RPC_URL),mint='5rU7dA3R5vZJ2gvpBzJdBrAxfNNQYa9FvMELzqcupump',pool='6cX7JLENjpFAFUvBfzzFtMxrrqmjTEipvtmKvTRTurvD';
 const policy={routeMode:'direct-pump',pool,maxOverheadLamports:'3000000',priorityFeeLamports:'50000',submissionMode:'rpc',maxPriceImpactPercent:5,
  onPrepared:m=>console.log('PREPARED='+JSON.stringify(m))};
+startHashRefresh(ex.conn);
+const warmStart=performance.now();
+await warmPumpState(ex.conn,mint,owner,pool);
+console.log('PREWARM_MS='+String(performance.now()-warmStart));
 const start=performance.now();
 const buy=await ex.jupiterSwap(WSOL,mint,'1000000',signer,3000,policy);
 console.log('BUY='+JSON.stringify(buy));
@@ -21,4 +27,5 @@ console.log('SELL='+JSON.stringify(sell));
 const exit=await ex.verify(sell.signature,mint,owner,'sell',receipt.tokenDelta,undefined,{minOut:sell.minOut,maxBuyOverheadLamports:'3000000'});
 console.log('EXIT_VERIFIED='+JSON.stringify(exit));
 
+stopHashRefresh(ex.conn);
 process.exit(0);
