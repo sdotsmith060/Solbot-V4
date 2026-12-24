@@ -1,1 +1,1 @@
-current-claude-package-mainnet-roundtrip-v3-2026-12-24
+current-claude-package-live-fast-exits-2026-12-24
