@@ -1,0 +1,47 @@
+name: Token-2022 custody recovery targeted no-spend acceptance
+on:
+  push:
+    branches: [qa/slt-token2022-custody-2026-12-27]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PINATA_JWT: ''
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_DIR: /tmp/slt-p0-sessions
+      RECOVERY_DIR: /tmp/slt-p0-recovery
+      TRADE_JOURNAL_DIR: /tmp/slt-p0-trades
+      CUSTODY_JOURNAL_DIR: /tmp/slt-p0-custody
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 26a7223ce3204b259b0608bfa9be8580006225e8
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix src ci --ignore-scripts --no-audit --no-fund
+      - name: Compile website and trading worker
+        run: |
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+      - name: Token-2022 fee close and custody regressions
+        run: |
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent --runTestsByPath \
+            tests/unit/token2022-custody-close-fees.test.ts \
+            tests/unit/custody-lifecycle-safety.test.ts \
+            tests/unit/auto-sweep-execution.test.ts \
+            tests/unit/token-account-close-program-parity.test.ts \
+            tests/unit/token2022-transferfee-integration.test.ts
