@@ -64,6 +64,7 @@ jobs:
           OUTPUT=$(NODE_ENV=production node "$BIN" --session-file __missing_qa_session__.json --strategy INCREASE_VOLUME_ONLY 2>&1)
           STATUS=$?
           set -e
+          printf '%s\n' "$OUTPUT" | sed -E 's#https?://[^ ]+#<RPC-URL>#g' | head -n 18
           test "$STATUS" -ne 0
           printf '%s\\n' "$OUTPUT" | grep -q 'session file not found'
           echo "Compiled worker imported, validated session identity and refused missing wallet without any broadcast."
