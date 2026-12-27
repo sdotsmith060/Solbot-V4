@@ -39,7 +39,7 @@ jobs:
           (cd src && ./node_modules/.bin/tsc --noEmit)
       - name: Token-2022 fee close and custody regressions
         run: |
-          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent --runTestsByPath \
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --runTestsByPath \
             tests/unit/token2022-custody-close-fees.test.ts \
             tests/unit/custody-lifecycle-safety.test.ts \
             tests/unit/auto-sweep-execution.test.ts \
