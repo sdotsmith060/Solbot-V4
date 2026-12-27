@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: a9851f1a0d32e6871f8628e05cfd2c6b2bb0b30e
+          ref: 8968cb58bf984e8a0cf4d5772904203481cd1e9e
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -45,4 +45,5 @@ jobs:
             tests/unit/auto-sweep-execution.test.ts \
             tests/unit/token-account-close-program-parity.test.ts \
             tests/unit/token-account-close-api-safety.test.ts \
+            tests/unit/legacy-wallet-close-safety.test.ts \
             tests/unit/token2022-transferfee-integration.test.ts
