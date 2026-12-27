@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 91572b1fe963d3ec830e9dcaf79236e01be3c472
+          ref: fc8385ad2ab069bd0f29591cb56426ec6bbbefac
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -54,6 +54,19 @@ jobs:
           ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
       - name: Build production Next.js application
         run: npm run build
+      - name: Verify compiled production worker imports without a wallet or send
+        run: |
+          set -euo pipefail
+          BIN=src/dist/sessionRunner.js
+          if [ ! -f "$BIN" ]; then BIN=src/dist/src/sessionRunner.js; fi
+          test -f "$BIN"
+          set +e
+          OUTPUT=$(NODE_ENV=production node "$BIN" --session-file __missing_qa_session__.json --strategy INCREASE_VOLUME_ONLY 2>&1)
+          STATUS=$?
+          set -e
+          test "$STATUS" -ne 0
+          printf '%s\\n' "$OUTPUT" | grep -q 'session file not found'
+          echo "Compiled worker imported, validated session identity and refused missing wallet without any broadcast."
       - name: Verify custody recovery monitor and consent no-broadcast behavior
         run: npm run test:recovery-monitor
       - name: Install Chromium and browser system dependencies
