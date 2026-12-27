@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 16ab7dc86e137bc58c31d228ce589c1796c791b4
+          ref: c571b939098f187790b4425a0e7125dbbe22f2e9
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
