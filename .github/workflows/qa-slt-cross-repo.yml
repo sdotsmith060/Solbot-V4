@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 4e7e36b8545fc872d452b6d07831164f3bcbe052
+          ref: 91572b1fe963d3ec830e9dcaf79236e01be3c472
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -54,3 +54,25 @@ jobs:
           ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
       - name: Build production Next.js application
         run: npm run build
+      - name: Verify custody recovery monitor and consent no-broadcast behavior
+        run: npm run test:recovery-monitor
+      - name: Install Chromium and browser system dependencies
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Customer workflows, landing pages, recovery and fees (no spends)
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          ./node_modules/.bin/playwright test \
+            tests/e2e/free-seo-tools.spec.ts \
+            tests/e2e/relaunch-disclosures.spec.ts \
+            tests/e2e/relaunch-public-crawl.spec.ts \
+            tests/e2e/dashboard-launch-dryrun-safe.spec.ts \
+            tests/e2e/create-token-mint-funding-safe.spec.ts \
+            tests/e2e/volume-dashboard-activity.spec.ts \
+            --project=chromium --workers=1 --reporter=line
+      - name: No-broadcast launch API contracts
+        run: |
+          ./node_modules/.bin/playwright test \
+            tests/integration/pump-launch-budget-no-spend.test.ts \
+            tests/integration/full-capability.test.ts \
+            --project=api --workers=1 --reporter=line --grep 'server dry-run|invalid launch|FC-3:'
