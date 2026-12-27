@@ -46,3 +46,27 @@ jobs:
           }
           throw Error('READ_ONLY_BALANCE_UNAVAILABLE_'+last?.message)
           JS
+      - name: Verify public SolanaLaunchTools.com HTTPS, homepage and health
+        run: |
+          node --input-type=module <<'JS'
+          const root='https://solanalaunchtools.com';
+          const routes=['/','/api/health','/robots.txt','/sitemap.xml','/dashboard'];
+          let pass=true;
+          for(const route of routes){
+            try {
+              const res=await fetch(root+route,{signal:AbortSignal.timeout(14000),redirect:'follow'});
+              const body=await res.text();
+              const expected=route==='/'?'From Creation to Launch':null;
+              const valid=res.status===200&&(!expected||body.includes(expected));
+              console.log('SLT_CUSTOMER_URL_CHECK='+JSON.stringify({
+                path:route,status:res.status,valid,finalUrl:res.url,
+                canonicalBrand:route==='/'?body.includes('solanalaunchtools.com'):undefined,
+                expectedHomepageText:route==='/'?body.includes(expected):undefined
+              }));
+              if(!valid)pass=false;
+            } catch(e){pass=false;console.log('SLT_CUSTOMER_URL_CHECK='+JSON.stringify({
+              path:route,valid:false,error:String(e).slice(0,150)}))}
+          }
+          if(!pass)throw Error('CUSTOMER_HOST_URL_OR_HTTPS_NOT_VERIFIED')
+          console.log('SLT_CUSTOMER_HOST_HTTPS_SMOKE_PASS')
+          JS
