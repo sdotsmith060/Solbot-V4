@@ -1,0 +1,56 @@
+name: Solana Launch Tools cross-repo release verification (NO SPEND)
+on:
+  push:
+    branches: [qa/slt-revenue-completion-2026-12-27]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: slt-cross-repo-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PINATA_JWT: ''
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      NEXT_TELEMETRY_DISABLED: '1'
+      SESSION_DIR: /tmp/slt-qa-sessions
+      RECOVERY_DIR: /tmp/slt-qa-recovery
+      USER_SETTINGS_DIR: /tmp/slt-qa-users
+      TRADE_JOURNAL_DIR: /tmp/slt-qa-trades
+      CUSTODY_JOURNAL_DIR: /tmp/slt-qa-custody
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+    steps:
+      - name: Checkout the exact independent Solana Launch Tools repair revision
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 510ce473b72eb6b8abc02617b52f3b1cc5b328da
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install both pinned dependency trees without lifecycle scripts
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix src ci --ignore-scripts --no-audit --no-fund
+      - name: Compile application and trading engine
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+      - name: Run entire no-broadcast Jest suite
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "$PINATA_JWT"
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
+      - name: Build production Next.js application
+        run: npm run build
