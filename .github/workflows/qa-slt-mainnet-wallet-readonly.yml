@@ -1,0 +1,48 @@
+name: SLT mainnet QA wallet balance (read-only, NO SEND)
+on:
+  push:
+    branches: [qa/slt-wallet-balance-readonly-2026-12-27]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: Test
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      PUBLIC_TEST_WALLET: DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs
+    steps:
+      - name: Read public Solana balance and slot without wallet secret
+        run: |
+          node --input-type=module <<'JS'
+          const endpoint=process.env.RPC_URL;
+          const address=process.env.PUBLIC_TEST_WALLET;
+          if(!endpoint||new URL(endpoint).hostname!=='mainnet.helius-rpc.com')
+            throw Error('EXPECTED_HELIUS_MAINNET_READONLY_RPC_SECRET_MISSING');
+          let last;
+          for(let attempt=0;attempt<3;attempt++){
+            try {
+              const signal=AbortSignal.timeout(12000);
+              const res=await fetch(endpoint,{
+                method:'POST',
+                headers:{'content-type':'application/json'},
+                body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getBalance',
+                  params:[address,{commitment:'confirmed'}]}),
+                signal
+              });
+              if(!res.ok)throw Error('HTTP_'+res.status);
+              const data=await res.json();
+              if(data.error)throw Error('RPC_ERROR_'+data.error.code);
+              const lamports=BigInt(data.result.value);
+              console.log('SLT_MAINNET_TEST_WALLET='+JSON.stringify({
+                address,slot:data.result.context.slot,
+                lamports:lamports.toString(),sol:Number(lamports)/1e9,
+                zeroBroadcast:true,hasSigningKey:false,
+              }));
+              process.exit(0);
+            }catch(e){last=e;await new Promise(r=>setTimeout(r,1200))}
+          }
+          throw Error('READ_ONLY_BALANCE_UNAVAILABLE_'+last?.message)
+          JS
