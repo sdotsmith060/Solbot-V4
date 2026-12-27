@@ -70,3 +70,36 @@ jobs:
           if(!pass)throw Error('CUSTOMER_HOST_URL_OR_HTTPS_NOT_VERIFIED')
           console.log('SLT_CUSTOMER_HOST_HTTPS_SMOKE_PASS')
           JS
+      - name: Inspect live Jupiter execution capability and public free lookup without spending
+        run: |
+          node --input-type=module <<'JS'
+          const root='https://solanalaunchtools.com';
+          const routes=[
+            '/api/spot/capabilities',
+            '/api/free-tools/token?mint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+          ];
+          for(const route of routes){
+            try{
+              const res=await fetch(root+route,{signal:AbortSignal.timeout(15000),redirect:'follow'});
+              const content=await res.text();
+              let body={};try{body=JSON.parse(content)}catch{}
+              if(route.includes('capabilities')){
+                console.log('SLT_SPOT_CAPABILITY='+JSON.stringify({
+                  status:res.status,enabled:body.enabled??null,
+                  pilotMode:body.pilotMode??null,
+                  network:body.network??null
+                }));
+              }else{
+                console.log('SLT_FREE_TOOL_READONLY='+JSON.stringify({
+                  status:res.status,ok:res.ok,
+                  mint:body.mint??body.mintAddress??null,
+                  error:body.error??null,
+                }));
+              }
+            }catch(e){
+              console.log('SLT_CAPABILITY_CHECK_UNAVAILABLE='+JSON.stringify({
+                route,error:String(e).slice(0,140)
+              }))
+            }
+          }
+          JS
