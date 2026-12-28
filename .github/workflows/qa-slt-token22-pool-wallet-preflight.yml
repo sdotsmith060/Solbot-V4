@@ -1,0 +1,55 @@
+name: Solana Launch Tools Token-2022 CPMM funded-wallet readiness (READ ONLY)
+on:
+  push:
+    branches: [qa/slt-token2022-cpmm-2026-12-28]
+    paths: ['.github/workflows/qa-slt-token22-pool-wallet-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  no-spend-real-mainnet-readiness:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      TEST_OWNER_PUBLIC_ADDRESS: DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs
+    steps:
+      - name: Read test-wallet balance and Raydium CPMM program without signing or spending
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const endpoint=process.env.RPC_URL;
+          const owner=process.env.TEST_OWNER_PUBLIC_ADDRESS;
+          const cpmm='CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C';
+          if(!endpoint||!/^https:\/\//.test(endpoint))throw Error('TEST_RPC_URL_UNAVAILABLE');
+          const call=async(method,params)=>{
+            const res=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:AbortSignal.timeout(12000)});
+            const body=await res.json();
+            if(!res.ok||body.error)throw Error('RPC_'+method+'_FAILED_'+res.status+'_'+(body.error?.code||''));
+            return body.result;
+          };
+          (async()=>{
+            const [balance,program]=await Promise.all([
+              call('getBalance',[owner,{commitment:'confirmed'}]),
+              call('getAccountInfo',[cpmm,{encoding:'base64',commitment:'confirmed'}])
+            ]);
+            const lamports=balance.value;
+            const result={
+              checkedAt:new Date().toISOString(),
+              wallet:owner,
+              walletLamports:lamports,
+              walletSol:Number((lamports/1e9).toFixed(9)),
+              cpmmProgramExecutable:!!program.value?.executable,
+              cpmmProgramOwnedByLoader:program.value?.owner||null,
+              conservativePoolOnlyFloorSol:0.21,
+              coversFloor:lamports>=210_000_000,
+              noSignerAccess:true,noBroadcast:true,
+            };
+            console.log('SLT_TOKEN22_REAL_MAINNET_READINESS='+JSON.stringify(result));
+            if(!result.cpmmProgramExecutable)throw Error('RAYDIUM_MAINNET_CPMM_PROGRAM_NOT_EXECUTABLE');
+            console.log('SLT_TOKEN22_REAL_READ_ONLY_CHECK_COMPLETE');
+          })().catch(e=>{console.error('READONLY_RPC_CHECK_FAILED='+String(e.message||e));process.exitCode=1});
+          JS
