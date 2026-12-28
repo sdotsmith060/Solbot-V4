@@ -65,7 +65,12 @@ jobs:
           p=Path('qa/real-session-local-discovery-hook.cjs')
           s=p.read_text()
           assert "/src/pool-keys.ts" in s
-          p.write_text(s.replace("/src/pool-keys.ts","/src/pool-keys.js").replace("/src/authorizedSpotForward.ts","/src/authorizedSpotForward.js"))
+          s=s.replace("/src/pool-keys.ts","/src/pool-keys.js").replace("/src/authorizedSpotForward.ts","/src/authorizedSpotForward.js")
+          s=s.replace("exports.getPoolInfoForToken=(token,...args)=>token===mint?","const replacePool=(token,...args)=>token===mint?")
+          s=s.replace("exports.prepareForwardSpotPlan=(request,...args)=>{","const replaceForward=(request,...args)=>{")
+          s=s.replace("Object.defineProperty(exports,'__qaLocal',{value:true});","return {...exports,getPoolInfoForToken:replacePool,__qaLocal:true};",1)
+          s=s.replace("Object.defineProperty(exports,'__qaLocal',{value:true});","return {...exports,prepareForwardSpotPlan:replaceForward,__qaLocal:true};",1)
+          p.write_text(s)
           PY
           echo 'QA only: compiled execution of the unchanged production trading engine'
       - name: Install official local Solana test validator
