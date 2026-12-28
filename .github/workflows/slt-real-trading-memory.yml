@@ -1,7 +1,7 @@
-name: SLT production worker real signed CPMM BUY/SELL + RAM benchmark (NO MAINNET SPEND)
+name: SLT compiled real signed BUY/SELL and RAM acceptance
 on:
   push:
-    branches: [qa/slt-real-trading-memory-2026-12-28]
+    branches: [qa/slt-trading-memory-compiled-2026-12-28]
     paths:
       - '.github/workflows/slt-real-trading-memory.yml'
   workflow_dispatch:
@@ -42,6 +42,32 @@ jobs:
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           node --check qa/real-session-local-worker.cjs
           node --check qa/real-session-local-discovery-hook.cjs
+      - name: Precompile real runner and discovery-linked modules (QA checkout only)
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          npm exec --yes --package=esbuild -- esbuild src/pool-keys.ts src/authorizedSpotForward.ts --bundle --platform=node --format=cjs --packages=external --outdir=src --out-extension:.ts=.js --log-level=warning
+          npm exec --yes --package=esbuild -- esbuild src/sessionRunner.ts --bundle --platform=node --format=cjs --packages=external --external:./pool-keys --external:./authorizedSpotForward --outfile=src/sessionRunner.compiled.cjs --log-level=warning
+          node --check src/sessionRunner.compiled.cjs
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('lib/session-manager.ts')
+          s=p.read_text()
+          old='const proc = spawn(tsNodeBin, args, {'
+          new="const proc = spawn(process.execPath, [path.join(botDir, 'sessionRunner.compiled.cjs'), ...args.slice(3)], {"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          p=Path('qa/real-session-local-worker.cjs')
+          s=p.read_text()
+          old="String(cmd).endsWith('/ts-node')"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"String(cmd).endsWith('/node')").replace("endsWith('src/sessionRunner.ts')","endsWith('src/sessionRunner.compiled.cjs')"))
+          p=Path('qa/real-session-local-discovery-hook.cjs')
+          s=p.read_text()
+          assert "/src/pool-keys.ts" in s
+          p.write_text(s.replace("/src/pool-keys.ts","/src/pool-keys.js").replace("/src/authorizedSpotForward.ts","/src/authorizedSpotForward.js"))
+          PY
+          echo 'QA only: compiled execution of the unchanged production trading engine'
       - name: Install official local Solana test validator
         run: |
           set -euo pipefail
@@ -99,7 +125,7 @@ jobs:
                   try:
                       cmd=open('/proc/%s/cmdline'%item,'rb').read().replace(b'\\x00',b' ')
                   except OSError:continue
-                  if b'sessionRunner.ts' in cmd and b'--session-file' in cmd and b'--strategy' in cmd:
+                  if b'sessionRunner.compiled.cjs' in cmd and b'--session-file' in cmd and b'--strategy' in cmd:
                       amount+=proc_rss(item);pids.append(int(item))
               if pids:
                   alive_samples+=1;peak=max(peak,amount)
