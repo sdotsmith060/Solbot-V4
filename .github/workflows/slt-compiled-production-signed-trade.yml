@@ -3,7 +3,7 @@ on:
   push:
     branches: [qa/slt-compiled-production-candidate-2026-12-28]
     paths:
-      - '.github/workflows/slt-real-trading-memory.yml'
+      - '.github/workflows/slt-compiled-production-signed-trade.yml'
   workflow_dispatch:
 permissions:
   contents: read
