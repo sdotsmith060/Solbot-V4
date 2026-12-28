@@ -28,6 +28,10 @@ jobs:
           npm --prefix src ci --omit=dev --no-audit --no-fund
       - name: Compile app
         run: npm run build
+      - name: Compile the real trading module imports to JavaScript (without TypeScript runtime)
+        run: |
+          printf '%s\n' "import './src/startTrading'; import './src/dynamicTrade'; import './src/autoTopUp'; import './src/sessionEncryption'; setInterval(()=>{},1000);" > slt-memory-entry.ts
+          npm exec --yes --package=esbuild -- esbuild slt-memory-entry.ts --bundle --platform=node --format=cjs --packages=external --outfile=slt-memory-entry.cjs --log-level=warning
       - name: Measure web process and 1/2/3 trading module worker footprints
         env:
           NODE_ENV: production
@@ -82,7 +86,14 @@ jobs:
             const webRSS=+(rssKB(server.pid)/1024).toFixed(1);
             console.log('RESULT TRANSPILE_ONLY',JSON.stringify({webMiB:webRSS,workerMiB:lightRSS,totalMiB:+(webRSS+lightRSS).toFixed(1),renderMemoryLimitMiB:512,headroomMiB:+(512-webRSS-lightRSS).toFixed(1),exitCode:light.exitCode,error:lightErr()}));
             if(light.exitCode!==null||lightRSS<20)process.exitCode=2;
-            light.kill('SIGTERM');server.kill('SIGTERM');
+            light.kill('SIGTERM');
+            const [compiled,compiledErr]=child(process.execPath,['slt-memory-entry.cjs']);
+            await sleep(9000);
+            const compiledRSS=+(rssKB(compiled.pid)/1024).toFixed(1);
+            const webCompiled=+(rssKB(server.pid)/1024).toFixed(1);
+            console.log('RESULT COMPILED_JS',JSON.stringify({webMiB:webCompiled,workerMiB:compiledRSS,totalMiB:+(webCompiled+compiledRSS).toFixed(1),renderMemoryLimitMiB:512,headroomMiB:+(512-webCompiled-compiledRSS).toFixed(1),exitCode:compiled.exitCode,error:compiledErr()}));
+            if(compiled.exitCode!==null||compiledRSS<20)process.exitCode=2;
+            compiled.kill('SIGTERM');server.kill('SIGTERM');
           })().catch(e=>{console.error('BENCH_FAILED',e);process.exitCode=1})
           NODE
           node /tmp/slt-ram-bench.cjs
