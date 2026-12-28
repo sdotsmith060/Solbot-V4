@@ -45,13 +45,18 @@ jobs:
           set -euo pipefail
           ./node_modules/.bin/tsc --noEmit
           (cd src && ./node_modules/.bin/tsc --noEmit)
-      - name: Run entire no-broadcast Jest suite
+      - name: Focused Raydium CPMM and Token-2022 no-spend regressions
         run: |
           set -euo pipefail
           test "$DRY_RUN" = true
           test "$JITO_ENABLED" = false
-          test -z "$PINATA_JWT"
-          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/token2022-cpmm-mint-compatibility.test.ts \
+            tests/unit/token2022-metadata-integration.test.ts \
+            tests/unit/token2022-transferfee-integration.test.ts \
+            tests/unit/token2022-fee-api-safety.test.ts \
+            tests/unit/cpmm-exact-liquidity-amounts.test.ts \
+            tests/unit/pool-launch-route-policy.test.ts
       - name: Build production Next.js application
         run: npm run build
       - name: Verify compiled production worker imports without a wallet or send
@@ -90,3 +95,10 @@ jobs:
             tests/integration/pump-launch-budget-no-spend.test.ts \
             tests/integration/full-capability.test.ts \
             --project=api --workers=1 --reporter=line --grep 'server dry-run|invalid launch|FC-3:'
+      - name: Run entire no-broadcast Jest suite
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "$PINATA_JWT"
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
