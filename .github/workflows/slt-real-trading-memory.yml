@@ -46,7 +46,7 @@ jobs:
         working-directory: bot
         run: |
           set -euo pipefail
-          npm exec --yes --package=esbuild -- esbuild src/pool-keys.ts src/authorizedSpotForward.ts --bundle --platform=node --format=cjs --packages=external --outdir=src --out-extension:.ts=.js --log-level=warning
+          npm exec --yes --package=esbuild -- esbuild src/pool-keys.ts src/authorizedSpotForward.ts --bundle --platform=node --format=cjs --packages=external --outdir=src --log-level=warning
           npm exec --yes --package=esbuild -- esbuild src/sessionRunner.ts --bundle --platform=node --format=cjs --packages=external --external:./pool-keys --external:./authorizedSpotForward --outfile=src/sessionRunner.compiled.cjs --log-level=warning
           node --check src/sessionRunner.compiled.cjs
           python3 - <<'PY'
