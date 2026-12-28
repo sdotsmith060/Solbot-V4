@@ -87,7 +87,7 @@ jobs:
             console.log('RESULT TRANSPILE_ONLY',JSON.stringify({webMiB:webRSS,workerMiB:lightRSS,totalMiB:+(webRSS+lightRSS).toFixed(1),renderMemoryLimitMiB:512,headroomMiB:+(512-webRSS-lightRSS).toFixed(1),exitCode:light.exitCode,error:lightErr()}));
             if(light.exitCode!==null||lightRSS<20)process.exitCode=2;
             light.kill('SIGTERM');
-            const [compiled,compiledErr]=child(process.execPath,['slt-memory-entry.cjs']);
+            const [compiled,compiledErr]=child(process.execPath,['slt-memory-entry.cjs'],{NODE_PATH:require('path').resolve('src/node_modules')+':'+require('path').resolve('node_modules')});
             await sleep(9000);
             const compiledRSS=+(rssKB(compiled.pid)/1024).toFixed(1);
             const webCompiled=+(rssKB(server.pid)/1024).toFixed(1);
