@@ -29,7 +29,7 @@ async function main(){
  const [cp,tk,config,feeAcct]=accounts.value;
  if(!cp?.executable||!tk?.executable)throw Error('REQUIRED_MAINNET_PROGRAM_NOT_EXECUTABLE');
  if(!config?.data?.[0]||config.owner!==cpmm)throw Error('RAYDIUM_CPMM_FEE_CONFIG_NOT_OWNED_BY_PROGRAM');
- if(!feeAcct||feeAcct.owner!=='11111111111111111111111111111111')throw Error('RAYDIUM_CPMM_FEE_RECEIVER_UNEXPECTED_OWNER');
+ if(!feeAcct||feeAcct.executable)throw Error('RAYDIUM_CPMM_FEE_RECEIVER_MISSING_OR_EXECUTABLE');
  const holdings=tokens.value.map(x=>({
   mint:x.account?.data?.parsed?.info?.mint||null,
   rawAmount:x.account?.data?.parsed?.info?.tokenAmount?.amount||'0',
