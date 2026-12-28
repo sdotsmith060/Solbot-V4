@@ -59,21 +59,18 @@ jobs:
             tests/unit/pool-launch-route-policy.test.ts
       - name: Build production Next.js application
         run: npm run build
-      - name: Verify compiled production worker imports without a wallet or send
+      - name: Verify actual production ts-node worker imports and rejects missing session without a wallet or send
         run: |
           set -euo pipefail
-          (cd src && ./node_modules/.bin/tsc)
-          BIN=build-bot/sessionRunner.js
-          if [ ! -f "$BIN" ]; then BIN=build-bot/src/sessionRunner.js; fi
-          test -f "$BIN"
+          test -x src/node_modules/.bin/ts-node
           set +e
-          OUTPUT=$(NODE_PATH="$PWD/src/node_modules:$PWD/node_modules" NODE_ENV=production node "$BIN" --session-file __missing_qa_session.json --strategy INCREASE_VOLUME_ONLY 2>&1)
+          OUTPUT=$(NODE_ENV=production src/node_modules/.bin/ts-node --project src/tsconfig.json src/sessionRunner.ts --session-file __missing_qa_session.json --strategy INCREASE_VOLUME_ONLY 2>&1)
           STATUS=$?
           set -e
-          printf '%s\n' "$OUTPUT" | sed -E 's#https?://[^ ]+#<RPC-URL>#g' | head -n 18
+          printf '%s\\n' "$OUTPUT" | sed -E 's#https?://[^ ]+#<RPC-URL>#g' | head -n 18
           test "$STATUS" -ne 0
           printf '%s\\n' "$OUTPUT" | grep -q 'session file not found'
-          echo "Compiled worker imported, validated session identity and refused missing wallet without any broadcast."
+          echo "Real production ts-node worker imported, validated session identity and refused missing wallet without broadcast."
       - name: Verify custody recovery monitor and consent no-broadcast behavior
         run: npm run test:recovery-monitor
       - name: Install Chromium and browser system dependencies
