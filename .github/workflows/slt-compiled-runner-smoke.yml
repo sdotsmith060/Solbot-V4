@@ -1,0 +1,50 @@
+name: SLT compiled full trading-runner compatibility smoke (NO SPEND)
+on:
+  push:
+    branches: [qa/slt-ram-benchmark-2026-12-28]
+    paths: [.github/workflows/slt-compiled-runner-smoke.yml]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RPC_URL: https://api.mainnet-beta.solana.com
+      DRY_RUN: 'true'
+      NODE_ENV: test
+      SESSION_DIR: /tmp/slt-qa-missing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: a0d3d557c7775affb3741bb01899c8ce66e748dd
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix src ci --ignore-scripts --no-audit --no-fund
+      - name: Compile full actual production runner to JavaScript
+        run: |
+          npm exec --yes --package=esbuild -- esbuild src/sessionRunner.ts --bundle --platform=node --format=cjs --packages=external --outfile=src/sessionRunner.compiled.cjs --log-level=warning
+          node --check src/sessionRunner.compiled.cjs
+      - name: Compare signed-session validation preflight of both real runner forms
+        run: |
+          set -euo pipefail
+          set +e
+          TS_RESULT=$(src/node_modules/.bin/ts-node --transpile-only --project src/tsconfig.json src/sessionRunner.ts --session-file __missing_qa_session.json --strategy INCREASE_VOLUME 2>&1)
+          TS_EXIT=$?
+          JS_RESULT=$(NODE_PATH="$PWD/src/node_modules:$PWD/node_modules" node src/sessionRunner.compiled.cjs --session-file __missing_qa_session.json --strategy INCREASE_VOLUME 2>&1)
+          JS_EXIT=$?
+          set -e
+          echo "TS_EXIT=$TS_EXIT JS_EXIT=$JS_EXIT"
+          printf '%s\n' "$TS_RESULT" | tail -n 5
+          printf '%s\n' "$JS_RESULT" | tail -n 5
+          test "$TS_EXIT" -ne 0
+          test "$JS_EXIT" -ne 0
+          printf '%s\n' "$TS_RESULT" | grep -q 'session file not found'
+          printf '%s\n' "$JS_RESULT" | grep -q 'session file not found'
+          echo 'COMPILED_REAL_RUNNER_IMPORT_AND_AUTHORIZATION_PREFLIGHT_PASSED'
