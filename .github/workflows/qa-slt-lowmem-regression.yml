@@ -1,0 +1,102 @@
+name: SLT low-memory trading process full regression (NO SPEND)
+on:
+  push:
+    branches: [qa/slt-ram-benchmark-2026-12-28]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: slt-token2022-cpmm-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PINATA_JWT: ''
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      NEXT_TELEMETRY_DISABLED: '1'
+      SESSION_DIR: /tmp/slt-qa-sessions
+      RECOVERY_DIR: /tmp/slt-qa-recovery
+      USER_SETTINGS_DIR: /tmp/slt-qa-users
+      TRADE_JOURNAL_DIR: /tmp/slt-qa-trades
+      CUSTODY_JOURNAL_DIR: /tmp/slt-qa-custody
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+    steps:
+      - name: Checkout the exact independent Solana Launch Tools repair revision
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: a0d3d557c7775affb3741bb01899c8ce66e748dd
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install both pinned dependency trees without lifecycle scripts
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix src ci --ignore-scripts --no-audit --no-fund
+      - name: Compile application and trading engine
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tsc --noEmit
+          (cd src && ./node_modules/.bin/tsc --noEmit)
+      - name: Focused Raydium CPMM and Token-2022 no-spend regressions
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/token2022-cpmm-mint-compatibility.test.ts \
+            tests/unit/token2022-metadata-integration.test.ts \
+            tests/unit/token2022-transferfee-integration.test.ts \
+            tests/unit/token2022-fee-api-safety.test.ts \
+            tests/unit/cpmm-exact-liquidity-amounts.test.ts \
+            tests/unit/pool-launch-route-policy.test.ts
+      - name: Build production Next.js application
+        run: npm run build
+      - name: Verify optimized production ts-node worker imports and rejects missing session without a wallet or send
+        run: |
+          set -euo pipefail
+          test -x src/node_modules/.bin/ts-node
+          set +e
+          OUTPUT=$(NODE_ENV=production src/node_modules/.bin/ts-node --transpile-only --project src/tsconfig.json src/sessionRunner.ts --session-file __missing_qa_session.json --strategy INCREASE_VOLUME_ONLY 2>&1)
+          STATUS=$?
+          set -e
+          printf '%s\\n' "$OUTPUT" | sed -E 's#https?://[^ ]+#<RPC-URL>#g' | head -n 18
+          test "$STATUS" -ne 0
+          printf '%s\\n' "$OUTPUT" | grep -q 'session file not found'
+          echo "Real production ts-node worker imported, validated session identity and refused missing wallet without broadcast."
+      - name: Verify custody recovery monitor and consent no-broadcast behavior
+        run: npm run test:recovery-monitor
+      - name: Install Chromium and browser system dependencies
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Customer workflows, landing pages, recovery and fees (no spends)
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          ./node_modules/.bin/playwright test \
+            tests/e2e/free-seo-tools.spec.ts \
+            tests/e2e/relaunch-disclosures.spec.ts \
+            tests/e2e/relaunch-public-crawl.spec.ts \
+            tests/e2e/dashboard-launch-dryrun-safe.spec.ts \
+            tests/e2e/create-token-mint-funding-safe.spec.ts \
+            tests/e2e/volume-dashboard-activity.spec.ts \
+            --project=chromium --workers=1 --reporter=line
+      - name: No-broadcast launch API contracts
+        run: |
+          ./node_modules/.bin/playwright test \
+            tests/integration/pump-launch-budget-no-spend.test.ts \
+            tests/integration/full-capability.test.ts \
+            --project=api --workers=1 --reporter=line --grep 'server dry-run|invalid launch|FC-3:'
+      - name: Run entire no-broadcast Jest suite
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "$PINATA_JWT"
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
