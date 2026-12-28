@@ -56,7 +56,7 @@ jobs:
             return {peakMiB:+(peak/1024).toFixed(1),lastMiB:+(last/1024).toFixed(1),pid:p.pid,exitCode:p.exitCode};
           }
           const env={...process.env,DRY_RUN:'true'};
-          const child=(cmd,args)=>{const p=spawn(cmd,args,{env,stdio:['ignore','pipe','pipe']});let errs='';p.stderr.on('data',d=>{errs+=(d+'').slice(0,300)});p.on('error',e=>console.log('CHILD_ERROR',e.message));return [p,()=>errs.slice(-450)]};
+          const child=(cmd,args,extraEnv={})=>{const p=spawn(cmd,args,{env:{...env,...extraEnv},stdio:['ignore','pipe','pipe']});let errs='';p.stderr.on('data',d=>{errs+=(d+'').slice(0,300)});p.on('error',e=>console.log('CHILD_ERROR',e.message));return [p,()=>errs.slice(-450)]};
           (async()=>{
             const [server,serverErr]=child(process.execPath,['node_modules/next/dist/bin/next','start','-p','31877']);
             await sleep(8000);
@@ -74,7 +74,15 @@ jobs:
               console.log('RESULT WORKERS_'+n,JSON.stringify({webMiB:+(rssKB(server.pid)/1024).toFixed(1),workers:snapshots,totalMiB:+sum.toFixed(1),renderMemoryLimitMiB:512,headroomMiB:+(512-sum).toFixed(1)}));
               if(worker.exitCode!==null||snapshots.some(x=>x.rssMiB<20)){process.exitCode=2;break}
             }
-            processes.forEach(x=>x.worker.kill('SIGTERM'));server.kill('SIGTERM');
+            processes.forEach(x=>x.worker.kill('SIGTERM'));
+            await sleep(1500);
+            const [light,lightErr]=child(process.execPath,[srcTs,'--project','src/tsconfig.json','-e',expression],{TS_NODE_TRANSPILE_ONLY:'true'});
+            await sleep(10000);
+            const lightRSS=+(rssKB(light.pid)/1024).toFixed(1);
+            const webRSS=+(rssKB(server.pid)/1024).toFixed(1);
+            console.log('RESULT TRANSPILE_ONLY',JSON.stringify({webMiB:webRSS,workerMiB:lightRSS,totalMiB:+(webRSS+lightRSS).toFixed(1),renderMemoryLimitMiB:512,headroomMiB:+(512-webRSS-lightRSS).toFixed(1),exitCode:light.exitCode,error:lightErr()}));
+            if(light.exitCode!==null||lightRSS<20)process.exitCode=2;
+            light.kill('SIGTERM');server.kill('SIGTERM');
           })().catch(e=>{console.error('BENCH_FAILED',e);process.exitCode=1})
           NODE
           node /tmp/slt-ram-bench.cjs
