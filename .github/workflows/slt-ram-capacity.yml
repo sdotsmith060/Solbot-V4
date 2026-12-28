@@ -9,6 +9,9 @@ jobs:
   benchmark:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      RPC_URL: https://api.mainnet-beta.solana.com
+      DRY_RUN: 'true'
     steps:
       - name: Checkout production Solana Launch Tools source at exact deployed commit
         uses: actions/checkout@v4
