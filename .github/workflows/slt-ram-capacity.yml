@@ -1,0 +1,77 @@
+name: SLT RAM capacity benchmark (no trades)
+on:
+  push:
+    branches: [qa/slt-ram-benchmark-2026-12-28]
+    paths: [.github/workflows/slt-ram-capacity.yml]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout production Solana Launch Tools source at exact deployed commit
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: b27964a2d2b2a7ee3ec8356d730beb54d6a95a5c
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact production dependencies
+        run: |
+          npm ci --include=dev --no-audit --no-fund
+          npm --prefix src ci --omit=dev --no-audit --no-fund
+      - name: Compile app
+        run: npm run build
+      - name: Measure web process and 1/2/3 trading module worker footprints
+        env:
+          NODE_ENV: production
+          DRY_RUN: 'true'
+          SESSION_DIR: /tmp/slt-ram-sessions
+          RECOVERY_DIR: /tmp/slt-ram-recovery
+          USER_SETTINGS_DIR: /tmp/slt-ram-users
+          PORT: '31877'
+        shell: bash
+        run: |
+          mkdir -p "$SESSION_DIR" "$RECOVERY_DIR" "$USER_SETTINGS_DIR"
+          cat >/tmp/slt-ram-bench.cjs <<'NODE'
+          const {spawn}=require('child_process');
+          const fs=require('fs');
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const alive=p=>p && p.exitCode===null && !p.killed;
+          function rssKB(pid) {
+            try { const s=fs.readFileSync('/proc/'+pid+'/status','utf8'); return Number(s.match(/^VmRSS:\s*(\d+)/m)?.[1]||0); }catch{return 0;}
+          }
+          async function sample(p,secs) {
+            let peak=0, last=0;
+            for(let i=0;i<secs*2;i++){
+              last=rssKB(p.pid);peak=Math.max(peak,last);
+              await sleep(500);
+            }
+            return {peakMiB:+(peak/1024).toFixed(1),lastMiB:+(last/1024).toFixed(1),pid:p.pid,exitCode:p.exitCode};
+          }
+          const env={...process.env,DRY_RUN:'true'};
+          const child=(cmd,args)=>{const p=spawn(cmd,args,{env,stdio:['ignore','pipe','pipe']});let errs='';p.stderr.on('data',d=>{errs+=(d+'').slice(0,300)});p.on('error',e=>console.log('CHILD_ERROR',e.message));return [p,()=>errs.slice(-450)]};
+          (async()=>{
+            const [server,serverErr]=child(process.execPath,['node_modules/next/dist/bin/next','start','-p','31877']);
+            await sleep(8000);
+            const web=await sample(server,5);
+            console.log('RESULT WEB_BASELINE',JSON.stringify(web),'ERRORS',serverErr());
+            const processes=[];
+            const srcTs='./src/node_modules/ts-node/dist/bin.js';
+            const expression="require('./src/startTrading');require('./src/dynamicTrade');require('./src/autoTopUp');require('./src/sessionEncryption');setInterval(()=>{},1000)";
+            for(let n=1;n<=3;n++){
+              const [worker,errors]=child(process.execPath,[srcTs,'--project','src/tsconfig.json','-e',expression]);
+              processes.push({worker,errors});
+              await sleep(8500);
+              const snapshots=processes.map((v,i)=>({worker:i+1,pid:v.worker.pid,rssMiB:+(rssKB(v.worker.pid)/1024).toFixed(1),exitCode:v.worker.exitCode,error:v.errors()}));
+              const sum=snapshots.reduce((a,x)=>a+x.rssMiB,0)+rssKB(server.pid)/1024;
+              console.log('RESULT WORKERS_'+n,JSON.stringify({webMiB:+(rssKB(server.pid)/1024).toFixed(1),workers:snapshots,totalMiB:+sum.toFixed(1),renderMemoryLimitMiB:512,headroomMiB:+(512-sum).toFixed(1)}));
+              if(worker.exitCode!==null||snapshots.some(x=>x.rssMiB<20)){process.exitCode=2;break}
+            }
+            processes.forEach(x=>x.worker.kill('SIGTERM'));server.kill('SIGTERM');
+          })().catch(e=>{console.error('BENCH_FAILED',e);process.exitCode=1})
+          NODE
+          node /tmp/slt-ram-bench.cjs
