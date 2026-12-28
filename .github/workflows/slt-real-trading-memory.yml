@@ -1,7 +1,7 @@
-name: SLT production worker real signed CPMM BUY/SELL + RAM benchmark (NO MAINNET SPEND)
+name: SLT real trading TSX lower RAM signed CPMM QA
 on:
   push:
-    branches: [qa/slt-real-trading-memory-2026-12-28]
+    branches: [qa/slt-trading-memory-tsx-2026-12-28]
     paths:
       - '.github/workflows/slt-real-trading-memory.yml'
   workflow_dispatch:
@@ -42,6 +42,25 @@ jobs:
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
           node --check qa/real-session-local-worker.cjs
           node --check qa/real-session-local-discovery-hook.cjs
+      - name: Install lean TSX runtime and patch only QA checkout execution path
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          npm --prefix src install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund tsx@4.20.6
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('lib/session-manager.ts')
+          s=p.read_text()
+          old='const proc = spawn(tsNodeBin, args, {'
+          new="const proc = spawn(path.join(botDir, 'node_modules', '.bin', 'tsx'), args.slice(2), {"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          q=Path('qa/real-session-local-worker.cjs')
+          t=q.read_text()
+          assert t.count("String(cmd).endsWith('/ts-node')")==1
+          q.write_text(t.replace("String(cmd).endsWith('/ts-node')","String(cmd).endsWith('/tsx')"))
+          PY
+          echo 'QA only: same sessionRunner.ts with tsx loader and unchanged trading logic'
       - name: Install official local Solana test validator
         run: |
           set -euo pipefail
@@ -81,7 +100,7 @@ jobs:
           done
           tail -n 80 /tmp/real-session-local/validator.log
           exit 1
-      - name: Install runtime memory sampler for actual sessionRunner subprocess
+      - name: Install runtime memory sampler for TSX actual sessionRunner subprocess
         run: |
           cat >/tmp/slt-trading-memory.py <<'PY'
           import os,time,json
