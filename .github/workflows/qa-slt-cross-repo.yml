@@ -62,8 +62,9 @@ jobs:
       - name: Verify compiled production worker imports without a wallet or send
         run: |
           set -euo pipefail
-          BIN=src/dist/sessionRunner.js
-          if [ ! -f "$BIN" ]; then BIN=src/dist/src/sessionRunner.js; fi
+          (cd src && ./node_modules/.bin/tsc)
+          BIN=build-bot/sessionRunner.js
+          if [ ! -f "$BIN" ]; then BIN=build-bot/src/sessionRunner.js; fi
           test -f "$BIN"
           set +e
           OUTPUT=$(NODE_ENV=production node "$BIN" --session-file __missing_qa_session.json --strategy INCREASE_VOLUME_ONLY 2>&1)
