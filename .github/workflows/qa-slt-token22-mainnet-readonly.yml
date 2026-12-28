@@ -1,0 +1,47 @@
+name: SLT Token-2022 live mainnet CPMM read-only readiness (ZERO SPEND)
+on:
+  push:
+    branches: [qa/slt-token2022-cpmm-2026-12-28]
+    paths:
+      - 'qa/slt-token2022-mainnet-no-broadcast.cjs'
+      - '.github/workflows/qa-slt-token22-mainnet-readonly.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mainnet-readonly:
+    environment: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RPC_URL: ${{ secrets.RPC_URL_2 }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify source has no signer, send, or mutation
+        run: |
+          set -euo pipefail
+          node --check qa/slt-token2022-mainnet-no-broadcast.cjs
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "${SOLBOT_TEST_KEYPAIR_B64:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          ! grep -Eq 'sendRawTransaction|sendTransaction|sendAndConfirm|requestAirdrop|Keypair.fromSecretKey|process.env.PINATA_JWT' qa/slt-token2022-mainnet-no-broadcast.cjs
+      - name: Audit actual CPMM program/config/mint extension program/rent and wallet
+        run: |
+          set -euo pipefail
+          node qa/slt-token2022-mainnet-no-broadcast.cjs 2>&1 | tee /tmp/slt-token22-mainnet-readonly.log
+          grep -q '^SLT_TOKEN22_LIVE_MAINNET_CONFIG_AND_WALLET_PRECHECK_PASS_NO_BROADCAST$' /tmp/slt-token22-mainnet-readonly.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slt-token22-mainnet-read-only-${{ github.run_id }}
+          path: /tmp/slt-token22-mainnet-readonly.log
+          retention-days: 14
+          if-no-files-found: warn
