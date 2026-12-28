@@ -1,12 +1,12 @@
-name: Solana Launch Tools cross-repo release verification (NO SPEND)
+name: Solana Launch Tools Token-2022 CPMM candidate verification (NO SPEND)
 on:
   push:
-    branches: [qa/slt-revenue-completion-2026-12-27]
+    branches: [qa/slt-token2022-cpmm-2026-12-28]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: slt-cross-repo-qa-${{ github.ref }}
+  group: slt-token2022-cpmm-qa-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   verify:
@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: c571b939098f187790b4425a0e7125dbbe22f2e9
+          ref: 18472ebbaffb2ff9b515165d685040c085b05a2d
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
